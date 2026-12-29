@@ -9,7 +9,8 @@ stopped by `kerosene::lifecycle`.
 Modules start in three phases and stop in the opposite order:
 
 1. **Engine**: the engine's own parts (today, the level-streaming workers).
-2. **Modules**: the ones a game hands over in `Game::modules`.
+2. **Modules**: the ones a game hands over in `Game::modules`, and the
+   `services` of its [game modules](../gamedev/modules.md).
 3. **Game**: the game itself, through `Game::setup` and `Game::shutdown`.
 
 Starting is two steps. Every module's `preload` runs, in order, before any
@@ -68,6 +69,22 @@ threads it owns, and `misc` for the main thread and everything else. `mem
 reset_peak` starts the peak over. A free is counted under the tag of the
 thread that frees, so a buffer handed between threads moves between tags and
 a tag's figure can briefly be negative.
+
+### Warnings
+
+Set a budget and the engine warns you when memory first passes it:
+
+```rust
+launch(game, LaunchOptions::new("My Game", env!("CARGO_PKG_VERSION"))
+    .memory_warning(2 * 1024 * 1024 * 1024))
+```
+
+or `+mem warn 2048` on the command line, or `mem warn 2048` at the console
+(MiB; `off` clears it). `mem warn 256 npc-brain` holds one module to its own
+budget. The warning is a line in the log, once when the figure crosses, and
+again only after it has fallen back to 90% of the limit, so a figure hovering
+at the line does not flood the console. A module's name has to have used
+memory already before it can be named. `mem` lists the limits that are set.
 
 Without the line, `mem` says tracking is off and costs nothing: the system
 allocator runs untouched. Delete the line from a release build if the few

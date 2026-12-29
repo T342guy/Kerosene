@@ -158,6 +158,8 @@ pub struct Engine {
     shut_down: bool,
     /// Owns every background thread the engine runs; see [`lifecycle`].
     pub(crate) lifecycle: kerosene_lifecycle::Manager,
+    /// The game modules that loaded, in order; see [`crate::module`].
+    pub(crate) loaded_modules: Vec<(String, String)>,
     /// The workers that build level sections, if they started.
     pub(crate) workers: Option<kerosene_lifecycle::Pool>,
     /// What the game has drawn with [`Engine::debug_line`] and friends.
@@ -268,7 +270,7 @@ impl Engine {
     /// The game is asked for its classes here and set up after the console
     /// exists but before the saved settings, the autoexec and the command
     /// line run, so anything it registers is usable from all three.
-    pub fn with_game(config: &EngineConfig, mut game: Box<dyn Game>) -> Engine {
+    pub fn with_game(config: &EngineConfig, game: Box<dyn Game>) -> Engine {
         let mut vfs = Vfs::new();
         for dir in &config.content_paths {
             vfs.add_directory(dir, "GAME");
@@ -379,6 +381,25 @@ impl Engine {
             });
         }
 
+        // Modules the game loads sit between the engine and the game: the
+        // game is wrapped so every hook reaches them first.
+        let (mut game, loaded_modules) = crate::module::Host::wrap(game);
+        {
+            let listing = loaded_modules.clone();
+            console.register_command(
+                "modules",
+                ConVarFlags::NONE,
+                "List the game modules loaded under the game, in loading order.",
+                move |con, _| {
+                    if listing.is_empty() {
+                        con.print("no game modules loaded");
+                    }
+                    for (name, version) in &listing {
+                        con.print(format!("  {name} {version}"));
+                    }
+                },
+            );
+        }
         let mut registry = ClassRegistry::new();
         game.classes(&mut registry);
         let registry = Arc::new(registry);
@@ -418,6 +439,7 @@ impl Engine {
             max_health: 100.0,
             shut_down: false,
             lifecycle: kerosene_lifecycle::Manager::new(),
+            loaded_modules,
             workers: None,
             debug_draw: Default::default(),
             rng: kerosene_math::Rng::default(),
@@ -535,6 +557,11 @@ impl Engine {
             self.console.drain_log_relay(&relay);
         }
         self.console.run_buffered();
+        // A budget the developer set, passed since the last frame. Logged
+        // here, on the main thread, because the allocator cannot log.
+        for warning in kerosene_lifecycle::mem::check() {
+            log::warn!("{warning}");
+        }
         if !self.hold_for_loading_screen() {
             self.load_pending_map();
         }

@@ -18,6 +18,21 @@ with what to do about them.
   starting any, and stops them in exactly the reverse order, signalling and
   joining each module's named threads (`kerosene-<module>-<thread>`) and
   giving up on one that will not stop rather than hanging the exit.
+- Game modules: `GameModule`, `Game::game_modules` and `kerosene::engine::module`.
+  A game module is a redistributable crate of game code (an NPC brain, an
+  inventory) that a game adds to its `Cargo.toml` and lists. It registers
+  entity classes, runs hooks (`setup`, `map_loaded`, `pre_tick`, `tick`,
+  `frame`, requests, `shutdown`), keeps its own part of the save, and can run
+  background `services`. Loading is engine, then modules (each after what it
+  `requires`), then the game; shutdown is the reverse. A module's allocations
+  are counted under its name. `modules` console command lists what loaded.
+  A game with no modules is unchanged.
+- Memory warnings: `mem::set_limit`, `mem::set_tag_limit` and `mem::check`;
+  the engine logs a warning, once, when live memory (or one module's) first
+  passes a budget the developer set, and again only after it has fallen to
+  90% of it. Set it with `LaunchOptions::memory_warning`, or at the console
+  or on the command line with `mem warn <MiB|off> [module]`; `mem` shows the
+  limits.
 - `Game::modules`, so a game can bring modules of its own. It is optional,
   and a game that does not implement it is unchanged.
 - `Engine::spawn_job` and a bounded pool of streaming workers (at most four,

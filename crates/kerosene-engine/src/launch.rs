@@ -69,6 +69,11 @@ pub struct LaunchOptions {
     /// The arguments to parse, without the program name. `None` reads the
     /// process's own.
     pub args: Option<Vec<String>>,
+    /// Warn in the log when the game's live memory passes this many bytes.
+    /// Needs the `TrackingAllocator`; `None`, the default, sets no limit.
+    /// `+mem warn <MiB>` on the command line or at the console sets the same
+    /// thing, and `mem warn <MiB> <module>` budgets one module.
+    pub memory_warning: Option<usize>,
 }
 
 impl LaunchOptions {
@@ -81,7 +86,15 @@ impl LaunchOptions {
             app_id: app_id_for(name),
             extra_help: "",
             args: None,
+            memory_warning: None,
         }
+    }
+
+    /// Warn when live memory passes `bytes`. See
+    /// [`LaunchOptions::memory_warning`](struct.LaunchOptions.html#structfield.memory_warning).
+    pub fn memory_warning(mut self, bytes: usize) -> Self {
+        self.memory_warning = Some(bytes);
+        self
     }
 
     /// Say what the desktop should know the game as. See
@@ -149,6 +162,10 @@ pub fn launch(game: impl Game, options: LaunchOptions) -> Result<()> {
     if wants_help(&args) {
         print!("{}", help_text(&options));
         return Ok(());
+    }
+
+    if let Some(bytes) = options.memory_warning {
+        kerosene_lifecycle::mem::set_limit(Some(bytes));
     }
 
     let parsed = parse_args(&args)?;

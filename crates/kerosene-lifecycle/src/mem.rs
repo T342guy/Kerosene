@@ -15,14 +15,26 @@
 //! thread that made it. A free is counted under the tag of the thread that
 //! frees, so a buffer handed from one thread to another moves with it; a
 //! tag's live figure can therefore dip below zero, and is shown signed.
+//!
+//! A developer can set a budget -- [`set_limit`] for the whole process,
+//! [`set_tag_limit`] for one module -- and the engine calls [`check`] every
+//! frame and logs a warning when a figure first passes its budget. The
+//! allocator itself only raises a flag when that happens: it cannot log,
+//! because logging allocates.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 
 /// How many distinct tags there can be, `misc` included.
 const MAX_TAGS: usize = 32;
+
+/// A limit that is not set.
+const NO_LIMIT: usize = usize::MAX;
+
+/// The bit in `WARNED` for the overall figure; tags use their own index.
+const TOTAL_BIT: u32 = 63;
 
 /// A name allocations are counted under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +53,13 @@ static FREES: AtomicUsize = AtomicUsize::new(0);
 static TAG_LIVE: [AtomicIsize; MAX_TAGS] = [const { AtomicIsize::new(0) }; MAX_TAGS];
 static TAG_ALLOCS: [AtomicUsize; MAX_TAGS] = [const { AtomicUsize::new(0) }; MAX_TAGS];
 static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+static TOTAL_LIMIT: AtomicUsize = AtomicUsize::new(NO_LIMIT);
+static TAG_LIMIT: [AtomicUsize; MAX_TAGS] = [const { AtomicUsize::new(NO_LIMIT) }; MAX_TAGS];
+// Set by the allocator when a figure passes its limit. The allocator cannot
+// log -- logging allocates -- so it only raises this, and `check` reports.
+static OVER: AtomicBool = AtomicBool::new(false);
+// Which figures have been warned about and not yet fallen back; one bit each.
+static WARNED: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     // A `Cell<u8>` with a constant start: no allocation and no destructor, so
@@ -97,8 +116,12 @@ fn record_alloc(size: usize) {
     PEAK.fetch_max(live, Ordering::Relaxed);
     ALLOCS.fetch_add(1, Ordering::Relaxed);
     let tag = current();
-    TAG_LIVE[tag].fetch_add(size as isize, Ordering::Relaxed);
+    let tag_live = TAG_LIVE[tag].fetch_add(size as isize, Ordering::Relaxed) + size as isize;
     TAG_ALLOCS[tag].fetch_add(1, Ordering::Relaxed);
+    let tag_over = tag_live > 0 && tag_live as usize > TAG_LIMIT[tag].load(Ordering::Relaxed);
+    if (live > TOTAL_LIMIT.load(Ordering::Relaxed) || tag_over) && !OVER.load(Ordering::Relaxed) {
+        OVER.store(true, Ordering::Relaxed);
+    }
 }
 
 fn record_free(size: usize) {
@@ -238,6 +261,114 @@ pub fn reset_peak() {
     PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
+/// Warn when the overall live figure passes `bytes`; `None` turns it off.
+/// See [`check`].
+pub fn set_limit(bytes: Option<usize>) {
+    TOTAL_LIMIT.store(bytes.unwrap_or(NO_LIMIT), Ordering::Relaxed);
+    OVER.store(true, Ordering::Relaxed); // so `check` looks again
+}
+
+/// The overall limit, if one is set.
+pub fn limit() -> Option<usize> {
+    Some(TOTAL_LIMIT.load(Ordering::Relaxed)).filter(|&l| l != NO_LIMIT)
+}
+
+/// Warn when `tag`'s live figure passes `bytes`; `None` turns it off. The
+/// tag is a module's, so a game can hold one module to a budget of its own.
+pub fn set_tag_limit(tag: Tag, bytes: Option<usize>) {
+    TAG_LIMIT[tag.0 as usize].store(bytes.unwrap_or(NO_LIMIT), Ordering::Relaxed);
+    OVER.store(true, Ordering::Relaxed);
+}
+
+/// The tag already made for `name`, without making one.
+pub fn find_tag(name: &str) -> Option<Tag> {
+    if name == "misc" {
+        return Some(Tag::MISC);
+    }
+    let names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    names
+        .iter()
+        .position(|n| *n == name)
+        .map(|i| Tag(i as u8 + 1))
+}
+
+/// A figure that has passed its limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Warning {
+    /// `total`, or the tag that went over.
+    pub scope: &'static str,
+    /// Bytes live under it now.
+    pub live: usize,
+    /// The limit it passed.
+    pub limit: usize,
+}
+
+impl std::fmt::Display for Warning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "memory: {} is using {}, over its limit of {}",
+            self.scope,
+            format_bytes(self.live as i128),
+            format_bytes(self.limit as i128)
+        )
+    }
+}
+
+/// The figures that have passed a limit since the last call.
+///
+/// Each is reported once, when it crosses, and is armed again once it has
+/// fallen to nine tenths of its limit, so a figure hovering at the line does
+/// not repeat itself every frame. Cheap when nothing is over or limited:
+/// the engine calls it every frame, and logs what it returns.
+pub fn check() -> Vec<Warning> {
+    let mut out = Vec::new();
+    if !OVER.swap(false, Ordering::Relaxed) && WARNED.load(Ordering::Relaxed) == 0 {
+        return out;
+    }
+    let mut warned = WARNED.load(Ordering::Relaxed);
+    let live = LIVE.load(Ordering::Relaxed);
+    let limit = TOTAL_LIMIT.load(Ordering::Relaxed);
+    step(&mut warned, &mut out, TOTAL_BIT, "total", live, limit);
+    for i in 0..MAX_TAGS {
+        let limit = TAG_LIMIT[i].load(Ordering::Relaxed);
+        if limit == NO_LIMIT && warned & (1 << i) == 0 {
+            continue;
+        }
+        let live = TAG_LIVE[i].load(Ordering::Relaxed).max(0) as usize;
+        let scope = if i == 0 {
+            "misc"
+        } else {
+            let names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+            names.get(i - 1).copied().unwrap_or("?")
+        };
+        step(&mut warned, &mut out, i as u32, scope, live, limit);
+    }
+    WARNED.store(warned, Ordering::Relaxed);
+    out
+}
+
+/// One figure against its limit: warn on the way over, re-arm on the way
+/// back under nine tenths.
+fn step(
+    warned: &mut u64,
+    out: &mut Vec<Warning>,
+    bit: u32,
+    scope: &'static str,
+    live: usize,
+    limit: usize,
+) {
+    let mask = 1u64 << bit;
+    if live > limit {
+        if *warned & mask == 0 {
+            *warned |= mask;
+            out.push(Warning { scope, live, limit });
+        }
+    } else if limit == NO_LIMIT || live <= limit - limit / 10 {
+        *warned &= !mask;
+    }
+}
+
 /// `bytes` as a person reads it: `1.5 MiB`.
 pub fn format_bytes(bytes: i128) -> String {
     const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
@@ -272,9 +403,17 @@ impl MemStats {
             self.allocs,
             self.frees
         )];
+        if let Some(limit) = limit() {
+            lines.push(format!("  warning limit {}", format_bytes(limit as i128)));
+        }
         for tag in &self.tags {
+            let budget = find_tag(tag.name)
+                .map(|t| TAG_LIMIT[t.0 as usize].load(Ordering::Relaxed))
+                .filter(|&l| l != NO_LIMIT)
+                .map(|l| format!("  (limit {})", format_bytes(l as i128)))
+                .unwrap_or_default();
             lines.push(format!(
-                "  {:<12} {:>10}  {} allocations",
+                "  {:<12} {:>10}  {} allocations{budget}",
                 tag.name,
                 format_bytes(tag.live as i128),
                 tag.allocs

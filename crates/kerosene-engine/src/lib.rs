@@ -41,6 +41,7 @@ mod hotload;
 pub mod input;
 pub mod launch;
 pub mod lights;
+pub mod module;
 pub mod nav;
 pub mod physics;
 pub mod platform;

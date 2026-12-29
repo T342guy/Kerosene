@@ -390,20 +390,67 @@ pub const SCREENSHOT: &str = "screenshot";
 /// player's.
 const CONDUMP: &str = "condump";
 
+/// `mem warn <MiB|off> [module]`: a budget the engine warns about passing.
+fn mem_warn(con: &mut Console, args: &[String]) {
+    use kerosene_lifecycle::mem;
+    let Some(amount) = args.first() else {
+        con.print("usage: mem warn <MiB|off> [module]");
+        return;
+    };
+    let bytes = if amount == "off" {
+        None
+    } else {
+        match amount.parse::<f64>() {
+            Ok(mib) if mib > 0.0 => Some((mib * 1024.0 * 1024.0) as usize),
+            _ => {
+                con.error(format!("`{amount}` is not a size in MiB (or `off`)"));
+                return;
+            }
+        }
+    };
+    let what = match args.get(1) {
+        None => {
+            mem::set_limit(bytes);
+            "memory".to_string()
+        }
+        Some(module) => match mem::find_tag(module) {
+            Some(tag) => {
+                mem::set_tag_limit(tag, bytes);
+                format!("module `{module}`")
+            }
+            None => {
+                con.error(format!("no module `{module}` has used memory yet"));
+                return;
+            }
+        },
+    };
+    match bytes {
+        Some(b) => con.print(format!(
+            "warning when {what} passes {}",
+            mem::format_bytes(b as i128)
+        )),
+        None => con.print(format!("no warning limit on {what}")),
+    }
+}
+
 pub(super) fn register_commands(console: &mut Console) {
     console.register_command(
         "mem",
         ConVarFlags::NONE,
-        "Show memory use, overall and by module: mem [reset_peak].",
+        "Show memory use, overall and by module: mem [reset_peak | warn <MiB|off> [module]].",
         |con, args| {
-            if args.rest.trim() == "reset_peak" {
-                kerosene_lifecycle::mem::reset_peak();
-                con.print("peak memory reset");
-                return;
-            }
-            for line in kerosene_lifecycle::mem::snapshot().report() {
-                con.print(line);
-            }
+            match args.argv.get(1).map(String::as_str) {
+                Some("reset_peak") => {
+                    kerosene_lifecycle::mem::reset_peak();
+                    con.print("peak memory reset");
+                }
+                Some("warn") => mem_warn(con, &args.argv[2..]),
+                _ => {
+                    for line in kerosene_lifecycle::mem::snapshot().report() {
+                        con.print(line);
+                    }
+                }
+            };
         },
     );
     console.register_command(

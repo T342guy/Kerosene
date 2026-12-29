@@ -312,6 +312,7 @@ pub mod tools {
 pub mod prelude {
     pub use crate::LaunchOptions;
     pub use crate::engine::input::InputState;
+    pub use crate::engine::module::GameModule;
     pub use crate::engine::{Engine, EngineConfig, Game};
     pub use crate::launch;
     pub use egui;

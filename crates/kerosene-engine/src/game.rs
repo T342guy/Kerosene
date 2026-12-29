@@ -51,6 +51,14 @@ pub trait Game: 'static {
         Vec::new()
     }
 
+    /// Game modules this game loads: redistributable crates of game code,
+    /// such as an NPC brain, that add classes and hooks of their own. Asked
+    /// once, when the engine is made. They load between the engine and this
+    /// game, so each hook reaches them first; see [`crate::module`].
+    fn game_modules(&self) -> Vec<Box<dyn crate::module::GameModule>> {
+        Vec::new()
+    }
+
     /// The `.kdef` text describing [`classes`](Game::classes), for the
     /// tools: what Chisel shows in its property inspector. Empty means the
     /// game has no classes of its own to describe.

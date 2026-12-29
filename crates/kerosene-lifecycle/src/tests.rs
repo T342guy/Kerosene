@@ -332,3 +332,54 @@ fn the_allocator_counts_what_passes_through_it_under_the_current_tag() {
     assert!(after.frees > during.frees);
     assert!(mine(&after).unwrap_or(0) < mine(&during).unwrap_or(0));
 }
+
+/// Limits are global, like the counters, and `check` consumes what it
+/// reports, so the whole story is one test rather than several that would
+/// steal each other's warnings.
+#[test]
+fn a_figure_over_its_limit_warns_once_and_again_after_it_falls() {
+    use std::alloc::{GlobalAlloc, Layout};
+    let alloc = TrackingAllocator::new();
+    let tag = mem::tag("tests-budget");
+    assert_eq!(mem::find_tag("tests-budget"), Some(tag));
+    assert_eq!(mem::find_tag("tests-no-such-module"), None);
+    mem::set_tag_limit(tag, Some(10_000));
+    mem::set_limit(Some(1 << 20));
+    assert_eq!(mem::limit(), Some(1 << 20));
+    let _scope = mem::scope(tag);
+    let layout = Layout::from_size_align(2 << 20, 8).unwrap();
+    let mine = |warnings: &[mem::Warning], scope: &str| {
+        warnings.iter().filter(|w| w.scope == scope).count()
+    };
+
+    // SAFETY: `layout` is valid and non-zero; freed below with the same one.
+    let ptr = unsafe { alloc.alloc(layout) };
+    assert!(!ptr.is_null());
+    let first = mem::check();
+    assert_eq!(mine(&first, "tests-budget"), 1, "{first:?}");
+    assert_eq!(mine(&first, "total"), 1, "{first:?}");
+    let w = first.iter().find(|w| w.scope == "tests-budget").unwrap();
+    assert_eq!(w.limit, 10_000);
+    assert!(w.live >= 2 << 20);
+    assert!(w.to_string().contains("tests-budget"));
+    // Still over, already said.
+    assert!(mem::check().is_empty());
+
+    // SAFETY: `ptr` came from `alloc.alloc(layout)` above.
+    unsafe { alloc.dealloc(ptr, layout) };
+    assert!(mem::check().is_empty(), "falling back says nothing");
+
+    // Re-armed: going over again is news again.
+    // SAFETY: as above.
+    let ptr = unsafe { alloc.alloc(layout) };
+    let again = mem::check();
+    assert_eq!(mine(&again, "tests-budget"), 1, "{again:?}");
+    // SAFETY: as above.
+    unsafe { alloc.dealloc(ptr, layout) };
+
+    mem::set_tag_limit(tag, None);
+    mem::set_limit(None);
+    assert_eq!(mem::limit(), None);
+    mem::check();
+    assert!(mem::check().is_empty());
+}
