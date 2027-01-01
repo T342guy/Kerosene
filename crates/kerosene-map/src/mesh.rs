@@ -45,6 +45,14 @@ use kerosene_kv::{FromKvValue, KeyValues, Vec3Value};
 use kerosene_math::{Aabb, MAX_MAP_COORD, Plane, Pose, Vec3};
 use thiserror::Error;
 
+mod bevel;
+mod cut;
+mod edit;
+mod topology;
+pub use bevel::MAX_SEGMENTS;
+pub use edit::{EditError, Picked, Push};
+pub use topology::Edge;
+
 /// A point, put back on the grid if it is a hair off it: what is turned by a
 /// right angle should still meet what it met.
 pub fn tidy(p: Vec3) -> Vec3 {
@@ -208,10 +216,9 @@ impl Mesh {
 
     /// The same shape as a brush: its polygons, with shared corners welded
     /// into one vertex and each face keeping its material, texture axes and
-    /// lightmap scale. This is how a blocked-out brush becomes something to
-    /// sculpt, and ids are handed out from `next_id`.
-    pub fn from_solid(solid: &Solid, mut next_id: impl FnMut() -> u32) -> Mesh {
-        let mut mesh = Mesh::new(next_id());
+    /// lightmap scale. It goes by the same ids as the brush did.
+    pub fn from_solid(solid: &Solid) -> Mesh {
+        let mut mesh = Mesh::new(solid.id);
         mesh.editor = solid.editor.clone();
         mesh.properties = solid.properties.clone();
         for (side, winding) in solid.sides.iter().zip(solid.windings()) {
@@ -221,7 +228,7 @@ impl Mesh {
             // Windings are clockwise from the front already: the format's
             // convention is the brush file's.
             let indices = winding.points.iter().map(|&p| mesh.weld(p)).collect();
-            mesh.faces.push(face_from_side(next_id(), indices, side));
+            mesh.faces.push(face_from_side(indices, side));
         }
         if let Some(angle) = smoothed_by_groups(solid) {
             mesh.set("smoothing", kerosene_kv::format_float(angle));
@@ -421,6 +428,12 @@ impl Mesh {
     }
 }
 
+impl From<Solid> for Mesh {
+    fn from(solid: Solid) -> Mesh {
+        Mesh::from_solid(&solid)
+    }
+}
+
 /// The smoothing angle that does what a brush's smoothing groups asked for:
 /// just past the sharpest turn between two sides that share a group. `None`
 /// when no two do.
@@ -447,9 +460,9 @@ fn smoothed_by_groups(solid: &Solid) -> Option<f32> {
     sharpest.map(|a| (a + 1.0).min(180.0))
 }
 
-fn face_from_side(id: u32, indices: Vec<u32>, side: &Side) -> MeshFace {
+fn face_from_side(indices: Vec<u32>, side: &Side) -> MeshFace {
     MeshFace {
-        id,
+        id: side.id,
         indices,
         material: side.material.clone(),
         uaxis: side.uaxis,
@@ -527,6 +540,10 @@ fn triangulate(points: &[Vec3]) -> Vec<[usize; 3]> {
 
     let convex = |a: Vec3, b: Vec3, c: Vec3| (b - a).cross(c - b).dot(n) < -1e-6;
     let inside = |p: Vec3, a: Vec3, b: Vec3, c: Vec3| {
+        // The two sides of a slit have their corners in the same places.
+        if p == a || p == b || p == c {
+            return false;
+        }
         let s1 = (b - a).cross(p - a).dot(n);
         let s2 = (c - b).cross(p - b).dot(n);
         let s3 = (a - c).cross(p - c).dot(n);
@@ -565,6 +582,10 @@ fn triangulate(points: &[Vec3]) -> Vec<[usize; 3]> {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "mesh/tests.rs"]
+mod edit_tests;
 
 #[cfg(test)]
 mod tests {
@@ -681,11 +702,7 @@ mod tests {
     #[test]
     fn a_brush_becomes_a_closed_mesh_with_welded_corners() {
         let solid = Solid::cube(Aabb::new(Vec3::ZERO, Vec3::splat(64.0)), "dev/wall");
-        let mut next = 100;
-        let mesh = Mesh::from_solid(&solid, || {
-            next += 1;
-            next
-        });
+        let mesh = Mesh::from_solid(&solid);
         assert_eq!(mesh.vertices.len(), 8, "a cube has eight corners");
         assert_eq!(mesh.faces.len(), 6);
         assert!(mesh.validate().is_ok());

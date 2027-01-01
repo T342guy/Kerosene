@@ -166,7 +166,7 @@ mod tests {
         let mut table = SectionTable::default();
         let at = |x: f32, section: &str| {
             let bounds = Aabb::new(Vec3::splat(x), Vec3::splat(x + 64.0));
-            let mut mesh = Mesh::from_solid(&Solid::cube(bounds, "dev/grid"), || 0);
+            let mut mesh = Mesh::from_solid(&Solid::cube(bounds, "dev/grid"));
             mesh.set("section", section);
             mesh
         };

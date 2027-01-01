@@ -287,11 +287,7 @@ fn stand(e: &mut Entity, pose: &Pose, meshes: Vec<Mesh>, mut adopt: impl FnMut(M
 
 /// An entity's shapes, all as meshes.
 fn shapes(e: &Entity) -> impl Iterator<Item = Mesh> + '_ {
-    let solids = e.solids.iter().map(|s| {
-        let mut mesh = Mesh::from_solid(s, || 0);
-        mesh.id = s.id;
-        mesh
-    });
+    let solids = e.solids.iter().map(Mesh::from_solid);
     solids.chain(e.meshes.iter().cloned())
 }
 

@@ -39,6 +39,7 @@ pub mod editor;
 mod entity;
 pub mod mesh;
 mod ops;
+pub mod shapes;
 mod solid;
 pub mod starter;
 pub mod texture;
@@ -427,6 +428,34 @@ impl Map {
         let id = solid.id;
         self.world.solids.push(solid);
         id
+    }
+
+    /// Add a mesh to the world, with fresh ids for it and its faces.
+    pub fn add_world_mesh(&mut self, mesh: impl Into<Mesh>) -> u32 {
+        let mut mesh = mesh.into();
+        self.renumber(&mut mesh);
+        let id = mesh.id;
+        self.world.meshes.push(mesh);
+        id
+    }
+
+    /// Give fresh ids to a mesh and its faces: one that is a copy, or part, of
+    /// another.
+    pub fn renumber(&mut self, mesh: &mut Mesh) {
+        mesh.id = 0;
+        for face in &mut mesh.faces {
+            face.id = 0;
+        }
+        self.number(mesh);
+    }
+
+    /// Give ids to whatever of a mesh has none: the faces an edit made.
+    pub fn number(&mut self, mesh: &mut Mesh) {
+        for id in std::iter::once(&mut mesh.id).chain(mesh.faces.iter_mut().map(|f| &mut f.id)) {
+            if *id == 0 {
+                *id = self.next_id();
+            }
+        }
     }
 
     /// Remove an entity by id, reporting whether it was there.

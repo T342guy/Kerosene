@@ -280,11 +280,7 @@ fn gather(
         let meshes = entity
             .solids
             .iter()
-            .map(|s| {
-                let mut mesh = Mesh::from_solid(s, || 0);
-                mesh.id = s.id;
-                mesh
-            })
+            .map(Mesh::from_solid)
             .chain(entity.meshes.iter().cloned());
         for mesh in meshes {
             if mesh.faces.is_empty() {

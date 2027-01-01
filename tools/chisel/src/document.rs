@@ -1122,7 +1122,7 @@ impl Document {
                 let Some(solid) = doc.map.world.solids.iter().find(|s| s.id == *id).cloned() else {
                     continue;
                 };
-                let mesh = kerosene_map::Mesh::from_solid(&solid, || doc.map.next_id());
+                let mesh = kerosene_map::Mesh::from_solid(&solid);
                 converted.push(mesh.id);
                 doc.map.world.meshes.push(mesh);
             }
