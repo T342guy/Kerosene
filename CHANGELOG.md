@@ -34,6 +34,21 @@ with what to do about them.
 - Fog, set on a map's `worldspawn`: `fogenable`, `fogcolor`, `fogstart`,
   `fogend` and `fogmaxdensity`. Chisel lists them with the rest of its keys.
   `r_fog 0` draws without it, and is a cheat.
+- Demos: `record`, `stop`, `playdemo` and `demos`, and `--playdemo` to play one
+  with no window and fail if it comes out differently. `Engine::record_demo`,
+  `play_demo`, `stop_demo` and `demo_result` are the same for a game, and
+  `Engine::state_fingerprint` is the checksum they compare. Mark a game's own
+  command or convar `ConVarFlags::DONT_RECORD` if it has no business in one.
+- Wallruns, double jumps and slides, each off until `sv_wallrun`,
+  `sv_airjumps` or `sv_slide` turns it on. The numbers behind them are convars
+  too. `engine.player.moved` tells a game which of them happened this tick.
+- Sounds for footsteps, landings and props knocking into things, by
+  `$surfaceprop`. The engine played footsteps before and shipped none.
+  `impact/<surface>/1` to `3` is the new name to give a file, and
+  `phys_impact_min_speed` how hard a knock has to be.
+- `Engine::set_view_model` draws a model in the player's hands: in front of
+  every wall, with a field of view of its own (`cl_viewmodel_fov`).
+- `ModelRole::Drawn`, for a class whose model is seen and not collided with.
 - `wait` takes a number of frames: `wait 60`.
 - `r_speeds` counts the props drawn, and the props there are.
 
@@ -43,6 +58,15 @@ with what to do about them.
 - Props out of sight are not drawn, and a light's shadow map is drawn only
   with the props that light can see. A map with 700 crates, seen side-on,
   went from 415 to 880 frames a second on an RTX 3060.
+- A physics prop is the shape of its model and no longer the box around it, so
+  a barrel rolls. Its mass is over that shape's volume. Static props likewise,
+  to other props; the player still walks into the box.
+- Ducking brings the view down over a seventh of a second. It used to jump.
+  `sv_duck_view_speed 0` has it jump.
+- Footsteps are 96 units apart, up from 32, which was ten a second at a run.
+- Console commands that act on the game take effect at the start of the next
+  tick, rather than between frames. A game handling its own in
+  `Game::console_request` may be called more than once a frame.
 - A `trigger_teleport` turns the player to face the way its destination does,
   as `point_teleport` already did. Set the destination's `angles` if a map
   relied on the player keeping the facing they walked in with.
@@ -60,6 +84,8 @@ with what to do about them.
 ### Fixed
 - More than 512 props and brush models can be drawn at once, and more than 64
   animated ones. The ones past the limit were left out.
+- The same input gives the same game. Props were simulated in whatever order a
+  hash map had them in, so a heap of crates fell differently each time.
 - `wait` works in a config file and in an alias. It held up only commands
   queued one at a time, and did nothing in either.
 - A `detail` brush is solid to the player and to shots. It was solid only to

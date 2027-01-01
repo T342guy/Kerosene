@@ -1,4 +1,5 @@
 lit
 {
 	"$basetexture" "props/crate_wood"
+	"$surfaceprop" "wood"
 }

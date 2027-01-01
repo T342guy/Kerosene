@@ -146,9 +146,9 @@ the mainstream engines is not replay-stable across machines, and people build
 elaborate workarounds. Kerosene gets it as a consequence of how it is built.
 
 **Leans on:** determinism, the solver, iteration speed.
-**Needs:** demo recording -- which is also how the determinism claim gets
-*proven*, since nothing replays a session today -- plus save/load for ghosts,
-and a HUD.
+**Has:** demo recording, whose tests are also what proves the determinism
+claim; saves, for ghosts; a HUD; and wallruns, double jumps and slides for a
+game that turns them on.
 
 ### 4. Competitive multiplayer with a mod scene
 

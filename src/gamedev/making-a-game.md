@@ -325,6 +325,8 @@ What a game most often reaches for:
 | `engine.find_path(from, to)` | Waypoints over the map's walkable floor |
 | `engine.rng()` | Dice seeded by the map and kept in saves: replays and bug reports repeat |
 | `engine.view_punch(..)`, `screen_shake(..)`, `set_fov_override(..)` | Recoil, an explosion, a scope |
+| `engine.set_view_model(Some(..))` | A weapon in the player's hands. Set its offset each tick for bob, sway and recoil |
+| `engine.player.moved` | What the player's movement did this tick: jumped, landed, took hold of a wall, went into a slide |
 | `engine.set_view_angles(..)`, `set_camera(Some(..))` | Where the player looks; a cutscene or death camera |
 | `engine.debug_line(a, b, color, seconds)`, `debug_box`, `debug_point` | Seeing what your code is doing, while `r_debugdraw` is on |
 | `engine.set_player_max_health(..)` | What the player spawns with |
@@ -334,6 +336,20 @@ What a game most often reaches for:
 
 A class of the game's own with a model is drawn and collided with when it
 says how: `ClassDef::new("npc_guard").model(ModelRole::Animated)`.
+`ModelRole::Drawn` is for what should be seen and not felt: nothing collides
+with it, and it is drawn moving smoothly to wherever `tick` puts it.
+
+Wallruns, double jumps and slides are in the engine and switched off. A game
+that wants them says so in its `cfg/autoexec.cfg`:
+
+```
+sv_wallrun 1
+sv_airjumps 1
+sv_slide 1
+```
+
+The numbers behind each are convars as well, listed in
+[the tools' page](../docs/tools.md#moving-like-something-other-than-source).
 
 A class can react to the player walking into it, and to being damaged,
 without any wiring: `ClassDef::new("item_ammo").on_touch(give_ammo)` runs

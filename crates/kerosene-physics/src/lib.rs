@@ -41,9 +41,9 @@ pub mod rigid;
 mod world;
 
 pub use movement::{
-    MoveInput, MoveParams, MoveResult, MoveState, PlayerHull, WaterLevel, accelerate,
-    air_accelerate, apply_friction, categorize_position, clip_velocity, player_move, step_move,
-    try_move,
+    MoveInput, MoveParams, MoveResult, MoveState, ParkourParams, ParkourState, PlayerHull,
+    WaterLevel, accelerate, air_accelerate, apply_friction, categorize_position, clip_velocity,
+    player_move, step_move, try_move,
 };
 pub use rigid::PhysicsWorld;
 #[cfg(any(test, feature = "test-world"))]

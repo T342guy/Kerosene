@@ -21,7 +21,7 @@ use thiserror::Error;
 /// queued event naming an entity that dies before it fires is routine -- and
 /// without the generation those become use-after-free bugs with no crash to
 /// point at them.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EntityId {
     pub index: u32,
     pub generation: u32,

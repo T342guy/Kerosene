@@ -10,6 +10,8 @@ struct FrameScene {
     /// Brush entities: model index and the pose blended between ticks.
     brush_models: Vec<(usize, Pose)>,
     props: Vec<Prop>,
+    /// What the player is holding, and its model slot.
+    held: Option<(String, usize)>,
     /// The static props in the camera's view, and then in each shadow layer's.
     statics: Vec<Vec<StaticRange>>,
     lights: Vec<DynamicLight>,
@@ -85,12 +87,13 @@ impl App {
         // against, as the camera's is.
         let (lights, light_frame) = self.gather_lights(gfx, &camera);
         self.load_models(gfx);
-        let (brush_models, props) = self.gather_models(gfx, alpha);
+        let (brush_models, props, held) = self.gather_models(gfx, &camera, alpha);
         let statics = self.gather_statics(gfx, &camera, &light_frame);
         let scene = FrameScene {
             camera,
             brush_models,
             props,
+            held,
             statics,
             lights,
             light_frame,
@@ -185,6 +188,7 @@ impl App {
             .iter()
             .filter(|e| entities.registry.model_role(&e.classname).is_some())
             .filter_map(|e| e.fields.text("model"))
+            .chain(self.engine.view_model().map(|held| (&*held.model).into()))
             .filter(|name| !self.model_cache.contains_key(&**name))
             .map(|name| name.into_owned())
             .collect();
@@ -202,8 +206,15 @@ impl App {
     }
 
     /// Brush and prop poses and bone palettes for this frame, uploaded.
-    /// Returns the brush models and the props to draw.
-    fn gather_models(&mut self, gfx: &mut Gfx, alpha: f32) -> (Vec<(usize, Pose)>, Vec<Prop>) {
+    /// Returns the brush models and the props to draw, and what the player is
+    /// holding.
+    #[allow(clippy::type_complexity)]
+    fn gather_models(
+        &mut self,
+        gfx: &mut Gfx,
+        camera: &Camera,
+        alpha: f32,
+    ) -> (Vec<(usize, Pose)>, Vec<Prop>, Option<(String, usize)>) {
         // Where each brush entity has got to, blended between the last two
         // ticks so a door or rotating brush sweeps smoothly instead of
         // snapping into place each time it thinks. Collision still traces
@@ -238,6 +249,7 @@ impl App {
                     )
                 }
                 Some(ModelRole::Animated) => Pose::new(entity.origin, entity.angles),
+                Some(ModelRole::Drawn) => engine.drawn_pose(entity, alpha),
                 _ => continue,
             };
             let Some(name) = entity.fields.text("model") else {
@@ -276,11 +288,24 @@ impl App {
             });
             poses.push(ModelUniform::with_probe(pose, probe));
         }
+        let held = engine.view_model_drawn(alpha).map(|held| {
+            let fov = engine.console.float("cl_viewmodel_fov");
+            let transform = held_transform(camera, held.offset, held.angles, fov);
+            // It reflects what the player is standing in.
+            let probe = match (&engine.level, engine.player.entity) {
+                (Some(level), Some(player)) => self.probes.get(player, camera.position, |at| {
+                    kerosene_render::probe_for(&level.bsp, at)
+                }),
+                _ => kerosene_render::NO_PROBE,
+            };
+            poses.push(ModelUniform::with_transform(transform, probe));
+            (held.model, poses.len() - 1)
+        });
         gfx.renderer
             .update_palettes(&gfx.device, &gfx.queue, &palettes);
         gfx.renderer
             .update_model_uniforms(&gfx.device, &gfx.queue, &poses);
-        (brush_models, props)
+        (brush_models, props, held)
     }
 
     /// The static props each view can see, uploaded: the camera's first, then
@@ -572,6 +597,7 @@ impl App {
             camera,
             brush_models,
             props,
+            held,
             statics,
             ..
         } = scene;
@@ -707,6 +733,22 @@ impl App {
                     }
                 }
                 pass.pop_debug_group();
+
+                // What the player is holding, over all of it.
+                if let Some((name, slot)) = held
+                    && let Some(model) = self.model_cache.get(name).and_then(Option::as_ref)
+                {
+                    pass.push_debug_group("view model");
+                    let drawn = gfx.renderer.draw_view_model(
+                        &mut pass,
+                        &world.frame_bind_group,
+                        model,
+                        *slot,
+                    );
+                    self.stats.draw_calls += drawn.draw_calls;
+                    self.stats.triangles += drawn.triangles;
+                    pass.pop_debug_group();
+                }
 
                 // Glass, water and the rest of `$translucent`, over everything
                 // solid and back to front, so what is behind it shows.

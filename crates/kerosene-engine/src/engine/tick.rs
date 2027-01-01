@@ -21,9 +21,12 @@ impl Engine {
 
     /// One fixed simulation step.
     pub fn tick(&mut self, dt: f32, input: &InputState) {
+        let input = &self.demo_begin_tick(input);
         self.time += dt;
         self.tick_count += 1;
         self.player.previous_origin = self.player.movement.origin;
+        self.player.previous_view_height = self.player.movement.view_height;
+        self.remember_drawn_poses();
         let player_fov = self.console.float("cl_fov");
         self.view.tick(self.time, dt, player_fov);
 
@@ -66,7 +69,11 @@ impl Engine {
                 dt,
             );
 
+            self.player.moved = result;
+            let lean = self.lean_from_the_wall();
+            self.view.lean(lean, dt);
             if let Some(speed) = result.landed_at_speed {
+                self.landing_sound(speed);
                 self.apply_fall_damage(speed);
             }
 
@@ -200,6 +207,7 @@ impl Engine {
 
             self.physics
                 .sync_and_step(dt, &mut self.entities, &self.vfs);
+            self.impact_sounds();
             self.animations.tick(&mut self.entities, &self.vfs);
         }
         self.update_streaming(dt);
@@ -223,6 +231,7 @@ impl Engine {
         {
             self.console.warn(format!("autosave: {e}"));
         }
+        self.demo_end_tick();
     }
 
     /// Decide which sections should be resident, and keep the physics

@@ -566,13 +566,35 @@ fn a_submerged_player_swims_up_and_does_not_plummet() {
 
 #[test]
 fn the_eye_position_follows_the_stance() {
-    let mut state = MoveState {
+    let state = MoveState {
         origin: Vec3::new(0.0, 0.0, 10.0),
         ..Default::default()
     };
     assert_eq!(state.eye_position().z, 74.0);
-    state.ducked = true;
-    assert_eq!(state.eye_position().z, 38.0);
+
+    // The body ducks at once, and the eyes are down a seventh of a second
+    // later, and back up in as long.
+    let (mut state, world) = standing_on_floor();
+    let duck = MoveInput {
+        duck: true,
+        ..Default::default()
+    };
+    run(&mut state, &world, duck, 5);
+    assert!(state.ducked);
+    let eyes = state.eye_position().z;
+    assert!((40.0..52.0).contains(&eyes), "{eyes}");
+    run(&mut state, &world, duck, 5);
+    assert_eq!(state.view_height, 28.0);
+    run(&mut state, &world, MoveInput::default(), 10);
+    assert_eq!(state.view_height, 64.0);
+
+    // Or at once as well, for a game that would rather.
+    let params = MoveParams {
+        duck_view_speed: 0.0,
+        ..params()
+    };
+    player_move(&mut state, &duck, &params, &world, TICK);
+    assert_eq!(state.view_height, 28.0);
 }
 
 #[test]

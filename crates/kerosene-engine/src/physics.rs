@@ -8,26 +8,94 @@
 //! so there is no coordinate conversion anywhere in this file.
 //!
 //! The world's own brushes become static convex hulls so props have something
-//! to land on. Each `prop_physics` entity gets one dynamic body, shaped from
-//! its model's bounding box, and every tick the body's pose is written back to
-//! the entity so the renderer draws the prop exactly where the simulation put
-//! it.
+//! to land on. Each `prop_physics` entity gets one dynamic body, the convex
+//! hull of its model, and every tick the body's pose is written back to the
+//! entity so the renderer draws the prop exactly where the simulation put it.
+//! To the player's own movement a prop is the box around it.
 
 use kerosene_bsp::Bsp;
 use kerosene_entity::{EntityId, EntityWorld, ModelRole};
 use kerosene_math::{Aabb, Angles, Quat, Vec3};
-use kerosene_physics::rigid::{Body, PhysicsWorld};
+use kerosene_physics::rigid::{Body, BodyMaterial, Hull, PhysicsWorld};
 use kerosene_vfs::Vfs;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
-/// A dynamic body, plus the model bounds that told it how big to be.
+/// What a model is to the simulation.
+struct Shape {
+    /// The middle of the model's bounds, in model space. Bodies are centred on
+    /// it, so a model built off-centre still sits where it draws.
+    center: Vec3,
+    /// Half its bounds.
+    half_extent: Vec3,
+    /// Its convex hull, about `center`. `None` for a model that is a box, or
+    /// too flat to be anything else.
+    hull: Option<Hull>,
+    /// The material most of it is made of.
+    material: String,
+}
+
+impl Shape {
+    /// The shape of a `.kmdl`, by the name an entity refers to it.
+    fn load(vfs: &Vfs, name: &str) -> Option<Shape> {
+        let bytes = vfs.read(&kerosene_asset::model_path(name)).ok()?;
+        Some(Shape::of(&kerosene_asset::Model::from_bytes(&bytes).ok()?))
+    }
+
+    fn of(model: &kerosene_asset::Model) -> Shape {
+        let center = model.bounds.center();
+        let half_extent = (model.bounds.size() * 0.5).max(Vec3::splat(0.5));
+        let hull = Hull::around(
+            &model
+                .vertices
+                .iter()
+                .map(|v| Vec3::from_array(v.position) - center)
+                .collect::<Vec<_>>(),
+        )
+        // A crate's hull is a box, and the solver is quicker with one it
+        // knows to be.
+        .filter(|hull| {
+            let solid = half_extent.element_product() * 8.0;
+            (hull.volume() - solid).abs() > solid * 0.001
+        });
+        let largest = (0..model.meshes.len()).max_by_key(|&i| {
+            // The first of equals, which is not what `max_by_key` gives.
+            (model.meshes[i].index_count, std::cmp::Reverse(i))
+        });
+        Shape {
+            center,
+            half_extent,
+            hull,
+            material: largest.map_or_else(String::new, |i| model.mesh_material(i).to_string()),
+        }
+    }
+
+    /// The space it takes up, in cubic units.
+    fn volume(&self) -> f32 {
+        match &self.hull {
+            Some(hull) => hull.volume(),
+            None => self.half_extent.element_product() * 8.0,
+        }
+    }
+}
+
+/// A dynamic body, and the shape of the model it is for.
 struct PropBody {
     body: Body,
-    /// The model's bounds centre, in model space. The box body is centred on
-    /// this point, so a model built off-centre still sits where it draws.
-    center: Vec3,
-    /// Box half-extents in model space.
-    half_extent: Vec3,
+    shape: Arc<Shape>,
+}
+
+/// A prop knocking against something in the last step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Impact {
+    /// The prop.
+    pub id: EntityId,
+    /// The material it is mostly made of.
+    pub material: String,
+    /// Where it was hit.
+    pub point: Vec3,
+    /// How fast it and what it met were closing, in units per second.
+    pub speed: f32,
 }
 
 /// One solid brush entity (a door, a pane of glass, a rotating brush) as a set
@@ -43,14 +111,19 @@ struct Mover {
 }
 
 /// The rigid-body simulation and the entities it drives.
+///
+/// Everything here is kept in order. The solver works through bodies in the
+/// order they were made, so bodies made, dropped or pushed in a hash map's
+/// order -- another one every run -- would settle another way every run, and
+/// a [demo](crate::demo) could not be played back.
 pub struct PhysicsProps {
     pub rigid: PhysicsWorld,
-    props: HashMap<EntityId, PropBody>,
+    props: BTreeMap<EntityId, PropBody>,
     /// `prop_static`s: a static box each, from its model's bounds, and that
     /// box in world space for the player's hull to sweep against.
-    statics: HashMap<EntityId, (Body, Aabb)>,
+    statics: BTreeMap<EntityId, (Body, Aabb)>,
     /// Solid brush entities, by BSP model index.
-    movers: HashMap<usize, Mover>,
+    movers: BTreeMap<usize, Mover>,
     /// Static world body count, for reporting.
     static_bodies: usize,
     /// The static hulls of each streamed section, present while the
@@ -58,13 +131,13 @@ pub struct PhysicsProps {
     section_bodies: Vec<Vec<Body>>,
     /// The player, as the simulation sees them.
     player: Option<PlayerBody>,
-    /// Model names that would not load, so a prop with a missing `.kmdl`
-    /// is read from disk and warned about once rather than every tick.
-    missing_models: std::collections::HashSet<String>,
+    /// Each model's shape, by name, or `None` for one that would not load: a
+    /// prop with a missing `.kmdl` is warned about once and not every tick.
+    shapes: BTreeMap<String, Option<Arc<Shape>>>,
     /// Each prop's pose as of the *previous* tick, so the renderer can
     /// interpolate between it and the pose this tick just produced instead
     /// of snapping a tumbling crate to a new spot every 1/64s.
-    previous: HashMap<EntityId, (Vec3, Angles)>,
+    previous: BTreeMap<EntityId, (Vec3, Angles)>,
 }
 
 /// The player's presence in the rigid world.
@@ -85,14 +158,14 @@ impl PhysicsProps {
     pub fn new() -> PhysicsProps {
         PhysicsProps {
             rigid: PhysicsWorld::new(),
-            props: HashMap::new(),
-            statics: HashMap::new(),
-            movers: HashMap::new(),
+            props: BTreeMap::new(),
+            statics: BTreeMap::new(),
+            movers: BTreeMap::new(),
             static_bodies: 0,
             section_bodies: Vec::new(),
             player: None,
-            missing_models: std::collections::HashSet::new(),
-            previous: HashMap::new(),
+            shapes: BTreeMap::new(),
+            previous: BTreeMap::new(),
         }
     }
 
@@ -241,7 +314,7 @@ impl PhysicsProps {
             exists
         });
 
-        // Static props: a box that never moves, where the model is. Solid to
+        // Static props: a body that never moves, where the model is. Solid to
         // the player, to thrown props and to anything else in the simulation,
         // the way Source's static props are, without being part of the
         // compiled world.
@@ -257,20 +330,23 @@ impl PhysicsProps {
             .filter(|e| !self.statics.contains_key(&e.id))
             .filter_map(|e| {
                 let name = e.fields.text("model")?.into_owned();
-                (!self.missing_models.contains(&name)).then_some((e.id, name, e.origin, e.angles))
+                (!matches!(self.shapes.get(&name), Some(None)))
+                    .then_some((e.id, name, e.origin, e.angles))
             })
             .collect();
         for (id, name, origin, angles) in unplaced {
-            let Some(bounds) = model_bounds(vfs, &name) else {
-                log::warn!("physics: prop_static: model {name} would not load; no body");
-                self.missing_models.insert(name);
+            let Some(shape) = self.shape(vfs, "prop_static", &name) else {
                 continue;
             };
             let rotation = Quat::from_mat3(&angles.to_mat3());
-            let half_extent = (bounds.size() * 0.5).max(Vec3::splat(0.5));
-            let position = origin + rotation * bounds.center();
-            let body = self.rigid.add_static_box(half_extent, position, rotation);
-            let world = Aabb::from_points(&box_corners(half_extent, position, rotation));
+            let position = origin + rotation * shape.center;
+            let body = match &shape.hull {
+                Some(hull) => self.rigid.add_static_body(hull, position, rotation),
+                None => self
+                    .rigid
+                    .add_static_box(shape.half_extent, position, rotation),
+            };
+            let world = Aabb::from_points(&box_corners(shape.half_extent, position, rotation));
             self.statics.insert(id, (body, world));
         }
         self.previous.retain(|id, _| self.props.contains_key(id));
@@ -304,7 +380,7 @@ impl PhysicsProps {
         self.rigid.step(dt);
         for (&id, prop) in &self.props {
             let (position, rotation) = self.rigid.body_transform(prop.body);
-            let origin = position - rotation * prop.center;
+            let origin = position - rotation * prop.shape.center;
             let angles = Angles::from_quat(rotation);
             if let Some(e) = entities.get_mut(id) {
                 e.origin = origin;
@@ -320,59 +396,87 @@ impl PhysicsProps {
     /// straight away, so velocities can be put back on the bodies before
     /// anything steps.
     pub fn adopt_props(&mut self, entities: &EntityWorld, vfs: &Vfs) {
-        // The body's mass, friction and bounciness come from the entity's
-        // object properties (`mass`, `friction`, `elasticity`) so a designer
-        // can make a heavy crate or a slippery one without touching code.
-        let mut new: Vec<(EntityId, Aabb)> = Vec::new();
-        for e in entities
+        let new: Vec<(EntityId, String, String, Vec3, Angles)> = entities
             .iter()
             .filter(|e| entities.registry.model_role(&e.classname) == Some(ModelRole::Physics))
             .filter(|e| !self.props.contains_key(&e.id))
-        {
-            let Some(name) = e.fields.text("model") else {
-                continue;
-            };
-            if self.missing_models.contains(name.as_ref()) {
-                continue;
-            }
-            match model_bounds(vfs, &name) {
-                Some(bounds) => new.push((e.id, bounds)),
-                None => {
-                    log::warn!(
-                        "physics: {}: model {name} would not load; no body",
-                        e.classname
-                    );
-                    self.missing_models.insert(name.into_owned());
-                }
-            }
-        }
+            .filter_map(|e| {
+                let name = e.fields.text("model")?.into_owned();
+                (!matches!(self.shapes.get(&name), Some(None))).then(|| {
+                    let class = e.classname.to_string();
+                    (e.id, class, name, e.origin, e.angles)
+                })
+            })
+            .collect();
 
-        for (id, bounds) in new {
-            let (origin, angles) = match entities.get(id) {
-                Some(e) => (e.origin, e.angles),
-                None => continue,
+        for (id, class, name, origin, angles) in new {
+            let Some(shape) = self.shape(vfs, &class, &name) else {
+                continue;
             };
             let rotation = Quat::from_mat3(&angles.to_mat3());
-            let center = bounds.center();
-            let half_extent = (bounds.size() * 0.5).max(Vec3::splat(0.5));
-            let material = prop_material(entities, id, half_extent);
+            // The body's mass, friction and bounciness come from the entity's
+            // object properties (`mass`, `friction`, `elasticity`) so a
+            // designer can make a heavy crate or a slippery one without
+            // touching code.
+            let material = prop_material(entities, id, shape.volume());
             // The body sits at the model's visual centre, so an off-centre
             // model still rests where it draws.
-            let body = self.rigid.add_dynamic_box_material(
-                half_extent,
-                origin + rotation * center,
-                rotation,
-                material,
-            );
-            self.props.insert(
-                id,
-                PropBody {
-                    body,
-                    center,
-                    half_extent,
-                },
-            );
+            let position = origin + rotation * shape.center;
+            let body = match &shape.hull {
+                Some(hull) => self
+                    .rigid
+                    .add_dynamic_hull(hull, position, rotation, material),
+                None => self.rigid.add_dynamic_box_material(
+                    shape.half_extent,
+                    position,
+                    rotation,
+                    material,
+                ),
+            };
+            self.props.insert(id, PropBody { body, shape });
         }
+    }
+
+    /// The shape of a model, read the first time it is asked for. `None` if it
+    /// will not load, which is said once, as `class`'s trouble.
+    fn shape(&mut self, vfs: &Vfs, class: &str, name: &str) -> Option<Arc<Shape>> {
+        if let Some(known) = self.shapes.get(name) {
+            return known.clone();
+        }
+        let shape = Shape::load(vfs, name).map(Arc::new);
+        if shape.is_none() {
+            log::warn!("physics: {class}: model {name} would not load; no body");
+        }
+        self.shapes.insert(name.to_string(), shape.clone());
+        shape
+    }
+
+    /// The props that knocked against something in the last step, hardest
+    /// first. Both, when two props knocked together.
+    pub fn impacts(&self) -> Vec<Impact> {
+        let hits = self.rigid.hits();
+        if hits.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<Impact> = self
+            .props
+            .iter()
+            .filter_map(|(&id, prop)| {
+                // However many corners it came down on, it is one knock.
+                let hit = hits
+                    .iter()
+                    .filter(|hit| hit.bodies.contains(&prop.body))
+                    .max_by(|a, b| a.speed.total_cmp(&b.speed))?;
+                Some(Impact {
+                    id,
+                    material: prop.shape.material.clone(),
+                    point: hit.point,
+                    speed: hit.speed,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| b.speed.total_cmp(&a.speed));
+        out
     }
 
     /// Every prop's motion: `(entity, linear, angular, awake)`. What a saved
@@ -563,7 +667,7 @@ impl PhysicsProps {
     /// The collision box half-extents of one prop, for placing it without
     /// pushing it through a wall.
     pub fn prop_half_extent(&self, id: EntityId) -> Option<Vec3> {
-        self.props.get(&id).map(|p| p.half_extent)
+        self.props.get(&id).map(|p| p.shape.half_extent)
     }
 
     /// Steer a carried prop towards where the player is holding it.
@@ -813,19 +917,27 @@ impl PhysicsProps {
         true
     }
 
-    /// Wireframe boxes for every prop, for the in-game physics debug view.
+    /// The outline of every prop's shape, for the in-game physics debug view.
     pub fn debug_lines(&self) -> Vec<DebugLine> {
         let mut lines = Vec::with_capacity(self.props.len() * 12);
         for prop in self.props.values() {
             let (position, rotation) = self.rigid.body_transform(prop.body);
-            let corners = box_corners(prop.half_extent, position, rotation);
-            for (a, b) in Aabb::EDGES {
-                lines.push(DebugLine {
-                    a: corners[a],
-                    b: corners[b],
-                    color: [0.2, 1.0, 0.3],
-                });
-            }
+            let edges = match &prop.shape.hull {
+                Some(hull) => hull
+                    .edges()
+                    .iter()
+                    .map(|(a, b)| (position + rotation * *a, position + rotation * *b))
+                    .collect(),
+                None => {
+                    let corners = box_corners(prop.shape.half_extent, position, rotation);
+                    Aabb::EDGES.map(|(a, b)| (corners[a], corners[b])).to_vec()
+                }
+            };
+            lines.extend(edges.into_iter().map(|(a, b)| DebugLine {
+                a,
+                b,
+                color: [0.2, 1.0, 0.3],
+            }));
         }
         lines
     }
@@ -872,7 +984,7 @@ pub struct HoldLimits {
 /// The world-space axis-aligned bounds of one prop's oriented box.
 fn prop_aabb(rigid: &PhysicsWorld, prop: &PropBody) -> Aabb {
     let (position, rotation) = rigid.body_transform(prop.body);
-    Aabb::from_points(&box_corners(prop.half_extent, position, rotation))
+    Aabb::from_points(&box_corners(prop.shape.half_extent, position, rotation))
 }
 
 /// The world-space corners of a turned box, in [`Aabb::corners`]'s order.
@@ -884,14 +996,10 @@ fn box_corners(half_extent: Vec3, position: Vec3, rotation: Quat) -> [Vec3; 8] {
 
 /// Read the physical material a prop's object properties describe.
 ///
-/// `mass` is kilograms; the prop's box volume turns it into a density for
-/// Box3D. `friction` and `elasticity` are the usual 0..1 physical
+/// `mass` is kilograms; the `volume` of the prop's shape turns it into a
+/// density for Box3D. `friction` and `elasticity` are the usual 0..1 physical
 /// coefficients. Any key left unset falls back to a wood crate.
-fn prop_material(
-    entities: &EntityWorld,
-    id: EntityId,
-    half_extent: Vec3,
-) -> kerosene_physics::rigid::BodyMaterial {
+fn prop_material(entities: &EntityWorld, id: EntityId, volume: f32) -> BodyMaterial {
     // Through `keyvalue`, so a game that gives its props a component with
     // these keys is read the same as one that leaves them loose.
     let key = |name: &str, default: f32| {
@@ -907,14 +1015,13 @@ fn prop_material(
     // arrived with: it accelerates until the numbers stop meaning anything.
     let friction = key("friction", 0.8).max(0.0);
     let restitution = key("elasticity", 0.1).clamp(0.0, 1.0);
-    let mut material = kerosene_physics::rigid::BodyMaterial {
-        density: kerosene_physics::rigid::BodyMaterial::wood().density,
+    let mut material = BodyMaterial {
+        density: BodyMaterial::wood().density,
         friction,
         restitution,
     };
     if mass_kg > 0.0 {
-        let volume = half_extent.x * half_extent.y * half_extent.z * 8.0;
-        material.density = kerosene_physics::rigid::BodyMaterial::density_for_mass(mass_kg, volume);
+        material.density = BodyMaterial::density_for_mass(mass_kg, volume);
     }
     material
 }
@@ -927,17 +1034,137 @@ pub struct DebugLine {
     pub color: [f32; 3],
 }
 
-/// The bounding box of a `.kmdl` model, by the name an entity refers to it.
-fn model_bounds(vfs: &Vfs, name: &str) -> Option<Aabb> {
-    let path = kerosene_asset::model_path(name);
-    let bytes = vfs.read(&path).ok()?;
-    let model = kerosene_asset::Model::from_bytes(&bytes).ok()?;
-    Some(model.bounds)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 16-unit cube about its own middle.
+    fn cube_shape() -> Arc<Shape> {
+        Arc::new(Shape {
+            center: Vec3::ZERO,
+            half_extent: Vec3::splat(8.0),
+            hull: None,
+            material: String::new(),
+        })
+    }
+
+    /// A model whose vertices are `points`, drawn as nothing in particular.
+    fn model_of(points: &[Vec3]) -> kerosene_asset::Model {
+        let mut model = kerosene_asset::Model::new();
+        model.vertices = points
+            .iter()
+            .map(|&p| kerosene_asset::Vertex::rigid(p, Vec3::Z, [0.0; 2]))
+            .collect();
+        model.recompute_bounds();
+        model
+    }
+
+    /// A barrel lying along X, 48 long and 32 across, off to one side of its
+    /// own origin.
+    fn barrel() -> kerosene_asset::Model {
+        let rim = |x: f32| {
+            (0..24).map(move |i| {
+                let (sin, cos) = (i as f32 / 24.0 * std::f32::consts::TAU).sin_cos();
+                Vec3::new(x, 100.0 + cos * 16.0, sin * 16.0)
+            })
+        };
+        model_of(&rim(-24.0).chain(rim(24.0)).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_model_collides_as_its_hull_and_a_box_as_a_box() {
+        let shape = Shape::of(&barrel());
+        assert_eq!(shape.center, Vec3::new(0.0, 100.0, 0.0));
+        let hull = shape.hull.as_ref().expect("a barrel is not a box");
+        assert_eq!((hull.corners().len(), hull.edges().len()), (48, 72));
+        // A little under pi/4 of the box it fits in.
+        let share = shape.volume() / (48.0 * 32.0 * 32.0);
+        assert!((0.75..0.786).contains(&share), "{share}");
+
+        let corners = Aabb::new(Vec3::ZERO, Vec3::new(10.0, 20.0, 30.0)).corners();
+        let crate_ = Shape::of(&model_of(&corners));
+        assert!(crate_.hull.is_none());
+        assert_eq!(crate_.volume(), 6000.0);
+        // A flat sheet has no hull, and is the thin box it always was.
+        let sheet = Shape::of(&model_of(&corners[..4]));
+        assert!(sheet.hull.is_none());
+    }
+
+    /// A floor, and a `prop_physics` with this model above it.
+    fn dropped(
+        model: &kerosene_asset::Model,
+        keys: &[(&str, &str)],
+    ) -> (PhysicsProps, EntityWorld, EntityId) {
+        let registry = Arc::new(kerosene_entity::ClassRegistry::new());
+        let mut entities = EntityWorld::new(registry);
+        let mut all = vec![("model", "test"), ("origin", "0 0 60")];
+        all.extend_from_slice(keys);
+        let id = entities.spawn_with("prop_physics", &all);
+        let mut physics = PhysicsProps::new();
+        physics
+            .shapes
+            .insert("test".into(), Some(Arc::new(Shape::of(model))));
+        physics.rigid.add_static_box(
+            Vec3::new(4000.0, 4000.0, 8.0),
+            Vec3::new(0.0, 0.0, -8.0),
+            Quat::IDENTITY,
+        );
+        (physics, entities, id)
+    }
+
+    #[test]
+    fn a_barrel_rolls_where_a_crate_would_stand() {
+        let mut pushed = [barrel(), cube_model()].map(|model| {
+            let (mut physics, mut entities, id) = dropped(&model, &[]);
+            let vfs = Vfs::new();
+            let mut step = |physics: &mut PhysicsProps, ticks| {
+                for _ in 0..ticks {
+                    physics.sync_and_step(1.0 / 64.0, &mut entities, &vfs);
+                }
+                entities.get(id).unwrap().origin
+            };
+            let landed = step(&mut physics, 64);
+            let mass = physics.rigid.mass(physics.body_of(id).unwrap());
+            physics.apply_impulse(id, Vec3::new(0.0, mass * 120.0, 0.0));
+            step(&mut physics, 128).y - landed.y
+        });
+        pushed[1] = pushed[1].abs();
+        assert!(pushed[1] < 40.0, "the crate slid to a stop: {pushed:?}");
+        // The barrel's origin is not its middle, so it swings about as it
+        // rolls; its box would not have gone half as far.
+        assert!(pushed[0].abs() > 100.0, "the barrel rolled: {pushed:?}");
+    }
+
+    fn cube_model() -> kerosene_asset::Model {
+        model_of(&Aabb::new(Vec3::splat(-16.0), Vec3::splat(16.0)).corners())
+    }
+
+    #[test]
+    fn a_props_mass_is_what_its_keys_say_whatever_its_shape() {
+        for model in [barrel(), cube_model()] {
+            let (mut physics, entities, id) = dropped(&model, &[("mass", "70")]);
+            physics.adopt_props(&entities, &Vfs::new());
+            let mass = physics.rigid.mass(physics.body_of(id).unwrap());
+            assert!((mass - 70.0).abs() < 0.1, "{mass}");
+        }
+    }
+
+    #[test]
+    fn a_landing_is_one_impact_and_lying_there_is_none() {
+        let (mut physics, mut entities, id) = dropped(&cube_model(), &[]);
+        let mut knocks = Vec::new();
+        for _ in 0..192 {
+            physics.sync_and_step(1.0 / 64.0, &mut entities, &Vfs::new());
+            knocks.extend(physics.impacts());
+        }
+        // 44 units down: sqrt(2 * 800 * 44) is 265. It comes down flat, on
+        // four corners, and hardly bounces.
+        let first = &knocks[0];
+        assert_eq!(first.id, id);
+        assert!((230.0..290.0).contains(&first.speed), "{first:?}");
+        assert!(first.point.z.abs() < 4.0, "{first:?}");
+        assert!(knocks.len() <= 2, "{knocks:?}");
+    }
 
     #[test]
     fn physics_props_are_recognised_by_class() {
@@ -954,17 +1181,16 @@ mod tests {
         let mut entities =
             EntityWorld::new(std::sync::Arc::new(kerosene_entity::ClassRegistry::new()));
         let e = entities.spawn_with("prop_physics", &[]);
-        let half = Vec3::new(8.0, 8.0, 8.0);
-        let volume = half.x * half.y * half.z * 8.0;
+        let volume = 16.0f32.powi(3);
 
         // Unset keys fall back to wood.
-        let wood = prop_material(&entities, e, half);
+        let wood = prop_material(&entities, e, volume);
         assert_eq!(wood.friction, 0.8);
         assert_eq!(wood.restitution, 0.1);
 
         entities.set_keyvalue(e, "friction", kerosene_entity::Value::Float(0.2));
         entities.set_keyvalue(e, "elasticity", kerosene_entity::Value::Float(0.9));
-        let slippery = prop_material(&entities, e, half);
+        let slippery = prop_material(&entities, e, volume);
         assert_eq!(slippery.friction, 0.2);
         assert_eq!(slippery.restitution, 0.9);
 
@@ -973,22 +1199,19 @@ mod tests {
         // one shakes itself apart.
         entities.set_keyvalue(e, "friction", kerosene_entity::Value::Float(-3.0));
         entities.set_keyvalue(e, "elasticity", kerosene_entity::Value::Float(2.0));
-        let absurd = prop_material(&entities, e, half);
+        let absurd = prop_material(&entities, e, volume);
         assert_eq!(absurd.friction, 0.0);
         assert_eq!(absurd.restitution, 1.0);
 
         // A set mass turns into the density that makes that total mass.
         entities.set_keyvalue(e, "mass", kerosene_entity::Value::Float(64.0));
-        let heavy = prop_material(&entities, e, half);
+        let heavy = prop_material(&entities, e, volume);
         assert!((heavy.density - 64.0 / volume).abs() < 1e-6);
 
         // Zero or negative mass means "derive it", not "weightless".
         entities.set_keyvalue(e, "mass", kerosene_entity::Value::Float(0.0));
-        let derived = prop_material(&entities, e, half);
-        assert_eq!(
-            derived.density,
-            kerosene_physics::rigid::BodyMaterial::wood().density
-        );
+        let derived = prop_material(&entities, e, volume);
+        assert_eq!(derived.density, BodyMaterial::wood().density);
     }
 
     #[test]
@@ -1045,8 +1268,7 @@ mod tests {
             id,
             PropBody {
                 body,
-                center: Vec3::ZERO,
-                half_extent: Vec3::splat(8.0),
+                shape: cube_shape(),
             },
         );
         let vfs = Vfs::new();
@@ -1081,8 +1303,7 @@ mod tests {
             id,
             PropBody {
                 body,
-                center: Vec3::ZERO,
-                half_extent: Vec3::splat(8.0),
+                shape: cube_shape(),
             },
         );
         let vfs = Vfs::new();

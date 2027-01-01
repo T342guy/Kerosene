@@ -108,13 +108,13 @@ config:
   layout: elk
 ---
 flowchart TB
-    A["time += dt; tick_count += 1<br/>previous_origin = movement.origin"] --> B["view_angles = input.view_angles.clamped_view()"]
+    A["time += dt; tick_count += 1<br/>previous_origin = movement.origin<br/>(a demo swaps the input here, or notes it)"] --> B["view_angles = input.view_angles.clamped_view()"]
     B --> C["entities.set_trace(developer &gt;= 2)"]
     C --> D["game.pre_tick(engine, input, dt)"]
     D --> E["build PlayerCollision for this tick"]
     E --> F["movement_params() from sv_* convars"]
     F --> G["kerosene_physics::player_move(...)"]
-    G --> H["fall damage if landed fast"]
+    G --> H["landing sound, fall damage<br/>if landed fast"]
     H --> I["update_footsteps(dt)"]
     I --> J["write player origin back to its entity"]
     J --> K["audio.set_listener(eye, view basis)<br/>set_volume; update_acoustics()"]
@@ -125,7 +125,7 @@ flowchart TB
     O --> P["entities.run(dt)<br/>deliver events, thinks, reclaim removals"]
     P --> Q["take_entity_requests()<br/>engine host_requests"]
     Q --> R["game.tick(engine, input, dt)"]
-    R --> S["physics: sync_player, push_props,<br/>steer held prop, sync_and_step"]
+    R --> S["physics: sync_player, push_props,<br/>steer held prop, sync_and_step,<br/>impact_sounds"]
     S --> T["update_streaming(dt)"]
     T --> U["script on_tick hook, if defined"]
 

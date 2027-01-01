@@ -293,4 +293,12 @@ impl ModelUniform {
             ..ModelUniform::from(pose)
         }
     }
+
+    /// Any transform at all, for a model that is not simply somewhere.
+    pub fn with_transform(transform: Mat4, probe: u32) -> Self {
+        ModelUniform {
+            transform: transform.to_cols_array_2d(),
+            probe: [probe, 0, 0, 0],
+        }
+    }
 }

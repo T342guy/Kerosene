@@ -34,11 +34,31 @@ impl Engine {
             stop_speed: self.console.float("sv_stopspeed"),
             step_size: self.console.float("sv_stepsize"),
             air_speed_cap: self.console.float("sv_air_max_wishspeed"),
+            duck_view_speed: self.console.float("sv_duck_view_speed"),
             ..Default::default()
         };
         // Derived rather than a convar of its own, so changing gravity keeps
         // jump height where the designer put it.
         params.jump_impulse = params.jump_for_height(self.console.float("sv_jump_height"));
+        params.parkour = ParkourParams {
+            wallrun: self.console.bool("sv_wallrun"),
+            wallrun_time: self.console.float("sv_wallrun_time"),
+            wallrun_speed: self.console.float("sv_wallrun_speed"),
+            wallrun_min_speed: self.console.float("sv_wallrun_min_speed"),
+            wallrun_gravity: self.console.float("sv_wallrun_gravity"),
+            wallrun_lift: self.console.float("sv_wallrun_lift"),
+            wall_jump_impulse: params.jump_for_height(self.console.float("sv_walljump_height")),
+            wall_jump_push: self.console.float("sv_walljump_push"),
+            air_jumps: self.console.int("sv_airjumps").max(0) as u32,
+            air_jump_impulse: params.jump_for_height(self.console.float("sv_airjump_height")),
+            slide: self.console.bool("sv_slide"),
+            slide_boost: self.console.float("sv_slide_boost"),
+            slide_speed: self.console.float("sv_slide_speed"),
+            slide_cooldown: self.console.float("sv_slide_cooldown"),
+            slide_friction: self.console.float("sv_slide_friction"),
+            slide_min_speed: self.console.float("sv_slide_min_speed"),
+            slide_end_speed: self.console.float("sv_slide_end_speed"),
+        };
         // `player_speedmod`'s, kept on the player's entity so a save keeps it.
         let scale = self
             .player
@@ -65,17 +85,19 @@ impl Engine {
         );
     }
 
-    /// Emit a footstep when the player has travelled a stride on the ground.
+    /// Emit a footstep when the player has travelled a stride on the ground,
+    /// or along a wall.
     ///
     /// The surface the player is standing on is resolved each step through the
     /// trace's material, so a footstep on metal sounds different from one on
     /// concrete — which is the whole point of `$surfaceprop`. Distance is
-    /// accumulated only while grounded, so jumping and air-strafing do not
-    /// tick the stride forward.
+    /// accumulated only while there is something underfoot, so jumping,
+    /// air-strafing and sliding do not tick the stride forward.
     pub(super) fn update_footsteps(&mut self, dt: f32) {
         let (horizontal, origin) = {
             let movement = &self.player.movement;
-            if !movement.on_ground {
+            let walking = movement.on_ground && !movement.parkour.sliding;
+            if !walking && movement.parkour.wall.is_none() {
                 return;
             }
             // Horizontal speed only: standing still, however long, is silent.
@@ -95,17 +117,90 @@ impl Engine {
         }
         self.player.step_distance = 0.0;
 
-        let Some(surface) = self.surface_property_at(origin) else {
-            return;
-        };
-        let vfs = self.vfs.clone();
-        let sound = surface.footstep_sound(self.player.step_index);
-        self.player.step_index = self.player.step_index.wrapping_add(1);
-        self.audio.play_if_present(&vfs, &sound, Some(origin), 0.5);
+        self.step_sound(origin, 0.5);
     }
 
-    /// Resolve the physical surface under a point by tracing down and looking
-    /// up the material's `$surfaceprop`.
+    /// The sound of a foot coming down at `origin`, on whatever is there.
+    pub(super) fn step_sound(&mut self, origin: Vec3, volume: f32) {
+        // Underfoot, which on a wall is sideways.
+        let reach = self.console.float("sv_footstep_trace");
+        let feet = match self.player.movement.parkour.wall {
+            Some(wall) => -wall * reach,
+            None => -Vec3::Z * reach,
+        };
+        let Some(surface) = self.surface_property_at(origin, feet) else {
+            return;
+        };
+        let step = self.player.step_index;
+        self.player.step_index = step.wrapping_add(1);
+        self.surface_sound(surface, origin, volume, |s| s.footstep_sound(step));
+    }
+
+    /// The sound of landing at `speed`: a footstep, and a louder one the
+    /// further the fall. Stepping off a kerb makes none.
+    pub(super) fn landing_sound(&mut self, speed: f32) {
+        if speed < 140.0 {
+            return;
+        }
+        self.player.step_distance = 0.0;
+        self.step_sound(self.player.movement.origin, (speed / 500.0).clamp(0.5, 1.0));
+    }
+
+    /// Knocks the props have taken this tick.
+    pub(super) fn impact_sounds(&mut self) {
+        /// A prop settling on its corners is one sound and not a drum roll.
+        const APART: f32 = 0.12;
+        /// A heap coming down is a few sounds at once; more only add up to a
+        /// roar, and use up the mixer's voices.
+        const AT_ONCE: usize = 4;
+
+        let time = self.time;
+        // A clock that went back is a new level.
+        self.knocked
+            .retain(|_, at| (0.0..APART).contains(&(time - *at)));
+        let quiet = self.console.float("phys_impact_min_speed").max(0.0);
+        let heard: Vec<_> = self
+            .physics
+            .impacts()
+            .into_iter()
+            .filter(|hit| hit.speed >= quiet && !self.knocked.contains_key(&hit.id))
+            .take(AT_ONCE)
+            .collect();
+        for hit in heard {
+            self.knocked.insert(hit.id, time);
+            let surface = self.surface_of(&hit.material).unwrap_or_default();
+            let take = self.impact_take;
+            self.impact_take = take.wrapping_add(1);
+            let volume = (hit.speed / 500.0).clamp(0.1, 1.0);
+            self.surface_sound(surface, hit.point, volume, |s| s.impact_sound(take));
+        }
+    }
+
+    /// Play a sound a surface makes, or what it
+    /// [sounds like](kerosene_asset::SurfaceProperty::sounds_like) if the game
+    /// has none for it, or nothing.
+    fn surface_sound(
+        &mut self,
+        surface: kerosene_asset::SurfaceProperty,
+        at: Vec3,
+        volume: f32,
+        name: impl Fn(&kerosene_asset::SurfaceProperty) -> String,
+    ) {
+        let vfs = self.vfs.clone();
+        let mut next = Some(surface);
+        while let Some(surface) = next {
+            let played = self
+                .audio
+                .play_if_present(&vfs, &name(&surface), Some(at), volume);
+            if played.is_some() {
+                return;
+            }
+            next = surface.sounds_like();
+        }
+    }
+
+    /// Resolve the physical surface `reach` away from a point by tracing to it
+    /// and looking up the material's `$surfaceprop`.
     ///
     /// The trace reports the texinfo of the face it hit, and the BSP names that
     /// texinfo's material; the material file then carries the `$surfaceprop`.
@@ -114,13 +209,13 @@ impl Engine {
     pub(super) fn surface_property_at(
         &self,
         origin: Vec3,
+        reach: Vec3,
     ) -> Option<kerosene_asset::SurfaceProperty> {
         let bsp = &self.level.as_ref()?.bsp;
-        let down = origin + Vec3::new(0.0, 0.0, -self.console.float("sv_footstep_trace"));
         let hull = self.player.movement.hull();
         let trace = bsp.trace_box(
             origin + Vec3::Z,
-            down,
+            origin + reach,
             hull.mins,
             hull.maxs,
             contents::MASK_PLAYER_SOLID,
@@ -128,14 +223,18 @@ impl Engine {
         if trace.texture_index < 0 {
             return None;
         }
-        let name = bsp.texinfo_name(trace.texture_index as usize);
-        if name.is_empty() {
+        self.surface_of(bsp.texinfo_name(trace.texture_index as usize))
+    }
+
+    /// The `$surfaceprop` of a material, by name.
+    fn surface_of(&self, material: &str) -> Option<kerosene_asset::SurfaceProperty> {
+        if material.is_empty() {
             return None;
         }
         let source = kerosene_asset::WithMaterialSources(&*self.vfs);
         let material = self
             .resources
-            .load::<kerosene_asset::Material>(&source, &kerosene_asset::material_path(name))
+            .load::<kerosene_asset::Material>(&source, &kerosene_asset::material_path(material))
             .get()?;
         Some(material.surface_type())
     }
@@ -297,12 +396,9 @@ impl Engine {
     /// judder on any display refreshing faster than 64 Hz -- which is all of
     /// them now.
     pub fn interpolated_eye(&self, alpha: f32) -> Vec3 {
-        let hull = self.player.movement.hull();
-        let position = self
-            .player
-            .previous_origin
-            .lerp(self.player.movement.origin, alpha.clamp(0.0, 1.0));
-        position + Vec3::Z * hull.view_height
+        let (player, alpha) = (&self.player, alpha.clamp(0.0, 1.0));
+        let before = player.previous_origin + Vec3::Z * player.previous_view_height;
+        before.lerp(player.movement.eye_position(), alpha)
     }
 
     /// Forget the carried prop without throwing it: its physics world is

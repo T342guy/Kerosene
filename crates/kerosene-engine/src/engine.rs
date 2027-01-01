@@ -21,10 +21,10 @@ use kerosene_bsp::{Bsp, contents};
 use kerosene_console::{ConVarFlags, Console, requests};
 use kerosene_entity::{ClassRegistry, EntityId, EntityWorld, SpawnError, Value};
 use kerosene_math::{Aabb, Angles, Pose, Quat, Vec3};
-use kerosene_physics::{MoveInput, MoveParams, MoveState};
+use kerosene_physics::{MoveInput, MoveParams, MoveResult, MoveState, ParkourParams};
 use kerosene_script::rhai;
 use kerosene_vfs::{Vfs, VfsError};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -121,12 +121,19 @@ pub struct Engine {
     /// The prop the pick-up tool is carrying, and how to keep it facing the
     /// player as they turn.
     held_prop: Option<HeldProp>,
+    /// When each prop last made a sound by knocking into something.
+    knocked: BTreeMap<EntityId, f32>,
+    /// Which impact sound played last, so the next is another.
+    impact_take: u8,
     /// Accumulated real time not yet simulated.
     accumulator: f32,
     /// Each moving brush model's pose as of the end of the previous tick, by
     /// BSP model index, so rendering can interpolate a door or rotating
     /// brush's motion instead of snapping it to a new pose every tick.
     pub(crate) previous_brush_poses: HashMap<usize, (Vec3, Angles)>,
+    /// Where each [`ModelRole::Drawn`](kerosene_entity::ModelRole::Drawn)
+    /// entity was when the last tick began.
+    previous_drawn_poses: HashMap<EntityId, (Vec3, Angles)>,
     /// Bumped by every successful `load_map`, so a host can tell "the same
     /// map, loaded again" from "nothing happened" -- a name cannot.
     pub(crate) load_generation: u64,
@@ -170,6 +177,10 @@ pub struct Engine {
     /// a game reads it for its own `+actions` and changes it for a key
     /// rebinding screen.
     pub input: crate::input::InputSystem,
+    /// The demo being recorded or played.
+    pub(crate) demo: crate::demo::State,
+    /// How the last playback went.
+    pub(crate) demo_result: Option<crate::demo::DemoResult>,
     /// Punches, shakes, zoom and the game's camera. See [`crate::view`].
     pub(crate) view: crate::view::ViewEffects,
     /// Set when the engine points the player itself -- a spawn, a loaded
@@ -226,6 +237,12 @@ pub struct PlayerState {
     /// Simulation state at the start and end of the current tick, so rendering
     /// can interpolate between them instead of stuttering at the tick rate.
     pub previous_origin: Vec3,
+    /// The eyes' height over the origin at the start of the tick, for the same
+    /// reason.
+    pub previous_view_height: f32,
+    /// What came of the last tick's movement: jumped, landed, took hold of a
+    /// wall. For a game to make a sound or a mark of.
+    pub moved: MoveResult,
     pub health: f32,
     /// Whether the use key was down last tick.
     ///
@@ -249,6 +266,8 @@ impl Default for PlayerState {
             movement: MoveState::default(),
             view_angles: Angles::ZERO,
             previous_origin: Vec3::ZERO,
+            previous_view_height: MoveState::default().view_height,
+            moved: MoveResult::default(),
             health: 100.0,
             use_held: false,
             attack_held: false,
@@ -334,6 +353,8 @@ impl Engine {
         crate::ui::register(&mut console);
         crate::platform::register(&mut console);
         crate::save::register(&mut console);
+        crate::demo::register(&mut console);
+        crate::demo::mark_local(&mut console);
         // Who is running, for `version`: read-only in all but name, since
         // nothing sets it after this.
         let running = match config.version.is_empty() {
@@ -405,8 +426,11 @@ impl Engine {
             animations: crate::animation::Animations::new(),
             player: PlayerState::default(),
             held_prop: None,
+            knocked: BTreeMap::new(),
+            impact_take: 0,
             accumulator: 0.0,
             previous_brush_poses: HashMap::new(),
+            previous_drawn_poses: HashMap::new(),
             load_generation: 0,
             wants_audio: config.audio,
             time: 0.0,
@@ -424,6 +448,8 @@ impl Engine {
             debug_draw: Default::default(),
             rng: kerosene_math::Rng::default(),
             input: crate::input::InputSystem::new(),
+            demo: Default::default(),
+            demo_result: None,
             view: Default::default(),
             view_forced: false,
             pending_save: None,
@@ -782,6 +808,58 @@ mod tests {
         let mut vfs = Vfs::new();
         vfs.add_directory(dir, "GAME");
         vfs
+    }
+
+    /// A game with one class of its own: a model that is only drawn.
+    struct Ghosts;
+
+    impl Game for Ghosts {
+        fn classes(&self, registry: &mut ClassRegistry) {
+            let role = kerosene_entity::ModelRole::Drawn;
+            registry.register(kerosene_entity::ClassDef::new("ghost").model(role));
+        }
+    }
+
+    #[test]
+    fn a_drawn_model_is_seen_moving_and_is_not_there() {
+        let mut engine = Engine::with_game(&EngineConfig::default(), Box::new(Ghosts));
+        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        let idle = InputState::default();
+        engine.tick(1.0 / 64.0, &idle);
+        // Right where the player is about to walk.
+        let start = engine.player.movement.origin;
+        let at = start + Vec3::new(40.0, 0.0, 0.0);
+        let id = engine.spawn_entity("ghost", &[("model", "props/crate")]);
+        engine.entities.get_mut(id).unwrap().origin = at;
+        let forward = InputState {
+            forward: 1.0,
+            view_angles: Angles::ZERO,
+            ..Default::default()
+        };
+        for _ in 0..32 {
+            engine.tick(1.0 / 64.0, &forward);
+        }
+        assert!(
+            engine.player.movement.origin.x > at.x + 20.0,
+            "walked through it"
+        );
+        let hit = engine.trace_ray(start + Vec3::Z * 8.0, at + Vec3::Z * 8.0);
+        assert!(hit.is_none_or(|hit| hit.entity != Some(id)));
+        assert_eq!(engine.physics.prop_half_extent(id), None);
+
+        // Drawn part of the way through a step, and not on the way of a jump.
+        let x = |engine: &Engine| {
+            let ghost = engine.entities.get(id).unwrap();
+            engine.drawn_pose(ghost, 0.5).origin.x - at.x
+        };
+        let go = |engine: &mut Engine, by: f32| {
+            engine.tick(1.0 / 64.0, &idle);
+            engine.entities.get_mut(id).unwrap().origin.x += by;
+        };
+        go(&mut engine, 8.0);
+        assert_eq!(x(&engine), 4.0);
+        go(&mut engine, 1000.0);
+        assert_eq!(x(&engine), 1008.0);
     }
 
     fn not_found(name: &str) -> VfsError {

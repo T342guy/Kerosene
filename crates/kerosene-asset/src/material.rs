@@ -505,6 +505,25 @@ impl SurfaceProperty {
     pub fn footstep_sound(&self, step: u8) -> String {
         format!("footstep/{}/{}", self.as_str(), step % 4 + 1)
     }
+
+    /// The sound of something made of this being knocked, by the naming
+    /// convention `impact/<surface>/<take>`, of which there are three.
+    pub fn impact_sound(&self, take: u8) -> String {
+        format!("impact/{}/{}", self.as_str(), take % 3 + 1)
+    }
+
+    /// What this sounds like when there is no sound of its own for it: soft
+    /// things like earth, and everything else like a hard floor. `None` for
+    /// the hard floor itself.
+    pub fn sounds_like(&self) -> Option<SurfaceProperty> {
+        match self {
+            SurfaceProperty::Default => None,
+            SurfaceProperty::Grass | SurfaceProperty::Snow | SurfaceProperty::Carpet => {
+                Some(SurfaceProperty::Dirt)
+            }
+            _ => Some(SurfaceProperty::Default),
+        }
+    }
 }
 
 /// The bands acoustics are tabulated in, in hertz. The same four the mixer's

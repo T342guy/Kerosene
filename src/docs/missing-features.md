@@ -28,13 +28,12 @@ elsewhere in these docs.
 - ~~**No panic hook, no crash log.**~~ Fixed:
   `kerosene_console::install_crash_handler` writes `crash.log` beside the
   binary with the panic, a backtrace and the last 64 log lines.
-- **No demo recording.** The most conspicuous Source feature not here, and
-  the one the architecture most obviously supports: the tick is fixed, the
-  simulation runs headless, and input arrives as an `InputState` per tick.
-  Recording those is nearly free and buys replays, ghosts for the time-trial
-  genre, bug reports that reproduce, and a regression harness for the
-  movement solver. The determinism claim in `positioning.md` is unproven
-  until something replays.
+- ~~**No demo recording.**~~ Fixed: `record`, `stop`, `playdemo` and
+  `demos`, and `--playdemo` to play one with no window and fail if it comes
+  out differently. A demo is each tick's input and commands, with a checksum
+  of the game every second. What a menu button runs and what a game changes
+  from `Game::frame` are not in one, and it plays only on the map and the
+  build it was made with.
 - ~~**No game-state serialization at all.**~~ Fixed: saved games are JSON
   through `serde`, level changes carry state across, and saves mirror to the
   store's cloud. See [Saving and level changes](../gamedev/saving.md).
@@ -157,17 +156,18 @@ for completeness.
   (`TraceHit::entity`). Still missing: overlap and radius queries ("what is
   within 200 units"), and traces against a turned prop's real box rather
   than the world box around it.
-- **Determinism is asserted, not audited.** `rayon` is on the compile side
-  today, but nothing guards the simulation path against it, or against a
-  `HashMap` iteration order reaching gameplay. The demo replay in section 1
-  is the test that would catch it.
+- ~~**Determinism is asserted, not audited.**~~ `tests/demo.rs` plays a
+  session back at different frame rates and in a new engine, and compares
+  every second of it. It found one: props were simulated in a `HashMap`'s
+  order, so a heap of crates fell differently each time. Still only tested on
+  one machine at a time, and not between kinds of processor.
 
 ## 5. Animation and characters
 
 - ~~**Skeletal animation playback.**~~ Fixed for `prop_dynamic`: clips play,
-  loop or hold, and crossfade on change. Still missing: a viewmodel -- the
-  weapon in front of the camera, the first thing a shooter needs from this --
-  and animation events (a footstep sound on frame 12).
+  loop or hold, and crossfade on change. `Engine::set_view_model` draws a
+  weapon in front of the camera, at rest: an animated one is still missing,
+  and so are animation events (a footstep sound on frame 12).
 - **Animation state machines** (the Animator equivalent). None: two-clip
   crossfades only.
 - **Morph targets / blend shapes.** None.
@@ -205,14 +205,12 @@ for completeness.
   no volume convars for an options screen to drive.
 - **Streaming audio.** Sounds are decoded whole; no streaming for long
   ambience or music.
-- **Footstep/impact effects.** `$surfaceprop` now parses into a
-  [`SurfaceProperty`](kerosene_asset::SurfaceProperty), and the engine traces
-  to resolve it and emits stride-timed footstep sounds (`footstep/<surface>/n`)
-  named off it. Impact effects are still not emitted -- neither the player's
-  own landings nor a physics prop striking a wall makes a sound, though the
-  solver reports every one of those collisions -- and no footstep sound
-  files ship, so a game without its own has silent steps (quietly: a game
-  with no footsteps has made a choice).
+- ~~**Footstep/impact effects.**~~ Fixed: steps and landings sound of the
+  floor's `$surfaceprop` (`footstep/<surface>/1` to `4`), and a physics prop
+  that hits something sounds of its own (`impact/<surface>/1` to `3`), louder
+  the harder. Stock sounds ship for both, made by
+  `crates/kerosene-audio/examples/stock_sounds.rs`. Still missing: what the
+  *other* surface adds to a hit, scraping and rolling, and dust or sparks.
 - **Procedural audio.** None.
 
 ## 8. UI and HUD
@@ -253,7 +251,8 @@ for completeness.
 - **Weapons and combat.** A stub exists (`kerosene_game::weapons`): three
   hitscan weapons with ammo, reload, spread and recoil, and a dash on a
   cooldown. A shot marks walls and shoves props; nothing takes damage, and
-  there are no projectiles, viewmodels or firing sounds.
+  there are no projectiles or firing sounds, and the stock weapons have no
+  model to hold.
 - **Damage model.** Only player fall damage. No damage types, armor, enemy
   health, or hit reactions, and no `OnDamaged` output on entities.
 - **Inventory / items / pickups.** None.
@@ -472,8 +471,8 @@ The runtime:
 - **Video.** ~~Fullscreen, `-w`/`-h`/`-fullscreen`, a clamped `cl_fov`,
   `screenshot`~~ are in. Still no render scale, texture-quality or
   anisotropy settings, and no UI text scale.
-- **Feel.** Ducking snaps the view; no head bob, view roll, landing punch
-  or step smoothing; crouch-jumping does not tuck the feet; no underwater
+- **Feel.** ~~Ducking snaps the view.~~ Still no head bob, landing punch or
+  step smoothing, and the view rolls only in a wallrun; crouch-jumping does not tuck the feet; no underwater
   tint, fog or muffling; no drowning, though `WaterLevel::Eyes` is there to
   drive it.
 - **Rendering.** ~~Fog~~ is in, set on a map's `worldspawn`; it is the same
@@ -732,16 +731,13 @@ Deliberately not:
    them. What is missing is the NPC that walks them.
 2. **The solver already does convex hulls; props do not use them.**
    `PhysicsWorld` exposes `add_dynamic_hull`, and world brushes and
-   `detail` go in as static hulls, so the hull path is real and running.
-   But `prop_physics` bodies are built from the model's bounding box
-   (`add_dynamic_box_material`), so a barrel collides as a crate. Nothing
-   calls `add_dynamic_hull`. Closing this is wiring a hull out of `.kmdl`
-   geometry, not new physics.
+   `detail` go in as static hulls, and a prop is the convex hull of its
+   model, so a barrel rolls. One hull each: a prop with a hole in it, such as
+   a tyre or a table, is filled in. To the player's movement every prop is
+   still its box.
 3. **`$surfaceprop` is driven at runtime.** Traces now report the texinfo they
    hit, the engine resolves that to a material and its `$surfaceprop`, and
-   footsteps emit from it. The remaining gap is the *other* side of the coin
-   -- impact effects -- and the sound assets themselves, which are content
-   rather than code.
+   footsteps and impacts emit from it.
 
 ## An order
 
@@ -751,16 +747,14 @@ shooter or immersive sim, cheapest first.
 1. ~~**Interpolation, MSAA, runtime mipmaps, texdata dimensions.**~~ Done.
 2. ~~**CI.**~~ Done: `fmt`, `clippy`, the layering check and the tests on
    Linux, a build on Windows and macOS, and a new game made and played.
-3. **Demo record and playback.** Proves determinism, becomes the movement
-   solver's regression fixture, and is the ghost system for genre 3.
+3. ~~**Demo record and playback.**~~ Done.
 4. ~~**A game UI layer and save/load.**~~ Done, with a main menu, a loading
    screen and save and load pages.
 5. **Chisel: instances.** VisGroups and autosave are in; this is what
    remains of making the second real map editable.
 6. **Weapons and damage.** Hitscan, ammo, `OnDamaged`, decals for the holes.
 7. ~~**Steam, Workshop first.**~~ Done, as the `steam` feature.
-8. **Impact sounds.** The physics sandbox sounding like one; the room it
-   happens in already rings.
+8. ~~**Impact sounds.**~~ Done.
 
 Everything after that -- animation, NPCs, networking -- is in the sections
 above and is not smaller for being later.

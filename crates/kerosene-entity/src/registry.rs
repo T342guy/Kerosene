@@ -58,6 +58,10 @@ pub enum ModelRole {
     /// Drawn with its skeleton posed, and moved by entity I/O:
     /// `prop_dynamic`. Collided with as it stands.
     Animated,
+    /// Drawn wherever the game moves it to, and nothing more: no body, and
+    /// nothing in the world or any trace meets it. A ghost, a marker, a shell
+    /// flying out of a gun. No stock class is one.
+    Drawn,
 }
 
 impl ModelRole {

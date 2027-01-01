@@ -58,6 +58,11 @@ impl ConVarFlags {
     pub const DEVELOPMENT: ConVarFlags = ConVarFlags(1 << 6);
     /// The server is allowed to run this on a client.
     pub const SERVER_CAN_EXECUTE: ConVarFlags = ConVarFlags(1 << 7);
+    /// Nothing to do with how the game plays out: left out of a recorded
+    /// demo, and allowed while one is playing. An archived convar is a
+    /// person's own setting, and is taken to have it unless it is
+    /// [`REPLICATED`](Self::REPLICATED).
+    pub const DONT_RECORD: ConVarFlags = ConVarFlags(1 << 8);
 
     /// Whether every flag in `other` is set.
     #[inline]
@@ -77,6 +82,7 @@ impl ConVarFlags {
             (Self::HIDDEN, "hidden"),
             (Self::DEVELOPMENT, "development"),
             (Self::SERVER_CAN_EXECUTE, "server_can_execute"),
+            (Self::DONT_RECORD, "dont_record"),
         ] {
             if self.contains(flag) {
                 parts.push(name);
@@ -137,6 +143,14 @@ impl ConVar {
     /// Whether it holds its default.
     pub fn is_default(&self) -> bool {
         self.value == self.default
+    }
+
+    /// Whether the game's course depends on it, rather than what one person
+    /// sees, hears or prefers. See [`ConVarFlags::DONT_RECORD`].
+    pub fn is_the_games(&self) -> bool {
+        let personal = self.flags.contains(ConVarFlags::ARCHIVE)
+            && !self.flags.contains(ConVarFlags::REPLICATED);
+        !personal && !self.flags.contains(ConVarFlags::DONT_RECORD)
     }
 
     fn apply(&mut self, raw: &str) {
@@ -283,7 +297,8 @@ pub struct Console {
     change_callbacks: HashMap<String, Vec<ChangeFn>>,
     commands: HashMap<String, ConCommand>,
     aliases: HashMap<String, String>,
-    buffer: VecDeque<String>,
+    /// Commands to run, and whether a person gave each.
+    buffer: VecDeque<(String, bool)>,
     log: VecDeque<LogLine>,
     history: Vec<String>,
     /// Set by the `wait` command; blocks the rest of the buffer until the
@@ -295,6 +310,14 @@ pub struct Console {
     /// is where the next of them goes: the rest of an alias comes before the
     /// rest of the config that used it.
     put_back: usize,
+    /// Whether what is running now came from a person -- typed, or a key --
+    /// rather than from the game.
+    by_hand: bool,
+    /// The commands people have given that the game's course depends on, while
+    /// something wants to know.
+    given: Option<Vec<String>>,
+    /// Whether those commands are refused instead.
+    locked: bool,
     /// Reads a config file by name. Wired to the VFS by the engine, left
     /// unset in tools that have no filesystem of their own.
     exec_handler: Option<ExecHandler>,
@@ -373,6 +396,9 @@ impl Console {
             waiting: false,
             wait_frames: 0,
             put_back: 0,
+            by_hand: false,
+            given: None,
+            locked: false,
             exec_handler: None,
             exec_depth: 0,
             requests: VecDeque::new(),
@@ -761,7 +787,7 @@ impl Console {
     /// Queue text for execution on the next [`Console::run_buffered`].
     pub fn enqueue(&mut self, text: impl Into<String>) {
         for cmd in split_commands(&text.into()) {
-            self.buffer.push_back(cmd);
+            self.buffer.push_back((cmd, false));
         }
     }
 
@@ -770,7 +796,7 @@ impl Console {
     /// the rest of this frame's queue.
     pub fn enqueue_front(&mut self, text: impl Into<String>) {
         for cmd in split_commands(&text.into()).into_iter().rev() {
-            self.buffer.push_front(cmd);
+            self.buffer.push_front((cmd, false));
         }
     }
 
@@ -781,11 +807,13 @@ impl Console {
             return;
         }
         while !self.waiting {
-            let Some(cmd) = self.buffer.pop_front() else {
+            let Some((cmd, by_hand)) = self.buffer.pop_front() else {
                 break;
             };
+            self.by_hand = by_hand;
             self.execute_single(&cmd);
         }
+        self.by_hand = false;
         self.waiting = false;
     }
 
@@ -807,7 +835,7 @@ impl Console {
             self.execute_single(&cmd);
         }
         for cmd in commands {
-            self.buffer.insert(self.put_back, cmd);
+            self.buffer.insert(self.put_back, (cmd, self.by_hand));
             self.put_back += 1;
         }
     }
@@ -826,7 +854,92 @@ impl Console {
             }
         }
         self.echo(format!("] {trimmed}"));
+        self.by_hand = true;
         self.execute(trimmed);
+        self.by_hand = false;
+    }
+
+    /// Start or stop keeping the commands people give that the game's course
+    /// depends on: not a volume, not a screenshot, but a cheat, a weapon
+    /// switch, a door fired by hand. An alias or a config counts as what it
+    /// ran. What recording a demo needs; see [`Console::take_given`].
+    pub fn keep_given(&mut self, on: bool) {
+        self.given = on.then(Vec::new);
+    }
+
+    /// The commands given since the last call, in order, each a line that
+    /// [`execute`](Console::execute) does over again.
+    pub fn take_given(&mut self) -> Vec<String> {
+        self.given.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Refuse the commands [`keep_given`](Console::keep_given) would keep: a
+    /// demo is playing, and they would make it something that never happened.
+    /// What the game itself runs is not affected.
+    pub fn lock_given(&mut self, on: bool) {
+        self.locked = on;
+    }
+
+    /// Whether a command that changes the game may go ahead, keeping it if
+    /// somebody wants to know.
+    fn may_give(&mut self, line: &str) -> bool {
+        if !self.by_hand {
+            return true;
+        }
+        if self.locked {
+            self.warn(format!("a demo is playing: `{line}` has to wait for it"));
+            return false;
+        }
+        if let Some(given) = &mut self.given {
+            given.push(line.to_string());
+        }
+        true
+    }
+
+    /// Every convar the game's course depends on that is not at its default,
+    /// sorted by name.
+    pub fn game_convars(&self) -> Vec<(String, String)> {
+        let mut out: Vec<_> = self
+            .cvars
+            .values()
+            .filter(|c| c.is_the_games() && !c.is_default())
+            .map(|c| (c.name.clone(), c.value.clone()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Put every convar the game's course depends on where `values` has it,
+    /// and at its default if it is not there. Returns what
+    /// [`game_convars`](Console::game_convars) said before, to put back.
+    pub fn set_game_convars(&mut self, values: &[(String, String)]) -> Vec<(String, String)> {
+        let before = self.game_convars();
+        // `sv_cheats` first: turning it off takes the cheats with it.
+        let mut names: Vec<String> = self
+            .cvars
+            .values()
+            .filter(|c| c.is_the_games())
+            .map(|c| c.name.clone())
+            .collect();
+        names.sort_by_key(|n| (n != "sv_cheats", n.clone()));
+        for name in names {
+            let value = match values.iter().find(|(n, _)| *n == name) {
+                Some((_, value)) => value.clone(),
+                None => self.cvars[&name].default.clone(),
+            };
+            self.set(&name, &value);
+        }
+        before
+    }
+
+    /// Add flags to a command or a convar that is already registered.
+    pub fn add_flags(&mut self, name: &str, flags: ConVarFlags) {
+        if let Some(command) = self.commands.get_mut(name) {
+            command.flags = command.flags | flags;
+        }
+        if let Some(cvar) = self.cvars.get_mut(name) {
+            cvar.flags = cvar.flags | flags;
+        }
     }
 
     fn execute_single(&mut self, line: &str) {
@@ -847,7 +960,17 @@ impl Console {
                 ));
                 return;
             }
+            // What a command of the game's does is the command's doing and not
+            // the person's. What `exec` or `toggle` does is still theirs.
+            let by_hand = self.by_hand;
+            if !cmd.flags.contains(ConVarFlags::DONT_RECORD) {
+                if !self.may_give(line) {
+                    return;
+                }
+                self.by_hand = false;
+            }
             (cmd.func)(self, &args);
+            self.by_hand = by_hand;
             return;
         }
 
@@ -880,20 +1003,13 @@ impl Console {
                 }
                 return;
             }
-            let cv = &self.cvars[&name];
-            if cv.flags.contains(ConVarFlags::CHEAT) && !self.cheats_enabled() {
-                self.warn(format!(
-                    "{name} is cheat-protected; set sv_cheats 1 to change it"
-                ));
-                return;
-            }
             // Everything after the name, so `name "two words"` sets both words.
             let value = if args.count() == 2 {
                 args.argv[1].clone()
             } else {
                 args.rest.clone()
             };
-            self.set(&name, &value);
+            self.set_as_user(&name, &value);
             return;
         }
 
@@ -907,9 +1023,8 @@ impl Console {
         !self.has_cvar("sv_cheats") || self.bool("sv_cheats")
     }
 
-    /// Set a convar on a player's say-so -- `toggle`, `revert` -- with cheat
-    /// protection held, as typing `name value` has it. Returns whether it
-    /// was set.
+    /// Set a convar on a player's say-so -- typed, `toggle`, `revert` -- with
+    /// cheat protection held. Returns whether it was set.
     fn set_as_user(&mut self, name: &str, value: &str) -> bool {
         let Some(cv) = self.cvars.get(name) else {
             self.warn(format!("unknown convar '{name}'"));
@@ -921,6 +1036,9 @@ impl Console {
             ));
             return false;
         }
+        if cv.is_the_games() && !self.may_give(&format!("{name} \"{value}\"")) {
+            return false;
+        }
         self.set(name, value);
         true
     }
@@ -929,13 +1047,13 @@ impl Console {
         self.register_cvar(
             "developer",
             "0",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Verbosity of developer output.",
         );
 
         self.register_command(
             "echo",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Print text to the console.",
             |con, args| {
                 let text = args.argv[1..].join(" ");
@@ -945,7 +1063,7 @@ impl Console {
 
         self.register_command(
             "wait",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Hold the commands after this one for a frame, or for several: wait [frames]",
             |con, args| {
                 let frames = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
@@ -957,7 +1075,7 @@ impl Console {
 
         self.register_command(
             "clear",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Clear the console scrollback.",
             |con, _| {
                 con.clear_log();
@@ -966,7 +1084,7 @@ impl Console {
 
         self.register_command(
             "alias",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Define or list command aliases.",
             |con, args| {
                 if args.count() < 2 {
@@ -1000,7 +1118,7 @@ impl Console {
 
         self.register_command(
             "toggle",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Flip a convar between 0 and non-zero.",
             |con, args| {
                 let Some(name) = args.get(1).map(str::to_string) else {
@@ -1015,7 +1133,7 @@ impl Console {
 
         self.register_command(
             "revert",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Put a convar back to its default: revert <convar>",
             |con, args| {
                 let Some(name) = args.get(1).map(str::to_string) else {
@@ -1035,7 +1153,7 @@ impl Console {
 
         self.register_command(
             "incrementvar",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "incrementvar <convar> <min> <max> <delta>",
             |con, args| {
                 let (Some(name), Some(min), Some(max), Some(delta)) = (
@@ -1062,7 +1180,7 @@ impl Console {
 
         self.register_command(
             "exec",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Run a config file.",
             |con, args| {
                 let Some(name) = args.get(1).map(str::to_string) else {
@@ -1092,7 +1210,7 @@ impl Console {
 
         self.register_command(
             "find",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Search convars and commands by substring.",
             |con, args| {
                 let Some(needle) = args.get(1).map(str::to_lowercase) else {
@@ -1129,7 +1247,7 @@ impl Console {
 
         self.register_command(
             "cvarlist",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "List every convar.",
             |con, _| {
                 let mut lines: Vec<String> = con
@@ -1157,7 +1275,7 @@ impl Console {
 
         self.register_command(
             "cmdlist",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "List every command.",
             |con, _| {
                 let mut lines: Vec<String> = con
@@ -1185,7 +1303,7 @@ impl Console {
 
         self.register_command(
             "help",
-            ConVarFlags::NONE,
+            ConVarFlags::DONT_RECORD,
             "Show help for a convar or command.",
             |con, args| {
                 let Some(name) = args.get(1).map(str::to_string) else {
@@ -1359,6 +1477,87 @@ mod tests {
             c.run_buffered();
             assert_eq!(c.string("trail"), so_far);
         }
+    }
+
+    /// A console with something of everything a person might type.
+    fn con_for_demos() -> Console {
+        let mut c = con();
+        c.register_cvar("volume", "1", ConVarFlags::ARCHIVE, "");
+        let both = ConVarFlags::ARCHIVE | ConVarFlags::REPLICATED;
+        c.register_cvar("sv_stream", "1", both, "");
+        c.register_command("slot2", ConVarFlags::NONE, "", |con, _| {
+            con.execute("sv_gravity 1");
+            con.enqueue("sv_gravity 2");
+        });
+        c.register_command("screenshot", ConVarFlags::DONT_RECORD, "", |_, _| {});
+        c.set_exec_handler(|_| Some("slot2\nvolume 0.5\nstep".to_string()));
+        c.execute("alias step \"sv_gravity 5; wait; slot2\"");
+        c
+    }
+
+    #[test]
+    fn the_commands_kept_are_the_ones_that_change_the_game() {
+        let mut c = con_for_demos();
+        c.execute_user("slot2");
+        assert!(c.take_given().is_empty(), "nobody asked yet");
+        c.run_buffered();
+
+        c.keep_given(true);
+        // The player's own business, and looking at a convar.
+        c.execute_user("volume 0.2; screenshot; sv_gravity; echo hello; nonsense");
+        assert!(c.take_given().is_empty());
+        // What the command itself runs follows from it.
+        c.execute_user("slot2; sv_stream 0");
+        c.run_buffered();
+        assert_eq!(c.take_given(), ["slot2", "sv_stream \"0\""]);
+        // What the game runs is the game's.
+        c.execute("sv_gravity 7");
+        c.enqueue("slot2");
+        c.run_buffered();
+        assert!(c.take_given().is_empty());
+        // `toggle` and the rest are kept as what they came to.
+        c.execute_user("toggle sv_stream; toggle volume");
+        assert_eq!(c.take_given(), ["sv_stream \"1\""]);
+        // So is a config, and an alias inside it, and what its `wait` left
+        // for the next frame.
+        c.execute_user("exec any.cfg");
+        assert_eq!(c.take_given(), ["slot2", "sv_gravity \"5\""]);
+        c.run_buffered();
+        assert_eq!(c.take_given(), ["slot2"]);
+    }
+
+    #[test]
+    fn a_locked_console_refuses_what_it_would_have_kept() {
+        let mut c = con_for_demos();
+        c.lock_given(true);
+        c.execute_user("sv_gravity 123; slot2; volume 0.2");
+        assert_eq!(c.float("sv_gravity"), 800.0);
+        assert_eq!(c.float("volume"), 0.2);
+        c.execute("sv_gravity 456");
+        assert_eq!(c.float("sv_gravity"), 456.0, "the game still can");
+        c.lock_given(false);
+        c.execute_user("sv_gravity 123");
+        assert_eq!(c.float("sv_gravity"), 123.0);
+    }
+
+    #[test]
+    fn game_convars_can_be_swapped_for_others_and_put_back() {
+        let mut c = con_for_demos();
+        c.register_cvar("sv_cheats", "0", ConVarFlags::NONE, "");
+        c.register_cvar("noclip", "0", ConVarFlags::CHEAT, "");
+        c.execute("sv_gravity 300; volume 0.2");
+        let theirs = [
+            ("noclip".to_string(), "1".to_string()),
+            ("sv_cheats".to_string(), "1".to_string()),
+        ];
+        let mine = c.set_game_convars(&theirs);
+        assert_eq!(c.float("sv_gravity"), 800.0, "theirs was at its default");
+        assert_eq!(c.game_convars(), theirs);
+        assert_eq!(c.float("volume"), 0.2, "not theirs to change");
+
+        c.set_game_convars(&mine);
+        assert_eq!(c.float("sv_gravity"), 300.0);
+        assert!(!c.bool("noclip") && !c.bool("sv_cheats"));
     }
 
     #[test]

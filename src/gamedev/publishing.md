@@ -99,7 +99,7 @@ roughly the order you will hit them; the fuller list is
 | Write gameplay in Rhai instead of Rust | The script layer is sandboxed on purpose: it cannot allocate an entity, walk the BSP, open a file or touch the renderer. Level glue, yes; a weapon system, no | `scripting.md` |
 | Let players drop loose files beside the `.vault` | The feature that makes modding trivial makes tampering trivial too. There is no signing, no manifest, no integrity check on loose files — only per-entry CRCs *inside* the archive | `tools.md`, Vault; `crates/kerosene-vfs` |
 | Install the game somewhere read-only | The first run writes `engine.kcfg` into the content tree beside the binary. In a read-only install directory that write fails and the defaults apply every run | `crates/kerosene-config` |
-| Rely on the engine being deterministic (replays, ghosts) | Asserted, not audited: nothing replays a session yet to prove it | `missing-features.md` §4 |
+| Rely on the engine being deterministic (replays, ghosts) | Tested: recorded sessions replay to the same result at any frame rate. On one kind of processor; nobody has compared two, so do not trust a replay made on another | `missing-features.md` §4 |
 | Ship on Steam | Build with the `steam` feature and ship with `kiln --ship --steam`. The drawbacks: your game links Valve's proprietary SDK, which the Exception permits but the GPL alone would not, and there is no Steam Input yet | [Steam](steam.md) |
 
 ## Forks and derived engines

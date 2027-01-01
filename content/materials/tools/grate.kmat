@@ -1,4 +1,5 @@
 lit
 {
 	"$basetexture" "tools/grate"
+	"$surfaceprop" "metal"
 }

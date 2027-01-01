@@ -689,6 +689,53 @@ fn the_six_hundredth_model_is_drawn_where_it_is() {
 }
 
 #[test]
+fn what_is_held_is_drawn_over_a_wall_it_is_behind() {
+    use kerosene_render::gpu::load_model;
+
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let content = CubeContent::new("held");
+    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let cube = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    // A floor, and the cube underneath it.
+    let bsp = lit_quad(0, "missing/on/purpose");
+    let atlas = LightmapAtlas::build(&bsp, 1.0);
+    let mesh = WorldMesh::build(&bsp, &atlas);
+    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
+    let probes = GpuProbes::upload(&device, &queue, None);
+    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+    begin(&device, &queue, &mut renderer, &camera_above(100.0));
+    let below = [Pose::IDENTITY, Pose::at(Vec3::new(0.0, 0.0, -40.0))];
+    renderer.update_models(&device, &queue, &below);
+
+    let surfaces = mesh.world_surfaces();
+    let centre = |cube_is: &str| {
+        let image = shoot(
+            &device,
+            &queue,
+            &renderer,
+            |_| {},
+            |pass| {
+                match cube_is {
+                    "held" => renderer.draw_view_model(pass, &frame, &cube, 1),
+                    "there" => renderer.draw_studio_model(pass, &frame, &cube, 1, 0),
+                    _ => Default::default(),
+                };
+                // Afterwards, and nearer, and as deep as ever: the depth range
+                // was put back.
+                renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
+            },
+        );
+        brightness(pixel(&image, SIZE / 2, SIZE / 2))
+    };
+    let floor = centre("not drawn");
+    assert_eq!(centre("there"), floor, "the floor hides it");
+    assert_ne!(centre("held"), floor, "unless it is in the player's hands");
+}
+
+#[test]
 fn bloom_spreads_a_bright_floor_past_its_edge() {
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");

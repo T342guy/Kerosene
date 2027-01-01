@@ -85,6 +85,114 @@ pub(super) fn register_cvars(console: &mut Console) {
         "Air acceleration speed cap. This is what makes air strafing work.",
     );
     console.register_cvar(
+        "sv_duck_view_speed",
+        "240",
+        ConVarFlags::REPLICATED,
+        "How fast the eyes go between standing and ducked, in kerosene units per second. 0 for at once.",
+    );
+    console.register_cvar(
+        "sv_wallrun",
+        "0",
+        ConVarFlags::REPLICATED,
+        "Let players run along walls: jump at one with some speed along it and keep pushing that way.",
+    );
+    console.register_cvar(
+        "sv_wallrun_time",
+        "1.75",
+        ConVarFlags::REPLICATED,
+        "The longest a wallrun lasts, in seconds.",
+    );
+    console.register_cvar(
+        "sv_wallrun_speed",
+        "400",
+        ConVarFlags::REPLICATED,
+        "The speed a wallrun works up to. Anyone faster stays faster.",
+    );
+    console.register_cvar(
+        "sv_wallrun_min_speed",
+        "200",
+        ConVarFlags::REPLICATED,
+        "The least speed along a wall that starts a wallrun.",
+    );
+    console.register_cvar(
+        "sv_wallrun_gravity",
+        "0.3",
+        ConVarFlags::REPLICATED,
+        "How much of gravity is felt by the end of a wallrun. None is felt at its start.",
+    );
+    console.register_cvar(
+        "sv_wallrun_lift",
+        "90",
+        ConVarFlags::REPLICATED,
+        "The most upward speed a wallrun starts with. Anyone rising faster takes hold once they slow to it.",
+    );
+    console.register_cvar(
+        "sv_walljump_height",
+        "50",
+        ConVarFlags::REPLICATED,
+        "Height a jump off a wall reaches, in kerosene units.",
+    );
+    console.register_cvar(
+        "sv_walljump_push",
+        "260",
+        ConVarFlags::REPLICATED,
+        "Speed away from the wall of a jump off it.",
+    );
+    console.register_cvar(
+        "sv_airjumps",
+        "0",
+        ConVarFlags::REPLICATED,
+        "Jumps allowed in the air between one landing or wallrun and the next. 1 is a double jump.",
+    );
+    console.register_cvar(
+        "sv_airjump_height",
+        "57",
+        ConVarFlags::REPLICATED,
+        "Height a jump in the air reaches, in kerosene units.",
+    );
+    console.register_cvar(
+        "sv_slide",
+        "0",
+        ConVarFlags::REPLICATED,
+        "Let players slide: duck while running.",
+    );
+    console.register_cvar(
+        "sv_slide_boost",
+        "150",
+        ConVarFlags::REPLICATED,
+        "Speed gained by ducking into a slide.",
+    );
+    console.register_cvar(
+        "sv_slide_speed",
+        "560",
+        ConVarFlags::REPLICATED,
+        "The speed that gain stops at. Anyone faster keeps what they have.",
+    );
+    console.register_cvar(
+        "sv_slide_cooldown",
+        "2",
+        ConVarFlags::REPLICATED,
+        "Seconds before a slide gives speed again.",
+    );
+    console.register_cvar(
+        "sv_slide_friction",
+        "0.6",
+        ConVarFlags::REPLICATED,
+        "How quickly a slide slows down. sv_friction's job for a slide.",
+    );
+    console.register_cvar(
+        "sv_slide_min_speed",
+        "250",
+        ConVarFlags::REPLICATED,
+        "The least speed a slide starts at.",
+    );
+    console.register_cvar(
+        "sv_slide_end_speed",
+        "150",
+        ConVarFlags::REPLICATED,
+        "The speed a slide ends at.",
+    );
+    console.register_cvar(
         "sv_falldamage_safe",
         "580",
         ConVarFlags::REPLICATED,
@@ -120,7 +228,7 @@ pub(super) fn register_cvars(console: &mut Console) {
 
     console.register_cvar(
         "sv_footstep_stride",
-        "32",
+        "96",
         ConVarFlags::REPLICATED,
         "Distance on the ground between footstep sounds, in kerosene units.",
     );
@@ -144,6 +252,14 @@ pub(super) fn register_cvars(console: &mut Console) {
         Some(130.0),
         ConVarFlags::ARCHIVE,
         "Horizontal field of view at 4:3.",
+    );
+    console.register_cvar_ranged(
+        "cl_wallrun_tilt",
+        "9",
+        Some(-45.0),
+        Some(45.0),
+        ConVarFlags::ARCHIVE,
+        "Degrees the view leans away from a wall being run along. 0 keeps it level.",
     );
     console.register_cvar_ranged(
         "sensitivity",
@@ -174,6 +290,20 @@ pub(super) fn register_cvars(console: &mut Console) {
         "Draw world geometry.",
     );
     console.register_cvar("r_fullbright", "0", ConVarFlags::CHEAT, "Ignore lightmaps.");
+    console.register_cvar(
+        "r_drawviewmodel",
+        "1",
+        ConVarFlags::NONE,
+        "Draw what the player is holding.",
+    );
+    console.register_cvar_ranged(
+        "cl_viewmodel_fov",
+        "60",
+        Some(20.0),
+        Some(130.0),
+        ConVarFlags::ARCHIVE,
+        "Field of view what the player is holding is drawn with, whatever cl_fov is.",
+    );
     console.register_cvar("r_lightmap", "1", ConVarFlags::CHEAT, "Apply lightmaps.");
     // Scales, not switches: 0 turns the effect off, 1 is as authored, and
     // anything above exaggerates it. Seeing what a normal map is doing is
@@ -303,13 +433,13 @@ pub(super) fn register_cvars(console: &mut Console) {
     console.register_cvar(
         "sv_stream",
         "1",
-        ConVarFlags::ARCHIVE,
+        ConVarFlags::ARCHIVE | ConVarFlags::REPLICATED,
         "Load and unload streamed sections around the player. 0 keeps every section loaded.",
     );
     console.register_cvar(
         "sv_stream_linger",
         "3",
-        ConVarFlags::ARCHIVE,
+        ConVarFlags::ARCHIVE | ConVarFlags::REPLICATED,
         "Seconds a section stays loaded after the player can no longer see into it.",
     );
     console.register_cvar(
@@ -341,6 +471,12 @@ pub(super) fn register_cvars(console: &mut Console) {
         "650",
         ConVarFlags::REPLICATED,
         "Speed a thrown prop leaves the pick-up tool at, in kerosene units per second.",
+    );
+    console.register_cvar(
+        "phys_impact_min_speed",
+        "60",
+        ConVarFlags::REPLICATED,
+        "How fast a physics prop has to hit something to be heard, in kerosene units per second.",
     );
 
     console.register_cvar(
@@ -750,6 +886,7 @@ pub fn take_console_requests(engine: &mut Engine) -> Vec<(String, String)> {
             kind if engine.ui_console_request(kind, &payload) => {}
             kind if engine.platform_console_request(kind, &payload) => {}
             kind if engine.save_console_request(kind, &payload) => {}
+            kind if engine.demo_console_request(kind, &payload) => {}
             // Not ours. The console can ask for things the *host* owns --
             // opening the console itself, most obviously -- and the engine
             // has no business knowing a window exists. Handing them back
@@ -758,6 +895,23 @@ pub fn take_console_requests(engine: &mut Engine) -> Vec<(String, String)> {
         }
     }
     unhandled
+}
+
+impl Engine {
+    /// Carry out every request the console has, but for what only a window
+    /// can do, which is left for the host to take.
+    pub(crate) fn settle_requests(&mut self) {
+        if self.console.pending_requests() == 0 {
+            return;
+        }
+        let (host, game) = take_console_requests(self)
+            .into_iter()
+            .partition(|(kind, _)| crate::launch::host_only(kind));
+        report_unhandled(self, game);
+        for (kind, payload) in host {
+            self.console.request(&kind, payload);
+        }
+    }
 }
 
 /// Report requests nobody claimed.

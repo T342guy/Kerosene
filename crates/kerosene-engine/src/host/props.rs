@@ -3,7 +3,7 @@
 
 use super::*;
 use kerosene_entity::EntityId;
-use kerosene_math::{Aabb, Mat4, Vec3};
+use kerosene_math::{Aabb, Angles, Mat4, Vec3};
 
 /// A prop drawn on its own: a physics prop, or an animated one.
 pub(super) struct Prop {
@@ -14,6 +14,21 @@ pub(super) struct Prop {
     pub(super) bones: usize,
     /// The box around it in the world, as posed.
     pub(super) bounds: Aabb,
+}
+
+/// Where a model held `offset` from the eye and turned by `angles` goes in the
+/// world, for it to look the way a camera of `fov` degrees would see it.
+///
+/// A gun drawn with a wide view is stretched out of shape and a long way off,
+/// so it has a field of view of its own. Squeezing it toward the line of sight
+/// by as much as the two views differ comes out the same as another camera
+/// would, and needs no other camera.
+pub(super) fn held_transform(camera: &Camera, offset: Vec3, angles: Angles, fov: f32) -> Mat4 {
+    let spread = |fov: f32| (fov.clamp(1.0, 179.0).to_radians() * 0.5).tan();
+    let squeeze = spread(camera.fov) / spread(fov);
+    Pose::new(camera.position, camera.angles).to_mat4()
+        * Mat4::from_scale(Vec3::new(1.0, squeeze, squeeze))
+        * Pose::new(offset, angles).to_mat4()
 }
 
 /// Every copy of one static model.
@@ -140,7 +155,6 @@ impl ProbeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kerosene_math::Angles;
     use kerosene_render::NO_PROBE;
 
     /// A view from the origin down one of the horizontal axes.
@@ -150,6 +164,31 @@ mod tests {
             ..Default::default()
         };
         Some(camera.frustum())
+    }
+
+    #[test]
+    fn what_is_held_looks_as_a_camera_of_its_own_would_see_it() {
+        let eye = Camera {
+            position: Vec3::new(100.0, -40.0, 64.0),
+            angles: Angles::new(20.0, 130.0, 9.0),
+            fov: 110.0,
+            aspect: 16.0 / 9.0,
+            ..Default::default()
+        };
+        let (offset, turned) = (Vec3::new(14.0, -6.0, -7.0), Angles::new(5.0, 10.0, 0.0));
+        let own = Camera { fov: 60.0, ..eye };
+        let plain =
+            Pose::new(eye.position, eye.angles).to_mat4() * Pose::new(offset, turned).to_mat4();
+        let held = held_transform(&eye, offset, turned, 60.0);
+        for corner in Aabb::new(Vec3::splat(-4.0), Vec3::splat(4.0)).corners() {
+            let ours = eye
+                .view_projection()
+                .project_point3(held.transform_point3(corner));
+            let theirs = own
+                .view_projection()
+                .project_point3(plain.transform_point3(corner));
+            assert!((ours - theirs).length() < 1e-3, "{ours} and {theirs}");
+        }
     }
 
     fn crates_at(places: &[Vec3]) -> StaticGroup {

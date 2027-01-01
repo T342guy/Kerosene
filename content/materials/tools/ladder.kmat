@@ -1,4 +1,5 @@
 unlit
 {
 	"$basetexture" "tools/ladder"
+	"$surfaceprop" "metal"
 }

@@ -1032,6 +1032,10 @@ With no `--content`, the engine finds the content tree the way every tool does
 without being told about its own archives. Loose files still win over packed
 ones, which is what makes dropping a file beside a shipped archive work.
 
+`--playdemo <name>` plays a recorded demo the same way, with no window, and
+exits with an error if it does not come out as it was recorded. See
+[Demos](#demos).
+
 A map that will not load says why rather than saying "not found in any search
 path". The usual reason is that it has never been compiled — the `.kmap` is
 right there and nothing turned it into a `.kbsp` — so that is what it says,
@@ -1075,8 +1079,12 @@ the thing they set it for.
 | `sv_airaccelerate` `sv_air_max_wishspeed` | air control — see below |
 | `sv_jump_height` | jump height in units; the impulse is derived from it |
 | `sv_stepsize` | tallest step walked up without jumping (18) |
+| `sv_duck_view_speed` | how fast the eyes go down and up when ducking, in units a second (240; `0` for at once) |
+| `sv_footstep_stride` | distance between footsteps (96) |
+| `phys_impact_min_speed` | how fast a prop has to hit something to be heard (60) |
 | `cl_fov` `sensitivity` `m_yaw` `m_pitch` | view and mouse |
 | `r_drawworld` `r_fullbright` `r_lightmap` `r_novis` | rendering toggles (cheat) |
+| `r_drawviewmodel` `cl_viewmodel_fov` | what the player is holding: whether it is drawn, and the field of view it is drawn with (60) |
 | `r_speeds` | culling and draw statistics, printed to the console once a second |
 | `sv_stream` `sv_stream_linger` `r_stream_debug` | streamed sections: on/off, seconds a section lingers, draw their bounds |
 | `mat_exposure` | overall brightness, applied by the tone-map pass |
@@ -1100,6 +1108,56 @@ screenshot, quit.
 `sv_air_max_wishspeed` is the air-speed cap that makes bunny-hopping and
 surfing work. It is 30 by default, and it is not a bug: changing it changes the
 game.
+
+### Moving like something other than Source
+
+Three moves Source never had, each off until its first convar is set:
+
+| Convar | |
+|---|---|
+| `sv_wallrun` | `1` to let players run along walls: jump at one with some speed along it and keep pushing that way |
+| `sv_wallrun_time` | the longest a run lasts, in seconds (1.75) |
+| `sv_wallrun_speed` `sv_wallrun_min_speed` | the speed a run works up to (400), and the least that starts one (200) |
+| `sv_wallrun_lift` `sv_wallrun_gravity` | the most upward speed it starts with (90), and how much of gravity has returned by its end (0.3) |
+| `sv_walljump_height` `sv_walljump_push` | a jump off the wall: how high (50) and how hard away from it (260) |
+| `sv_airjumps` `sv_airjump_height` | jumps allowed in the air (`1` is a double jump), and how high each goes (57) |
+| `sv_slide` | `1` to slide by ducking at a run |
+| `sv_slide_boost` `sv_slide_speed` `sv_slide_cooldown` | the speed a slide gives (150), the speed that stops at (560), and the seconds before one gives any again (2) |
+| `sv_slide_friction` `sv_slide_min_speed` `sv_slide_end_speed` | how quickly it slows (0.6), and the speeds it starts (250) and ends (150) at |
+| `cl_wallrun_tilt` | degrees the view leans away from the wall (9) |
+
+A wall cannot be run along twice in a row. Landing makes it fresh again, and so
+does another wall; either gives back the air jumps as well. All three moves add
+speed only to someone who has less, so they chain into each other, and into a
+bunny hop, without losing any.
+
+### Demos
+
+`record <name>` restarts the map and records from its first tick until `stop`,
+or the map ends; `record <name> <map>` records on another. `playdemo <name>`
+plays it back through the player's eyes, and `demos` lists them. They are
+`demo/<name>.kdem` in the player's own directory, and take about a kilobyte for
+each second the player is on the move.
+
+A demo holds no pictures and no positions. It is what the player pressed on
+each tick, and the game plays itself again from that, so it can be watched at
+any frame rate. With each second goes a checksum of everything in the level.
+If the game no longer comes to the same one -- the map was changed, or the
+engine or the game was -- playing it says at which tick they parted.
+
+That makes a demo a test as well:
+
+```
+kerosene --playdemo fast-run
+```
+
+plays it with no window, as fast as the machine can, and fails if it ends any
+differently.
+
+What the player types goes in, except for what only changes the picture, the
+sound or the program itself: a demo will not change the volume of whoever
+watches it. Commands run by a button in a menu do not go in, and neither does
+what a game changes from `Game::frame`.
 
 ---
 

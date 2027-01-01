@@ -32,6 +32,7 @@ pub mod base;
 pub mod collision;
 pub mod console_ui;
 pub mod debug_draw;
+pub mod demo;
 pub mod engine;
 pub mod frontend;
 pub mod game;

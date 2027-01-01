@@ -29,9 +29,10 @@ pub const GRAVITY: Vec3 = Vec3::new(0.0, 0.0, -800.0);
 /// One metre in Kerosene units (inches). The one definition, re-exported.
 pub const INCHES_PER_METRE: f32 = kerosene_math::units::KU_PER_METRE;
 
-/// Largest hull Box3D will build. A BSP brush has at most a handful of faces,
-/// so this is far more than enough.
-const MAX_HULL_VERTICES: i32 = 255;
+/// The corners a hull may have, tried in turn. Box3D allows 128 edges, and a
+/// solid of triangles has nearly three to a corner, so the first is for shapes
+/// with some flat sides to them and the second always fits.
+const HULL_VERTICES: [i32; 2] = [64, 40];
 
 /// Configure Box3D for Kerosene once per process.
 ///
@@ -128,6 +129,67 @@ impl Default for BodyMaterial {
     }
 }
 
+/// A convex solid for a body to collide as.
+#[derive(Clone)]
+pub struct Hull(b3::hull::HullData);
+
+impl Hull {
+    /// The smallest convex solid with all of `points` in it, or `None` when
+    /// they do not enclose anything: fewer than four, or all in one plane.
+    ///
+    /// A finely modelled shape is simplified, since a contact takes longer to
+    /// work out the more corners there are, and a barrel with a hundred rolls
+    /// no better than one with forty.
+    pub fn around(points: &[Vec3]) -> Option<Hull> {
+        let points: Vec<b3::Vec3> = points.iter().map(|&p| to_b3(p)).collect();
+        HULL_VERTICES
+            .iter()
+            .find_map(|&most| b3::hull::create_hull(&points, most))
+            .map(Hull)
+    }
+
+    /// The space it takes up, in cubic units.
+    pub fn volume(&self) -> f32 {
+        self.0.volume
+    }
+
+    /// Its corners.
+    pub fn corners(&self) -> Vec<Vec3> {
+        let points = b3::hull::get_hull_points(&self.0);
+        points.iter().map(|&p| from_b3(p)).collect()
+    }
+
+    /// Its edges, as pairs of corners: what a debug view draws.
+    pub fn edges(&self) -> Vec<(Vec3, Vec3)> {
+        let corners = self.corners();
+        let edges = b3::hull::get_hull_edges(&self.0);
+        edges
+            .iter()
+            .enumerate()
+            // Each edge is there twice, once for the face on either side.
+            .filter(|(i, edge)| *i < usize::from(edge.twin))
+            .map(|(_, edge)| {
+                let other = edges[usize::from(edge.twin)].origin;
+                (
+                    corners[usize::from(edge.origin)],
+                    corners[usize::from(other)],
+                )
+            })
+            .collect()
+    }
+}
+
+/// Two bodies knocking together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// The bodies, one of them dynamic.
+    pub bodies: [Body; 2],
+    /// Where they met.
+    pub point: Vec3,
+    /// How fast they were closing, in units per second.
+    pub speed: f32,
+}
+
 /// A simulated rigid-body world.
 ///
 /// Owns the Box3D simulation. Bodies are created and destroyed through it, and
@@ -157,6 +219,22 @@ impl PhysicsWorld {
     /// smaller `dt` is always safe.
     pub fn step(&mut self, dt: f32) {
         self.world.step(dt, 1);
+    }
+
+    /// What knocked together in the last step, faster than a metre a second.
+    /// Resting on something, sliding and rolling are not knocks.
+    pub fn hits(&self) -> Vec<Hit> {
+        let events = b3::world::world_get_contact_events(&self.world);
+        let body = |shape| Body(b3::shape::shape_get_body(&self.world, shape));
+        events
+            .hit_events
+            .iter()
+            .map(|hit| Hit {
+                bodies: [body(hit.shape_id_a), body(hit.shape_id_b)],
+                point: from_b3(hit.point),
+                speed: hit.approach_speed,
+            })
+            .collect()
     }
 
     /// Add a static box (immovable level geometry).
@@ -241,8 +319,15 @@ impl PhysicsWorld {
         position: Vec3,
         rotation: Quat,
     ) -> Option<Body> {
-        self.add_hull(
-            points,
+        let hull = Hull::around(points)?;
+        Some(self.add_static_body(&hull, position, rotation))
+    }
+
+    /// Add a static convex solid: a model that never moves. The hull's own
+    /// origin goes at `position`.
+    pub fn add_static_body(&mut self, hull: &Hull, position: Vec3, rotation: Quat) -> Body {
+        self.add_hull_shape(
+            &hull.0,
             position,
             rotation,
             b3::types::BodyType::Static,
@@ -250,44 +335,22 @@ impl PhysicsWorld {
         )
     }
 
-    /// Add a dynamic convex hull through the given points (a physics prop).
+    /// Add a dynamic convex solid (a physics prop) made of `material`. The
+    /// hull's own origin goes at `position`.
     pub fn add_dynamic_hull(
         &mut self,
-        points: &[Vec3],
-        position: Vec3,
-        rotation: Quat,
-    ) -> Option<Body> {
-        self.add_dynamic_hull_material(points, position, rotation, BodyMaterial::default())
-    }
-
-    /// Add a dynamic convex hull made of a specific material.
-    pub fn add_dynamic_hull_material(
-        &mut self,
-        points: &[Vec3],
+        hull: &Hull,
         position: Vec3,
         rotation: Quat,
         material: BodyMaterial,
-    ) -> Option<Body> {
-        self.add_hull(
-            points,
+    ) -> Body {
+        self.add_hull_shape(
+            &hull.0,
             position,
             rotation,
             b3::types::BodyType::Dynamic,
             material,
         )
-    }
-
-    fn add_hull(
-        &mut self,
-        points: &[Vec3],
-        position: Vec3,
-        rotation: Quat,
-        body_type: b3::types::BodyType,
-        material: BodyMaterial,
-    ) -> Option<Body> {
-        let b3_points: Vec<b3::Vec3> = points.iter().map(|&p| to_b3(p)).collect();
-        let hull = b3::hull::create_hull(&b3_points, MAX_HULL_VERTICES)?;
-        Some(self.add_hull_shape(&hull, position, rotation, body_type, material))
     }
 
     fn add_hull_shape(
@@ -308,6 +371,7 @@ impl PhysicsWorld {
         shape_def.density = material.density;
         shape_def.base_material.friction = material.friction;
         shape_def.base_material.restitution = material.restitution;
+        shape_def.enable_hit_events = body_type == b3::types::BodyType::Dynamic;
         b3::shape::create_hull_shape(&mut self.world, id, &shape_def, hull);
 
         let body = Body(id);
@@ -578,9 +642,13 @@ mod tests {
             Vec3::new(0.0, 16.0, 0.0),
             Vec3::new(0.0, 0.0, 0.0),
         ];
-        let body = world
-            .add_dynamic_hull(&points, Vec3::new(0.0, 0.0, 96.0), Quat::IDENTITY)
-            .expect("a tetrahedron is a valid hull");
+        let hull = Hull::around(&points).expect("a tetrahedron is a valid hull");
+        let body = world.add_dynamic_hull(
+            &hull,
+            Vec3::new(0.0, 0.0, 96.0),
+            Quat::IDENTITY,
+            BodyMaterial::wood(),
+        );
 
         let dt = 1.0 / 64.0;
         for _ in 0..64 * 8 {
@@ -592,6 +660,25 @@ mod tests {
             "tetrahedron should have fallen, now at z={}",
             pos.z
         );
+    }
+
+    #[test]
+    fn a_hull_of_any_number_of_points_is_one_the_solver_takes() {
+        // A ball of a thousand vertices, which has too many corners and far
+        // too many edges until it is simplified.
+        let ball: Vec<Vec3> = (0..1000)
+            .map(|i| {
+                let z = 1.0 - (i as f32 + 0.5) / 500.0;
+                let (sin, cos) = (i as f32 * 2.399_963).sin_cos();
+                Vec3::new(cos, sin, 0.0) * (1.0 - z * z).sqrt() * 20.0 + Vec3::Z * z * 20.0
+            })
+            .collect();
+        let hull = Hull::around(&ball).expect("simplified, not refused");
+        let (corners, edges) = (hull.corners().len(), hull.edges().len());
+        assert!(corners >= 24 && edges <= 128, "{corners}, {edges}");
+        // Smaller than the ball, but still most of it.
+        let share = hull.volume() / (4.0 / 3.0 * std::f32::consts::PI * 20.0f32.powi(3));
+        assert!((0.75..1.0).contains(&share), "{share}");
     }
 
     #[test]

@@ -393,7 +393,10 @@ probe reflects an even glow the brightness of its own lightmap.
 `$surfaceprop` is the physical type the surface is made of — `concrete`,
 `metal`, `wood`, and so on. It has two consumers. At runtime a trace that
 stops against a face reports the face's material, and the engine reads that
-material's `$surfaceprop` to choose a footstep sound (`footstep/<type>/n`).
+material's `$surfaceprop` to choose a footstep sound (`footstep/<type>/n`);
+a physics prop that hits something sounds of its own (`impact/<type>/n`). A
+type with no sounds borrows some: grass, snow and carpet from `dirt`, and the
+rest from `default`.
 At compile time Resonance reads it for how much sound the surface soaks up,
 per band, from a table of the published figures for each type: carpet eats
 the highs, concrete eats almost nothing, snow eats almost everything. Unknown

@@ -6,6 +6,10 @@ use crate::{DUCKED_HULL, MAX_STANDABLE_Z, STANDING_HULL};
 use kerosene_bsp::contents;
 use kerosene_math::{Angles, Vec3};
 
+mod parkour;
+
+pub use parkour::{ParkourParams, ParkourState};
+
 /// The box a player occupies, and where their eyes sit in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayerHull {
@@ -65,6 +69,12 @@ pub struct MoveParams {
     /// Slower than running on purpose: a ladder is a place you are committed
     /// to for a moment, and climbing one at full sprint reads as a bug.
     pub ladder_speed: f32,
+    /// How fast the eyes go between standing and ducked, in units per second.
+    /// The body is there at once; this is so the view does not jump. Zero for
+    /// at once as well.
+    pub duck_view_speed: f32,
+    /// Wallruns, air jumps and slides, all off by default.
+    pub parkour: ParkourParams,
 }
 
 impl Default for MoveParams {
@@ -87,6 +97,8 @@ impl Default for MoveParams {
             duck_speed_scale: 0.34,
             max_velocity: 3500.0,
             ladder_speed: 200.0,
+            duck_view_speed: 240.0,
+            parkour: ParkourParams::default(),
         }
     }
 }
@@ -139,6 +151,11 @@ pub struct MoveState {
     pub fall_speed: f32,
     /// Flying through walls, with no gravity: `sv_noclip`.
     pub noclip: bool,
+    /// How far above the origin the eyes are now: the hull's own
+    /// `view_height`, or on the way there from the other one.
+    pub view_height: f32,
+    /// Where the player is in a wallrun, a slide or a run of jumps.
+    pub parkour: ParkourState,
 }
 
 impl Default for MoveState {
@@ -154,6 +171,8 @@ impl Default for MoveState {
             jump_held: false,
             fall_speed: 0.0,
             noclip: false,
+            view_height: STANDING_HULL.view_height,
+            parkour: ParkourState::default(),
         }
     }
 }
@@ -170,7 +189,7 @@ impl MoveState {
 
     /// Eye position, for the camera and for line-of-sight checks.
     pub fn eye_position(&self) -> Vec3 {
-        self.origin + Vec3::Z * self.hull().view_height
+        self.origin + Vec3::Z * self.view_height
     }
 
     /// Horizontal speed, which is what a speedometer shows.
@@ -184,8 +203,16 @@ impl MoveState {
 pub struct MoveResult {
     /// The player landed this tick, at this speed. For fall damage.
     pub landed_at_speed: Option<f32>,
-    /// The player jumped this tick.
+    /// The player jumped off the ground this tick.
     pub jumped: bool,
+    /// The player jumped again in the air this tick.
+    pub air_jumped: bool,
+    /// The player jumped off the wall they were running along this tick.
+    pub wall_jumped: bool,
+    /// The player took hold of a wall this tick.
+    pub wallrun_started: bool,
+    /// The player went into a slide this tick.
+    pub slide_started: bool,
     /// Ran into a wall.
     pub hit_wall: bool,
     /// Stepped up onto something.
@@ -205,12 +232,24 @@ pub fn player_move(
     world: &dyn CollisionWorld,
     dt: f32,
 ) -> MoveResult {
-    let mut result = MoveResult::default();
     if dt <= 0.0 {
-        return result;
+        return MoveResult::default();
     }
+    let result = move_body(state, input, params, world, dt);
+    move_eyes(state, params, world, dt);
+    result
+}
 
+fn move_body(
+    state: &mut MoveState,
+    input: &MoveInput,
+    params: &MoveParams,
+    world: &dyn CollisionWorld,
+    dt: f32,
+) -> MoveResult {
+    let mut result = MoveResult::default();
     if state.noclip {
+        state.parkour = ParkourState::default();
         let basis = input.view_angles.vectors();
         let wish = basis.forward * input.forward + basis.right * input.side + Vec3::Z * input.up;
         state.velocity = wish.normalize_or_zero() * params.max_speed * 4.0;
@@ -232,6 +271,15 @@ pub fn player_move(
 
     apply_duck(state, world, input);
 
+    let wading = state.water_level < WaterLevel::Waist;
+    if state.on_ground || state.on_ladder || !wading {
+        state.parkour.touch_down();
+    }
+    if state.on_ladder || !wading {
+        state.parkour.sliding = false;
+    }
+    state.parkour.slide_cooldown = (state.parkour.slide_cooldown - dt).max(0.0);
+
     // Jumping is checked before friction so that the jump takes the player's
     // full ground speed with them rather than a decelerated version of it.
     if input.jump && state.on_ground && !state.jump_held && state.water_level != WaterLevel::Eyes {
@@ -239,6 +287,8 @@ pub fn player_move(
         state.on_ground = false;
         state.jump_held = true;
         result.jumped = true;
+    } else if input.jump && !state.on_ground && !state.jump_held && wading && !state.on_ladder {
+        parkour::jump_in_the_air(state, input, params, &mut result);
     }
     if !input.jump {
         state.jump_held = false;
@@ -262,14 +312,13 @@ pub fn player_move(
         return result;
     }
 
-    if state.on_ground {
-        apply_friction(state, params, dt);
-    }
-
     let (wish_dir, wish_speed) = wish_direction(state, input, params);
 
     if state.on_ground {
-        accelerate(state, wish_dir, wish_speed, params.accelerate, params, dt);
+        if !parkour::slide(state, input, params, dt, &mut result) {
+            apply_friction(state, params, dt);
+            accelerate(state, wish_dir, wish_speed, params.accelerate, params, dt);
+        }
         // On the ground, vertical velocity is the ground's business.
         state.velocity.z = 0.0;
         if state.velocity.length_squared() > 0.0 {
@@ -278,7 +327,15 @@ pub fn player_move(
             result.stepped_up = stepped;
         }
         stay_on_ground(state, world, params);
+    } else if parkour::wallrun(state, input, params, world, dt, &mut result) {
+        state.parkour.sliding = false;
+        try_move(state, world, params, dt);
+        // What held the player to the wall is not speed to leave it with.
+        if let Some(wall) = state.parkour.wall {
+            state.velocity -= wall * state.velocity.dot(wall).min(0.0);
+        }
     } else {
+        state.parkour.sliding = false;
         air_accelerate(
             state,
             wish_dir,
@@ -303,6 +360,30 @@ pub fn player_move(
         state.fall_speed = entry_fall_speed;
     }
     result
+}
+
+/// Bring the eyes toward where the hull says they belong.
+fn move_eyes(state: &mut MoveState, params: &MoveParams, world: &dyn CollisionWorld, dt: f32) {
+    let rest = state.hull().view_height;
+    let step = params.duck_view_speed * dt;
+    let off = state.view_height - rest;
+    if step <= 0.0 || off.abs() <= step {
+        state.view_height = rest;
+        return;
+    }
+    state.view_height -= step * off.signum();
+    if off > 0.0 {
+        // The eyes are still above the ducked body, and may be going under
+        // something the body fits beneath. Under it, and not in it.
+        let trace = world.trace_hull(
+            state.origin + Vec3::Z * rest,
+            state.origin + Vec3::Z * state.view_height,
+            Vec3::splat(-4.0),
+            Vec3::splat(4.0),
+            contents::MASK_PLAYER_SOLID,
+        );
+        state.view_height = trace.endpos.z - state.origin.z;
+    }
 }
 
 /// One tick of swimming: Quake's water move, in the same shape.

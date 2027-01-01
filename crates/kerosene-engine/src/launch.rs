@@ -5,6 +5,7 @@
 //! mygame +map mg_intro
 //! mygame +map mg_intro +sv_gravity 200 +developer 1
 //! mygame --headless 600 +map mg_intro     # simulate without a display
+//! mygame --playdemo mg_run                # play a demo over and compare
 //! ```
 //!
 //! Arguments beginning with `+` are console commands, exactly as Source's
@@ -34,7 +35,7 @@
 use crate::engine::{Engine, EngineConfig, report_unhandled, take_console_requests};
 use crate::game::Game;
 use crate::input::InputState;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use kerosene_math::Angles;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -152,7 +153,9 @@ pub fn launch(game: impl Game, options: LaunchOptions) -> Result<()> {
     }
 
     let parsed = parse_args(&args)?;
-    let headless = parsed.headless_ticks;
+    let headless = parsed.headless();
+    let ticks = parsed.headless_ticks;
+    let demo = parsed.play_demo.clone();
     let portable = parsed.portable;
     let mut config = config_from(parsed, Some(log));
     config.title = options.name.to_string();
@@ -168,7 +171,7 @@ pub fn launch(game: impl Game, options: LaunchOptions) -> Result<()> {
         crate::VERSION
     );
     // A player with a window has no terminal to read a crash report in.
-    if headless.is_none() {
+    if !headless {
         kerosene_console::logging::crash_dialog(options.name);
     }
 
@@ -184,9 +187,10 @@ pub fn launch(game: impl Game, options: LaunchOptions) -> Result<()> {
         return Ok(());
     }
 
-    match headless {
-        Some(ticks) => run_headless(config, Box::new(game), ticks),
-        None => crate::host::run_with(config, Box::new(game)),
+    match (demo, ticks) {
+        (Some(demo), _) => run_demo(config, Box::new(game), &demo),
+        (None, Some(ticks)) => run_headless(config, Box::new(game), ticks),
+        (None, None) => crate::host::run_with(config, Box::new(game)),
     }
 }
 
@@ -198,6 +202,9 @@ pub struct ParsedArgs {
     pub map: Option<String>,
     pub commands: Vec<String>,
     pub headless_ticks: Option<u64>,
+    /// `--playdemo`: play this demo with no window, and fail if it does not
+    /// come out as it was recorded. A name, or the path of a file.
+    pub play_demo: Option<String>,
     /// `--no-steam`: run without the store even when the build and the
     /// project have it.
     pub no_steam: bool,
@@ -213,6 +220,13 @@ pub struct ParsedArgs {
     /// `-nomenu`: start on the start map rather than the main menu, as a
     /// headless run and a `+map` do. What `play` passes.
     pub no_menu: bool,
+}
+
+impl ParsedArgs {
+    /// Whether this is a run with no window: a server, or a test.
+    fn headless(&self) -> bool {
+        self.headless_ticks.is_some() || self.play_demo.is_some()
+    }
 }
 
 /// The single-dash flags, Source's spelling, which a `+command`'s
@@ -276,6 +290,7 @@ pub fn parse_args(args: &[String]) -> Result<ParsedArgs> {
                 let value = next(args, &mut i, "--headless")?;
                 parsed.headless_ticks = Some(value.parse()?);
             }
+            "--playdemo" => parsed.play_demo = Some(next(args, &mut i, arg)?.to_string()),
             other if other.starts_with('+') => {
                 let command = other.trim_start_matches('+').to_string();
                 let mut parts = vec![command.clone()];
@@ -310,9 +325,10 @@ pub fn config_from(
 ) -> EngineConfig {
     // A headless run is a server or a test: it has no player signed in to a
     // store, and no business asking the Steam client for one.
-    let wants_store = parsed.headless_ticks.is_none() && !parsed.no_steam;
+    let headless = parsed.headless();
+    let wants_store = !headless && !parsed.no_steam;
     // Nobody to press New Game: a server, a test, or a launch that said so.
-    let straight_in = parsed.headless_ticks.is_some() || parsed.no_menu;
+    let straight_in = headless || parsed.no_menu;
     let mut start_map = None;
     let explicit_content = parsed.content_paths.first().cloned();
     let (width, height, fullscreen) = (parsed.width, parsed.height, parsed.fullscreen);
@@ -325,7 +341,7 @@ pub fn config_from(
     let mut config = EngineConfig {
         // Headless has no listener, so opening a sound card would be work
         // nobody can hear.
-        audio: parsed.headless_ticks.is_none(),
+        audio: !headless,
         log,
         content_paths: parsed.content_paths,
         archives: parsed.archives,
@@ -449,18 +465,66 @@ pub fn platform_config(project: &kerosene_vfs::Project) -> kerosene_platform::Pl
 /// Requests only a window has anything to do with. Headless, there is no
 /// keyboard to bind and no console to open, and `config.cfg` is full of
 /// bindings; saying so for each would bury every warning that matters.
-fn host_only(kind: &str) -> bool {
+pub(crate) fn host_only(kind: &str) -> bool {
     use kerosene_console::requests::*;
     [TOGGLE_CONSOLE, crate::engine::SCREENSHOT].contains(&kind)
+}
+
+/// What a host with no window does in place of a frame: run what the console
+/// has been given, and drop what only a window could do about it.
+fn headless_console(engine: &mut Engine) {
+    engine.console.run_buffered();
+    let mut unclaimed = take_console_requests(engine);
+    unclaimed.retain(|(kind, _)| !host_only(kind));
+    report_unhandled(engine, unclaimed);
+}
+
+/// Play a demo with no display, and fail if the game does not come out the
+/// way it was recorded.
+pub fn run_demo(config: EngineConfig, game: Box<dyn Game>, name: &str) -> Result<()> {
+    let mut engine = Engine::with_game(&config, game);
+    headless_console(&mut engine);
+
+    let file = Path::new(name);
+    if file.is_file() {
+        let demo = crate::demo::Demo::from_bytes(&std::fs::read(file)?);
+        engine.play_demo_data(name, demo.with_context(|| name.to_string())?)?;
+    } else {
+        engine.play_demo(name)?;
+    }
+    kerror::install_signal_handlers();
+    while engine.playing_demo() && !engine.should_quit && !kerror::poll_shutdown() {
+        engine.load_pending_map();
+        engine.tick(engine.tick_interval(), &InputState::default());
+        engine.platform_frame(engine.tick_interval());
+        headless_console(&mut engine);
+    }
+    engine.stop_demo();
+    let result = engine.demo_result().cloned();
+    kerror::run_shutdown_hooks();
+    engine.shutdown();
+
+    match result {
+        Some(r) if r.same() => {
+            println!("demo {name}: {} ticks, the same as recorded", r.length);
+            Ok(())
+        }
+        Some(crate::demo::DemoResult {
+            differs_at: Some(tick),
+            length,
+            ..
+        }) => anyhow::bail!(
+            "demo {name}: not as it was recorded, from around tick {tick} of {length}"
+        ),
+        Some(r) => anyhow::bail!("demo {name}: ended at tick {} of {}", r.played, r.length),
+        None => anyhow::bail!("demo {name}: did not play"),
+    }
 }
 
 /// Run the simulation with no display for `ticks` ticks, then report.
 pub fn run_headless(config: EngineConfig, game: Box<dyn Game>, ticks: u64) -> Result<()> {
     let mut engine = Engine::with_game(&config, game);
-    engine.console.run_buffered();
-    let mut unclaimed = take_console_requests(&mut engine);
-    unclaimed.retain(|(kind, _)| !host_only(kind));
-    report_unhandled(&mut engine, unclaimed);
+    headless_console(&mut engine);
 
     // The configured map is already pending inside the engine; taking it
     // here rather than loading it again keeps one load, and one error.
@@ -482,10 +546,7 @@ pub fn run_headless(config: EngineConfig, game: Box<dyn Game>, ticks: u64) -> Re
     for _ in 0..ticks {
         engine.tick(interval, &input);
         engine.platform_frame(interval);
-        engine.console.run_buffered();
-        let mut unclaimed = take_console_requests(&mut engine);
-        unclaimed.retain(|(kind, _)| !host_only(kind));
-        report_unhandled(&mut engine, unclaimed);
+        headless_console(&mut engine);
         // `map` from a script or a startup command lands here, since there
         // is no `frame` to pick it up.
         engine.load_pending_map();
@@ -594,6 +655,8 @@ options:
                       content tree is mounted.
   --headless <ticks>  Simulate without a window, then report. This is what a
                       dedicated server runs.
+  --playdemo <name>   Play a recorded demo without a window, and fail if it
+                      does not come out as recorded. Or a .kdem file's path.
   --no-steam          Run without Steam even when the build and the project
                       have it.
   --portable          Keep saves and settings in the content directory, not

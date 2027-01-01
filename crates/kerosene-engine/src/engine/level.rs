@@ -63,6 +63,33 @@ impl Engine {
             .collect()
     }
 
+    /// Note where the models that are only drawn are, before the game moves
+    /// them this tick.
+    pub(super) fn remember_drawn_poses(&mut self) {
+        let entities = &self.entities;
+        let drawn = entities.iter().filter(|e| {
+            entities.registry.model_role(&e.classname) == Some(kerosene_entity::ModelRole::Drawn)
+        });
+        self.previous_drawn_poses = drawn.map(|e| (e.id, (e.origin, e.angles))).collect();
+    }
+
+    /// Where a model that is only drawn is, `alpha` of the way through the
+    /// tick.
+    ///
+    /// One that has gone further than anything flies in a tick was put
+    /// somewhere else, and is not seen on the way there.
+    pub(crate) fn drawn_pose(&self, entity: &kerosene_entity::Entity, alpha: f32) -> Pose {
+        const JUMP: f32 = 128.0;
+        let now = (entity.origin, entity.angles);
+        let (origin, angles) = self
+            .previous_drawn_poses
+            .get(&entity.id)
+            .copied()
+            .filter(|(origin, _)| origin.distance(now.0) < JUMP)
+            .unwrap_or(now);
+        Pose::new(origin.lerp(now.0, alpha), angles.slerp(now.1, alpha))
+    }
+
     /// Load a map by name, e.g. `kerosene_room`.
     pub fn load_map(&mut self, name: &str) -> anyhow::Result<()> {
         self.load_level(name, None)
@@ -124,6 +151,7 @@ impl Engine {
             }
         };
 
+        self.demo_level_leaving();
         // The game's last look at the old map, now that the new one is known
         // to load.
         if self.level.is_some() {
@@ -203,12 +231,14 @@ impl Engine {
             self.take_entity_requests();
             self.call_script_hook(kerosene_script::hooks::MAP_START, vec![]);
             self.with_game_mut(|game, engine| game.map_loaded(engine));
+            self.demo_level_loaded(true);
             return Ok(());
         };
 
         self.time = save.time;
         self.tick_count = save.tick;
         self.restore_from(save);
+        self.demo_level_loaded(false);
         Ok(())
     }
 
@@ -319,6 +349,8 @@ impl Engine {
             },
             view_angles: angles.clamped_view(),
             previous_origin: origin,
+            previous_view_height: MoveState::default().view_height,
+            moved: MoveResult::default(),
             health: self.max_health,
             // Carried across a respawn rather than cleared: a player who died
             // with the use key held should have to let go and press again,
@@ -352,6 +384,7 @@ impl Engine {
         self.player.previous_origin = origin;
         self.player.movement.velocity = Vec3::ZERO;
         self.player.movement.on_ground = false;
+        self.player.movement.parkour = Default::default();
         if let Some(e) = self.player.entity.and_then(|id| self.entities.get_mut(id)) {
             e.origin = origin;
         }
@@ -409,6 +442,7 @@ impl Engine {
             && let Err(e) = self.load_map(&map)
         {
             self.load_failed(format!("{e}"));
+            self.stop_demo();
         }
         if let Some(change) = self.pending_change.take() {
             self.make_change(change);

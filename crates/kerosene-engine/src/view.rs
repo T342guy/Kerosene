@@ -24,6 +24,24 @@ pub struct CameraOverride {
     pub fov: Option<f32>,
 }
 
+/// A model held in front of the camera: the weapon in the player's hands.
+///
+/// It turns with the view, kicks with it, and is never inside a wall. Bobbing
+/// as the player walks, swaying as they turn and recoil are the game's: it
+/// sets the offset it wants each tick, and what is drawn goes smoothly from
+/// one to the next.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewModel {
+    /// The model, as an entity's `model` key names it. Drawn at rest; it has
+    /// no animations of its own.
+    pub model: String,
+    /// Where its origin is from the eye: `x` forward, `y` left, `z` up. Any of
+    /// it less than 3 units in front of the eye is cut off.
+    pub offset: Vec3,
+    /// How it is turned from the way the view is.
+    pub angles: Angles,
+}
+
 /// One shake, fading out over its time.
 #[derive(Clone, Copy, Debug)]
 struct Shake {
@@ -48,15 +66,26 @@ pub struct ViewEffects {
     /// The field of view the blend has reached, or `None` for the player's.
     fov: Option<f32>,
     camera: Option<CameraOverride>,
+    /// How far the view leans to one side, in degrees, and how far it did a
+    /// tick ago.
+    lean: f32,
+    previous_lean: f32,
+    /// What is held, and where it was a tick ago.
+    held: Option<ViewModel>,
+    previous_held: Option<ViewModel>,
 }
 
 /// How quickly a punch returns, per second: most of the way in a quarter
 /// of a second, which reads as a kick rather than a drift.
 const PUNCH_RETURN: f32 = 12.0;
 
+/// How quickly the view leans over and comes back up, per second.
+const LEAN_RATE: f32 = 9.0;
+
 impl ViewEffects {
     /// Move the effects on by one tick.
     pub(crate) fn tick(&mut self, now: f32, dt: f32, player_fov: f32) {
+        self.previous_held.clone_from(&self.held);
         let keep = (-PUNCH_RETURN * dt).exp();
         self.punch = Angles::new(
             self.punch.pitch * keep,
@@ -83,6 +112,15 @@ impl ViewEffects {
                 // Back to the player's own, at the rate it left.
                 self.fov = None;
             }
+        }
+    }
+
+    /// Lean toward `roll` degrees by a tick's worth.
+    pub(crate) fn lean(&mut self, roll: f32, dt: f32) {
+        self.previous_lean = self.lean;
+        self.lean += (roll - self.lean) * (1.0 - (-LEAN_RATE * dt).exp());
+        if (self.lean - roll).abs() < 0.01 {
+            self.lean = roll;
         }
     }
 
@@ -154,6 +192,15 @@ impl Engine {
         }
     }
 
+    /// How far the view should lean for the wall being run along, in degrees:
+    /// away from it, and not at all when looking straight at it or away.
+    pub(crate) fn lean_from_the_wall(&self) -> f32 {
+        let right = self.player.view_angles.vectors().right;
+        self.player.movement.parkour.wall.map_or(0.0, |wall| {
+            self.console.float("cl_wallrun_tilt") * wall.dot(right)
+        })
+    }
+
     /// Point the player somewhere: after a teleport, at the start of a
     /// scene. Unlike the other effects this is where they are aiming, not
     /// only what is drawn, and the mouse carries on from it.
@@ -172,6 +219,36 @@ impl Engine {
         self.view.camera = camera;
     }
 
+    /// Put a model in the player's hands, or with `None` take it away. It is
+    /// not drawn while the game has [the camera](Engine::set_camera), and a
+    /// new map starts with empty hands.
+    pub fn set_view_model(&mut self, model: Option<ViewModel>) {
+        self.view.held = model;
+    }
+
+    /// What is in the player's hands.
+    pub fn view_model(&self) -> Option<&ViewModel> {
+        self.view.held.as_ref()
+    }
+
+    /// What is in the player's hands `alpha` of the way through the tick, if
+    /// it is to be drawn.
+    pub(crate) fn view_model_drawn(&self, alpha: f32) -> Option<ViewModel> {
+        let now = self.view.held.as_ref()?;
+        if self.view.camera.is_some() || !self.console.bool("r_drawviewmodel") {
+            return None;
+        }
+        // Another model is another thing, and does not come from where the
+        // last one was.
+        let before = self.view.previous_held.as_ref();
+        let before = before.filter(|b| b.model == now.model).unwrap_or(now);
+        Some(ViewModel {
+            model: now.model.clone(),
+            offset: before.offset.lerp(now.offset, alpha),
+            angles: before.angles.slerp(now.angles, alpha),
+        })
+    }
+
     /// The camera the game has placed, if any.
     pub fn camera_override(&self) -> Option<CameraOverride> {
         self.view.camera
@@ -186,13 +263,17 @@ impl Engine {
         if let Some(camera) = self.view.camera {
             return (camera.position, camera.angles, camera.fov.unwrap_or(fov));
         }
-        let base = self.input.state().view_angles.clamped_view();
+        let base = self
+            .demo_view(alpha)
+            .unwrap_or_else(|| self.input.state().view_angles)
+            .clamped_view();
         let shake = self.view.shake_at(self.render_time(alpha));
         let p = self.view.punch;
+        let lean = self.view.previous_lean + (self.view.lean - self.view.previous_lean) * alpha;
         let angles = Angles::new(
             base.pitch + p.pitch + shake.pitch,
             base.yaw + p.yaw + shake.yaw,
-            base.roll + p.roll + shake.roll,
+            base.roll + p.roll + shake.roll + lean,
         );
         (self.interpolated_eye(alpha), angles, fov)
     }
@@ -239,6 +320,34 @@ mod tests {
         assert_eq!(engine.view_camera(0.0).2, 30.0);
         engine.set_fov_override(None, 0.0);
         assert_eq!(engine.view_camera(0.0).2, player_fov);
+    }
+
+    #[test]
+    fn what_is_held_moves_smoothly_and_is_put_down_with_the_camera() {
+        let mut engine = Engine::new(&EngineConfig::default());
+        let gun = |model: &str, x: f32| ViewModel {
+            model: model.into(),
+            offset: Vec3::new(x, -6.0, -8.0),
+            angles: Angles::ZERO,
+        };
+        assert_eq!(engine.view_model_drawn(0.5), None);
+        engine.set_view_model(Some(gun("gun", 10.0)));
+        assert_eq!(engine.view_model_drawn(0.5), Some(gun("gun", 10.0)));
+        ticks(&mut engine, 1);
+        engine.set_view_model(Some(gun("gun", 14.0)));
+        assert_eq!(engine.view_model_drawn(0.5), Some(gun("gun", 12.0)));
+        engine.set_view_model(Some(gun("knife", 20.0)));
+        assert_eq!(engine.view_model_drawn(0.0), Some(gun("knife", 20.0)));
+
+        engine.set_camera(Some(CameraOverride {
+            position: Vec3::ZERO,
+            angles: Angles::ZERO,
+            fov: None,
+        }));
+        assert_eq!(engine.view_model_drawn(0.0), None);
+        engine.set_camera(None);
+        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        assert_eq!(engine.view_model(), None);
     }
 
     #[test]

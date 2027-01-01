@@ -1,4 +1,5 @@
 lit
 {
 	"$basetexture" "tools/water"
+	"$surfaceprop" "water"
 }

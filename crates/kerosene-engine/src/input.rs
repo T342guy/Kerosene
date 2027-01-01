@@ -13,7 +13,7 @@ use kerosene_math::Angles;
 use std::collections::{BTreeSet, HashMap};
 
 /// The movement and view state one tick consumes.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InputState {
     /// Forward/back in `[-1, 1]`.
     pub forward: f32,
@@ -185,6 +185,16 @@ impl InputSystem {
     pub fn action_held(&self, action: &str) -> bool {
         self.actions
             .contains(&action.trim_start_matches('+').to_ascii_lowercase())
+    }
+
+    /// The game's own held actions that are down.
+    pub(crate) fn actions(&self) -> &BTreeSet<String> {
+        &self.actions
+    }
+
+    /// Hold exactly these, as a demo has them held.
+    pub(crate) fn set_actions(&mut self, actions: BTreeSet<String>) {
+        self.actions = actions;
     }
 
     /// Handle a key going down or up.

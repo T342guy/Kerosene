@@ -84,6 +84,7 @@ impl Engine {
         if self.level.is_none() {
             return;
         }
+        self.demo_level_leaving();
         self.with_game_mut(|game, engine| game.map_unloading(engine));
         self.level = None;
         self.load_generation += 1;

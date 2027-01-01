@@ -80,6 +80,29 @@ impl Renderer {
         stats
     }
 
+    /// Draw a studio model in front of everything the scene pass draws, no
+    /// matter what is nearer: what the player is holding, which would
+    /// otherwise go into every wall they walked up to.
+    ///
+    /// It gets the nearest tenth of the depth range to itself, so it still
+    /// hides its own far side. Anything drawn later is behind it too.
+    pub fn draw_view_model(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        gpu_model: &GpuModel,
+        slot: usize,
+    ) -> FrameStats {
+        let Some(targets) = &self.targets else {
+            return FrameStats::default();
+        };
+        let (width, height) = (targets.width as f32, targets.height as f32);
+        pass.set_viewport(0.0, 0.0, width, height, 0.0, 0.1);
+        let stats = self.draw_studio_model(pass, frame_bind_group, gpu_model, slot, 0);
+        pass.set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
+        stats
+    }
+
     /// Draw debug wireframe lines.
     ///
     /// `vertex_buffer` holds [`LineVertex`] pairs (two vertices per segment)

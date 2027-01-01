@@ -513,6 +513,9 @@ impl Engine {
                     self.player.movement.origin = origin;
                     self.player.movement.velocity = velocity;
                     self.player.movement.ducked = ducked;
+                    let eyes = self.player.movement.hull().view_height;
+                    self.player.movement.view_height = eyes;
+                    self.player.previous_view_height = eyes;
                     self.player.previous_origin = origin;
                     self.player.view_angles = carry.view;
                     self.view_forced = true;
@@ -570,13 +573,14 @@ impl Engine {
         };
         let p = &save.player;
         let origin = Vec3::from_array(p.origin);
-        let movement = kerosene_physics::MoveState {
+        let mut movement = kerosene_physics::MoveState {
             origin,
             velocity: Vec3::from_array(p.velocity),
             on_ground: p.on_ground,
             ducked: p.ducked,
             ..Default::default()
         };
+        movement.view_height = movement.hull().view_height;
         if let Some(e) = self.entities.get_mut(player) {
             e.origin = origin;
         }
@@ -585,6 +589,8 @@ impl Engine {
             movement,
             view_angles: Angles::new(p.view[0], p.view[1], p.view[2]).clamped_view(),
             previous_origin: origin,
+            previous_view_height: movement.view_height,
+            moved: Default::default(),
             health: p.health,
             use_held: self.player.use_held,
             attack_held: self.player.attack_held,
