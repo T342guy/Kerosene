@@ -21,9 +21,15 @@ path = "src/lib.rs"
 [dependencies]
 kerosene-math.workspace = true
 kerosene-bsp.workspace = true
+kerosene-world.workspace = true
 kerosene-kv.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
 rayon.workspace = true
 glam.workspace = true
+
+[dev-dependencies]
+umbra.workspace = true
+cleave.workspace = true
+kerosene-map.workspace = true

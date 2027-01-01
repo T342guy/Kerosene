@@ -17,8 +17,9 @@
 
 use crate::probe::{LeafAcoustics, OUTDOOR_OPENNESS, Skipped};
 use kerosene_bsp::Bsp;
-use kerosene_bsp::acoustics::{AcousticRoom, Acoustics, MAX_ROOMS, NO_ROOM, room_flags};
 use kerosene_math::Aabb;
+use kerosene_world::acoustics::{AcousticRoom, Acoustics, MAX_ROOMS, NO_ROOM, room_flags};
+use kerosene_world::cells::Link;
 use umbra::prt::PortalGraph;
 
 /// Which leaves touch which, and how much.
@@ -87,6 +88,14 @@ impl Adjacency {
             }
         }
         Adjacency { edges }
+    }
+
+    /// From a compiled scene, which knows what opens onto what.
+    pub fn from_links(links: &[Link]) -> Adjacency {
+        let edge = |l: &Link| (l.a as usize, l.b as usize, l.area.max(1.0));
+        Adjacency {
+            edges: links.iter().map(edge).collect(),
+        }
     }
 
     /// The neighbours of every leaf, with the weight of each join.
@@ -325,16 +334,19 @@ const SMALL_ROOM: f64 = 64.0 * 64.0 * 64.0;
 
 /// Gather the leaves into rooms.
 ///
-/// `leaves` is one entry per BSP leaf; `Err` leaves end up in [`NO_ROOM`].
+/// `leaves` is one entry per BSP leaf, or per cluster of a compiled scene;
+/// `Err` leaves end up in [`NO_ROOM`]. `volumes` is how much space each
+/// really holds, which for a leaf is its box and for a cluster can be less.
 pub fn cluster(
     leaves: &[Result<LeafAcoustics, Skipped>],
     bounds: &[Aabb],
+    volumes: &[f32],
     adjacency: &Adjacency,
     tolerance: Tolerance,
 ) -> Acoustics {
     let mut tolerance = tolerance;
     loop {
-        let acoustics = cluster_once(leaves, bounds, adjacency, &tolerance);
+        let acoustics = cluster_once(leaves, bounds, volumes, adjacency, &tolerance);
         if acoustics.rooms.len() <= MAX_ROOMS {
             return acoustics;
         }
@@ -349,18 +361,15 @@ pub fn cluster(
 fn cluster_once(
     leaves: &[Result<LeafAcoustics, Skipped>],
     bounds: &[Aabb],
+    volumes: &[f32],
     adjacency: &Adjacency,
     tolerance: &Tolerance,
 ) -> Acoustics {
     let n = leaves.len();
-    let volume = |i: usize| {
-        let s = bounds[i].size();
-        (s.x * s.y * s.z).max(1.0)
-    };
     let mut sums: Vec<Option<Sums>> = leaves
         .iter()
         .enumerate()
-        .map(|(i, l)| l.ok().map(|a| Sums::of(&a, volume(i))))
+        .map(|(i, l)| l.ok().map(|a| Sums::of(&a, volumes[i])))
         .collect();
     let mut sets = UnionFind::new(n);
 

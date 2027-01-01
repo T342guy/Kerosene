@@ -253,66 +253,93 @@ pub fn probe_leaf(
         return Err(Skipped::NoPoint);
     }
 
-    let mask = contents::SOLID | contents::MOVEABLE | contents::WINDOW;
+    let meet = |from: Vec3, to: Vec3| {
+        let trace = bsp.trace_ray(from, to, MASK);
+        if trace.start_solid || trace.all_solid {
+            Met::Inside
+        } else if trace.fraction >= 1.0 || trace.surface_flags & surf::SKY != 0 {
+            Met::Sky(trace.endpos)
+        } else {
+            trace.plane.map_or(Met::Inside, |plane| Met::Wall {
+                at: trace.endpos,
+                normal: plane.normal,
+                absorption: absorption.of(usize::try_from(trace.texture_index).ok()),
+            })
+        }
+    };
+    let water = record.contents & contents::WATER != 0;
+    listen(&points, water, options, &mut rng, &meet)
+}
+
+/// What stops sound.
+pub const MASK: u32 = contents::SOLID | contents::MOVEABLE | contents::WINDOW;
+
+/// What a ray came to.
+pub enum Met {
+    Wall {
+        at: Vec3,
+        normal: Vec3,
+        absorption: [f32; 4],
+    },
+    /// Open sky, or nothing at all however far it went.
+    Sky(Vec3),
+    /// It was inside something to begin with.
+    Inside,
+}
+
+/// Throw rays from some points, and work out what it sounds like there.
+pub fn listen(
+    points: &[Vec3],
+    water: bool,
+    options: &Options,
+    rng: &mut Pcg32,
+    meet: &impl Fn(Vec3, Vec3) -> Met,
+) -> Result<LeafAcoustics, Skipped> {
     let mut tally = Tally::default();
-    for origin in points {
+    for &origin in points {
         for _ in 0..options.rays {
             tally.rays += 1;
-            trace_ray(
-                bsp,
-                origin,
-                rng.unit_sphere(),
-                absorption,
-                options,
-                mask,
-                &mut rng,
-                &mut tally,
-            );
+            let direction = rng.unit_sphere();
+            follow(origin, direction, options, rng, &mut tally, meet);
         }
     }
-    let water = record.contents & contents::WATER != 0;
     tally.finish(water).ok_or(Skipped::NoPoint)
 }
 
 /// Follow one ray until it has nothing left, has escaped, or has bounced
 /// too often.
-#[allow(clippy::too_many_arguments)]
-fn trace_ray(
-    bsp: &Bsp,
+fn follow(
     mut position: Vec3,
     mut direction: Vec3,
-    absorption: &Absorption,
     options: &Options,
-    mask: u32,
     rng: &mut Pcg32,
     tally: &mut Tally,
+    meet: &impl Fn(Vec3, Vec3) -> Met,
 ) {
     let mut energy = 1.0f32;
     for bounce in 0..options.max_bounces {
         let first = bounce == 0;
-        let end = position + direction * RAY_CAP;
-        let trace = bsp.trace_ray(position, end, mask);
-        if trace.start_solid || trace.all_solid {
+        let (at, normal, alpha) = match meet(position, position + direction * RAY_CAP) {
+            Met::Wall {
+                at,
+                normal,
+                absorption,
+            } => (at, normal, absorption),
+            Met::Sky(at) => {
+                // Open sky is the perfect absorber: nothing comes back.
+                tally.hit(at.distance(position), [MAX_ABSORPTION; 4], first);
+                tally.escaped += 1;
+                return;
+            }
             // Started in a wall: the nudge landed somewhere it should not
             // have. Nothing to learn from this ray.
-            return;
-        }
-        let distance = trace.fraction * RAY_CAP;
-        let escaped = trace.fraction >= 1.0 || trace.surface_flags & surf::SKY != 0;
-        if escaped {
-            // Open sky is the perfect absorber: nothing comes back.
-            tally.hit(distance, [MAX_ABSORPTION; 4], first);
-            tally.escaped += 1;
-            return;
-        }
-        let Some(plane) = trace.plane else {
-            return;
+            Met::Inside => return,
         };
+        let distance = at.distance(position);
         if distance < NUDGE {
             // Grazing the surface it just left; give up rather than loop.
             return;
         }
-        let alpha = absorption.of(trace.texture_index);
         tally.hit(distance, alpha, first);
         energy *= 1.0 - alpha[1];
         if energy < NEGLIGIBLE {
@@ -320,7 +347,6 @@ fn trace_ray(
         }
 
         // Reflect: part mirror, part matte.
-        let normal = plane.normal;
         let mirror = direction - normal * (2.0 * direction.dot(normal));
         let matte = rng.cosine_hemisphere(normal);
         let mut next = (mirror * (1.0 - SCATTER) + matte * SCATTER).normalize_or_zero();
@@ -328,7 +354,7 @@ fn trace_ray(
             next = matte;
         }
         direction = next;
-        position = trace.endpos + normal * NUDGE;
+        position = at + normal * NUDGE;
     }
 }
 

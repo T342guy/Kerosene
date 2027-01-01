@@ -9,10 +9,9 @@
 //! non-zero radius reaches, and the room is flagged so a designer reading
 //! the numbers later knows they were placed rather than found.
 
-use kerosene_bsp::Bsp;
-use kerosene_bsp::acoustics::{Acoustics, room_flags};
-use kerosene_kv::{FromKvValue, KeyValues, Vec3Value};
+use kerosene_kv::{FromKvValue, KeyValues, ParseError, Vec3Value};
 use kerosene_math::{Aabb, Vec3};
+use kerosene_world::{Acoustics, NO_ROOM, room_flags};
 
 pub const CLASSNAME: &str = "env_acoustic_override";
 
@@ -67,9 +66,9 @@ impl Override {
         })
     }
 
-    /// Every override in a map.
-    pub fn all(bsp: &Bsp) -> Vec<Override> {
-        match bsp.entities_kv() {
+    /// Every override among a map's entities.
+    pub fn all(entities: Result<KeyValues, ParseError>) -> Vec<Override> {
+        match entities {
             Ok(kv) => kv.blocks("entity").filter_map(Override::parse).collect(),
             Err(e) => {
                 log::warn!("resonance: entity lump did not parse ({e}); no overrides");
@@ -79,22 +78,24 @@ impl Override {
     }
 }
 
-/// Apply every override. Returns how many rooms were changed.
+/// Apply every override. `place` is the leaf or cluster a point is in, if it
+/// is in one. Returns how many rooms were changed.
 pub fn apply(
-    bsp: &Bsp,
     acoustics: &mut Acoustics,
     bounds: &[Aabb],
     overrides: &[Override],
+    place: impl Fn(Vec3) -> Option<usize>,
 ) -> usize {
     let mut changed = 0;
     for o in overrides {
         let mut rooms: Vec<u16> = Vec::new();
-        if let Some((room, _)) = acoustics.room_of_leaf(bsp.point_leaf(o.origin)) {
+        let here = place(o.origin).and_then(|leaf| acoustics.room_of_leaf(leaf));
+        if let Some((room, _)) = here {
             rooms.push(room);
         }
         if o.radius > 0.0 {
             for (leaf, &room) in acoustics.leaf_room.iter().enumerate() {
-                if room != kerosene_bsp::NO_ROOM
+                if room != NO_ROOM
                     && !rooms.contains(&room)
                     && sphere_touches(bounds[leaf], o.origin, o.radius)
                 {

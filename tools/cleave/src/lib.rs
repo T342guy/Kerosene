@@ -14,6 +14,7 @@ pub mod material;
 pub mod mesh;
 pub mod pipeline;
 pub mod portal;
+pub mod scene;
 pub mod sections;
 pub mod tree;
 pub mod walk;

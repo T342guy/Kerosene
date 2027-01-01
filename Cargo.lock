@@ -1892,6 +1892,7 @@ dependencies = [
  "kerosene-kv",
  "kerosene-math",
  "kerosene-vfs",
+ "kerosene-world",
  "log",
  "thiserror 2.0.30",
 ]
@@ -1927,6 +1928,7 @@ name = "kerosene-cleave"
 version = "1.0.0-a4"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "clap",
  "glam",
  "kerosene-asset",
@@ -1936,7 +1938,9 @@ dependencies = [
  "kerosene-math",
  "kerosene-vfs",
  "kerosene-walk",
+ "kerosene-world",
  "log",
+ "rayon",
  "thiserror 2.0.30",
 ]
 
@@ -2151,8 +2155,12 @@ dependencies = [
  "clap",
  "glam",
  "kerosene-bsp",
+ "kerosene-cleave",
  "kerosene-kv",
+ "kerosene-map",
  "kerosene-math",
+ "kerosene-umbra",
+ "kerosene-world",
  "log",
  "rayon",
 ]
@@ -2200,6 +2208,7 @@ dependencies = [
  "kerosene-math",
  "kerosene-umbra",
  "kerosene-vfs",
+ "kerosene-world",
  "log",
  "rayon",
 ]
@@ -2346,8 +2355,12 @@ dependencies = [
  "clap",
  "glam",
  "kerosene-bsp",
+ "kerosene-cleave",
+ "kerosene-map",
  "kerosene-math",
+ "kerosene-world",
  "log",
+ "rayon",
  "thiserror 2.0.30",
 ]
 
@@ -2377,6 +2390,17 @@ version = "1.0.0-a4"
 dependencies = [
  "kerosene-math",
  "thiserror 2.0.30",
+]
+
+[[package]]
+name = "kerosene-world"
+version = "1.0.0-a4"
+dependencies = [
+ "bytemuck",
+ "kerosene-kv",
+ "kerosene-math",
+ "kerosene-resource",
+ "kerosene-walk",
 ]
 
 [[package]]

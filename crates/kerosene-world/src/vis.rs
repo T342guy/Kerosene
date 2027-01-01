@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! The Potentially Visible Set.
 //!
-//! For every cluster, the PVS records which other clusters can possibly be
-//! seen from anywhere inside it. At runtime the renderer finds the viewer's
-//! cluster, decompresses its row, and skips every leaf whose cluster is not
-//! set -- turning "draw the world and let the depth buffer sort it out" into
+//! For every cell of open space -- a *cluster* here, the old name for it --
+//! the PVS records which others can possibly be seen from anywhere inside it.
+//! At runtime the renderer finds the viewer's, decompresses its row, and skips
+//! every piece of geometry that faces none of the ones set -- turning "draw the world and let the depth buffer sort it out" into
 //! "draw the two rooms you can actually see".
 //!
 //! Rows are bit-vectors, one bit per cluster, run-length encoded on zero bytes.

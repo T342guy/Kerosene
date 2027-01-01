@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! What the map sounds like: the acoustics lumps.
+//! What a scene sounds like.
 //!
-//! Resonance probes every leaf with rays, works out how long sound lingers
-//! there and how open it is, and gathers leaves that sound alike into
-//! *rooms*. Two lumps carry the result. [`lumps::ACOUSTICS`] holds one
-//! [`AcousticRoom`] per room behind an [`AcousticHeader`]; it took one of the
-//! two slots the directory kept spare, so the file format's version did not
-//! move. [`lumps::ACOUSTIC_LEAFS`] is one `u16` per leaf saying which room it
-//! is in, [`NO_ROOM`] for a solid leaf or one nothing could probe.
+//! Resonance probes every cell of open space with rays, works out how long
+//! sound lingers there and how open it is, and gathers cells that sound alike
+//! into *rooms*. One [`AcousticRoom`] is kept per room behind an
+//! [`AcousticHeader`], and one `u16` per cell saying which room it is in,
+//! [`NO_ROOM`] for one nothing could probe.
 //!
 //! A room's record is everything the mixer's reverb needs, in the units the
-//! reverb takes, so the engine's job at runtime is a leaf lookup and a copy.
+//! reverb takes, so the engine's job at runtime is a lookup and a copy.
 //! The record also keeps what it was derived from -- absorption per band,
 //! the mean free path -- because a designer asking "why does this corridor
 //! ring" wants the number, not the conclusion.
-//!
-//! [`lumps::ACOUSTICS`]: crate::lumps::ACOUSTICS
-//! [`lumps::ACOUSTIC_LEAFS`]: crate::lumps::ACOUSTIC_LEAFS
 
 use bytemuck::{Pod, Zeroable, cast_slice};
 

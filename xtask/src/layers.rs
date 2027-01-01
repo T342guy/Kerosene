@@ -45,6 +45,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("kerosene-resource", DATA),
     ("kerosene-asset", DATA),
     ("kerosene-bsp", DATA),
+    ("kerosene-world", DATA),
     ("kerosene-walk", DATA),
     ("kerosene-map", DATA),
     ("kerosene-scene", DATA),

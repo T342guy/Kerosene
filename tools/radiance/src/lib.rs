@@ -20,8 +20,10 @@
 //! subcommand.
 
 pub mod bake;
+pub mod light;
 pub mod lights;
 pub mod probes;
+pub mod surfaces;
 
 use anyhow::{Context, Result};
 use bake::BakeOptions;
@@ -140,7 +142,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
     // Probes last: they photograph the lighting just baked. A map with none
     // has any stale ones from an earlier compile cleared, so deleting the
     // last env_cubemap does what it looks like it does.
-    let origins = probes::probe_origins(&bsp);
+    let origins = bsp
+        .entities_kv()
+        .map(|kv| probes::probe_origins(&kv))
+        .unwrap_or_default();
     if origins.is_empty() {
         bsp.cubemaps = None;
     } else {

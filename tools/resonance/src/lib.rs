@@ -24,6 +24,7 @@
 //! This is a library that the unified toolset invokes as the `resonance`
 //! subcommand.
 
+pub mod listen;
 pub mod materials;
 pub mod overrides;
 pub mod probe;
@@ -34,6 +35,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use kerosene_bsp::Bsp;
 use kerosene_bsp::acoustics::{Acoustics, room_flags};
+use kerosene_math::{Aabb, Vec3};
 use rayon::prelude::*;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -122,12 +124,33 @@ pub fn compute(
         Some(graph) => Adjacency::from_portals(bsp, graph),
         None => Adjacency::from_bounds(&bounds, &usable),
     };
-    let inherited = rooms::inherit(&mut leaves, &adjacency);
-    let mut acoustics = rooms::cluster(&leaves, &bounds, &adjacency, Tolerance::DEFAULT);
-    let overridden = overrides::apply(bsp, &mut acoustics, &bounds, &overrides::Override::all(bsp));
+    let volumes: Vec<f32> = bounds.iter().map(|b| b.size().element_product()).collect();
+    let overrides = overrides::Override::all(bsp.entities_kv());
+    gather(
+        &mut leaves,
+        &bounds,
+        &volumes,
+        &adjacency,
+        &overrides,
+        |p| Some(bsp.point_leaf(p)),
+    )
+}
+
+/// Turn what was heard in each place into rooms, and say how it went.
+fn gather(
+    leaves: &mut [Result<LeafAcoustics, Skipped>],
+    bounds: &[Aabb],
+    volumes: &[f32],
+    adjacency: &Adjacency,
+    overrides: &[overrides::Override],
+    place: impl Fn(Vec3) -> Option<usize>,
+) -> (Acoustics, Report) {
+    let inherited = rooms::inherit(leaves, adjacency);
+    let mut acoustics = rooms::cluster(leaves, bounds, volumes, adjacency, Tolerance::DEFAULT);
+    let overridden = overrides::apply(&mut acoustics, bounds, overrides, place);
 
     let mut report = Report {
-        leaves: bsp.leaves.len(),
+        leaves: leaves.len(),
         probed: leaves
             .iter()
             .filter(|l| l.is_ok_and(|a| !a.inherited))

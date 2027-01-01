@@ -1,0 +1,20 @@
+[package]
+name = "kerosene-world"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+# Published only as part of the one `kerosene` crate: `cargo xtask bundle`.
+publish = false
+description = "The compiled world of the Kerosene game engine: geometry, collision, visibility, lighting and acoustics."
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+kerosene-math.workspace = true
+kerosene-kv.workspace = true
+kerosene-resource.workspace = true
+kerosene-walk.workspace = true
+bytemuck.workspace = true

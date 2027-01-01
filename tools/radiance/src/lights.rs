@@ -183,15 +183,19 @@ fn point_light(e: &KeyValues, origin: Vec3, kind: LightKind) -> Option<Light> {
 ///
 /// Without a cutoff every luxel fires a shadow ray at every light in the map,
 /// and the compile time is the product of the two. Solving the falloff for
-/// "one part in 512 of a fully bright surface" is cheap and cuts most of them.
+/// [`TOO_DIM`] is cheap and cuts most of them.
 fn cutoff_range(intensity: Vec3, (c, l, q): (f32, f32, f32)) -> f32 {
     Attenuation {
         constant: c,
         linear: l,
         quadratic: q,
     }
-    .range(intensity.max_element(), 1.0 / 512.0)
+    .range(intensity.max_element(), TOO_DIM)
 }
+
+/// Light too dim to see, where 255 is a surface lit to full: a quarter of the
+/// smallest step a screen can show.
+const TOO_DIM: f32 = 0.125;
 
 /// A light's aim, from `angles` and the `pitch` key.
 ///

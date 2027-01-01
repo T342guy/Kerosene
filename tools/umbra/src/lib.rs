@@ -24,6 +24,7 @@
 pub mod bitset;
 pub mod flow;
 pub mod prt;
+pub mod sight;
 
 use anyhow::{Context, Result};
 use clap::Parser;

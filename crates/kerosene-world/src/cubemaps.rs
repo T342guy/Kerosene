@@ -10,10 +10,7 @@
 //! `env_cubemap` and `buildcubemaps`, done by the compiler rather than by a
 //! console command in a running game.
 //!
-//! The lump is [`lumps::CUBEMAPS`]. A map without probes -- or from before
-//! they existed -- has it empty, and reads as `None`.
-//!
-//! [`lumps::CUBEMAPS`]: crate::lumps::CUBEMAPS
+//! A scene without probes has none of this, and reads as `None`.
 
 use kerosene_math::Vec3;
 

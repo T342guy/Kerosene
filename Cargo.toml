@@ -13,6 +13,7 @@ members = [
     "crates/kerosene-material",
     "crates/kerosene-map",
     "crates/kerosene-bsp",
+    "crates/kerosene-world",
     "crates/kerosene-walk",
     "crates/kerosene-physics",
     "crates/kerosene-entity",
@@ -73,6 +74,7 @@ kerosene-asset   = { version = "=1.0.0-a4", path = "crates/kerosene-asset" }
 kerosene-material = { version = "=1.0.0-a4", path = "crates/kerosene-material" }
 kerosene-map     = { version = "=1.0.0-a4", path = "crates/kerosene-map" }
 kerosene-bsp     = { version = "=1.0.0-a4", path = "crates/kerosene-bsp" }
+kerosene-world   = { version = "=1.0.0-a4", path = "crates/kerosene-world" }
 kerosene-walk    = { version = "=1.0.0-a4", path = "crates/kerosene-walk" }
 kerosene-physics = { version = "=1.0.0-a4", path = "crates/kerosene-physics" }
 kerosene-entity  = { version = "=1.0.0-a4", path = "crates/kerosene-entity" }

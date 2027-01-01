@@ -208,6 +208,7 @@ impl Mesh {
     pub fn from_solid(solid: &Solid, mut next_id: impl FnMut() -> u32) -> Mesh {
         let mut mesh = Mesh::new(next_id());
         mesh.editor = solid.editor.clone();
+        mesh.properties = solid.properties.clone();
         for (side, winding) in solid.sides.iter().zip(solid.windings()) {
             let Some(winding) = winding else {
                 continue;
@@ -217,7 +218,21 @@ impl Mesh {
             let indices = winding.points.iter().map(|&p| mesh.weld(p)).collect();
             mesh.faces.push(face_from_side(next_id(), indices, side));
         }
+        if let Some(angle) = smoothed_by_groups(solid) {
+            mesh.set("smoothing", kerosene_kv::format_float(angle));
+        }
         mesh
+    }
+
+    /// The angle in degrees below which two faces that meet shade as one
+    /// curved surface. 0, which is what a mesh has until it is given a
+    /// `smoothing` key, is a mesh of flat faces.
+    pub fn smoothing(&self) -> f32 {
+        self.get("smoothing")
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 180.0)
     }
 
     /// The index of a vertex at `p`, adding it if there is none within a
@@ -233,6 +248,11 @@ impl Mesh {
 
     pub fn get(&self, key: &str) -> Option<&str> {
         kv_get(&self.properties, key)
+    }
+
+    pub fn set(&mut self, key: &str, value: impl Into<String>) -> &mut Self {
+        kv_set(&mut self.properties, key, value.into());
+        self
     }
 
     /// A face's corners in order, skipping any index out of range.
@@ -382,6 +402,32 @@ impl Mesh {
     }
 }
 
+/// The smoothing angle that does what a brush's smoothing groups asked for:
+/// just past the sharpest turn between two sides that share a group. `None`
+/// when no two do.
+fn smoothed_by_groups(solid: &Solid) -> Option<f32> {
+    let planes: Vec<(u32, Vec3)> = solid
+        .sides
+        .iter()
+        .filter_map(|s| Some((s.smoothing_groups, s.plane()?.normal)))
+        .collect();
+    let mut sharpest: Option<f32> = None;
+    for (i, (groups, n)) in planes.iter().enumerate() {
+        // Sides of one group all around a cylinder include its far side,
+        // which it never meets: what counts is the nearest turn.
+        let nearest = planes
+            .iter()
+            .enumerate()
+            .filter(|(j, (g, _))| *j != i && g & groups != 0)
+            .map(|(_, (_, m))| n.dot(*m).clamp(-1.0, 1.0).acos().to_degrees())
+            .reduce(f32::min);
+        if let Some(angle) = nearest {
+            sharpest = Some(sharpest.map_or(angle, |s: f32| s.max(angle)));
+        }
+    }
+    sharpest.map(|a| (a + 1.0).min(180.0))
+}
+
 fn face_from_side(id: u32, indices: Vec<u32>, side: &Side) -> MeshFace {
     MeshFace {
         id,
@@ -401,10 +447,15 @@ fn face_from_side(id: u32, indices: Vec<u32>, side: &Side) -> MeshFace {
 /// polygon that is not quite flat. Newell's normal points out of the side the
 /// polygon is counter-clockwise from; this winding is the other way, hence
 /// the minus.
+///
+/// Measured from the first corner, not from the origin: a small face a long way
+/// out would otherwise be the difference of two very large numbers, and face
+/// slightly wrong.
 pub fn polygon_normal(points: &[Vec3]) -> Vec3 {
     let mut n = Vec3::ZERO;
     for (i, a) in points.iter().enumerate() {
-        let b = points[(i + 1) % points.len()];
+        let a = *a - points[0];
+        let b = points[(i + 1) % points.len()] - points[0];
         n.x += (a.y - b.y) * (a.z + b.z);
         n.y += (a.z - b.z) * (a.x + b.x);
         n.z += (a.x - b.x) * (a.y + b.y);

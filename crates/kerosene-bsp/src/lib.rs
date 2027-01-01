@@ -27,13 +27,12 @@
 //! not split space, which is the single biggest lever a level designer has
 //! over compile times.
 
-pub mod acoustics;
-pub mod cubemaps;
 pub mod io;
 pub mod sections;
 pub mod trace;
 pub mod types;
-pub mod vis;
+
+pub use kerosene_world::{acoustics, cubemaps, vis};
 
 pub use acoustics::{AcousticPath, AcousticRoom, Acoustics, NO_ROOM, room_flags};
 pub use cubemaps::{Cubemaps, Probe, decode_rgb9e5, encode_rgb9e5};

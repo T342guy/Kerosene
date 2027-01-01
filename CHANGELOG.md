@@ -61,6 +61,9 @@ with what to do about them.
 - `r_speeds` counts the props drawn, and the props there are.
 
 ### Changed
+- Radiance leaves out a lamp where it is too far off to light anything by half
+  of one step of brightness. It was tracing shadow rays for a room's lamp a
+  kilometre away. Levels look as they did and bake sooner.
 - Bloom is on by default, so every map looks a little different. Set
   `r_bloom 0` in `Game::setup` for a game that should look as it did.
 - Props out of sight are not drawn, and a light's shadow map is drawn only
@@ -90,6 +93,8 @@ with what to do about them.
   0.2 to 0.5.
 
 ### Fixed
+- A small mesh face a long way from the middle of the map faces the way it
+  should. Its direction was rounded, by enough to shade it wrongly.
 - The sky is the one a map's `skyname` names. Nothing read it: every map had
   the engine's own. It is a material's path, so a map that still says
   `sky_kero`, as every new one did, should say `dev/sky_kero`; the console says

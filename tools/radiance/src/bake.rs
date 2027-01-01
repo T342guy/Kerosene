@@ -156,7 +156,7 @@ pub fn bake(bsp: &mut Bsp, lights: &LightSet, options: &BakeOptions) -> BakeStat
 /// A line every tenth of the way through a pass, from whichever thread
 /// crosses the mark. Lighting is the longest stage of a build, and a build
 /// that prints nothing for minutes looks hung.
-struct Progress {
+pub(crate) struct Progress {
     label: String,
     total: usize,
     done: std::sync::atomic::AtomicUsize,
@@ -164,7 +164,7 @@ struct Progress {
 }
 
 impl Progress {
-    fn new(label: &str, total: usize) -> Progress {
+    pub(crate) fn new(label: &str, total: usize) -> Progress {
         Progress {
             label: label.to_string(),
             total,
@@ -173,7 +173,7 @@ impl Progress {
         }
     }
 
-    fn tick(&self) {
+    pub(crate) fn tick(&self) {
         let done = self.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let step = (self.total / 10).max(1);
         if self.total >= 200 && done.is_multiple_of(step) && done < self.total {
