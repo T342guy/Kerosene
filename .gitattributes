@@ -8,10 +8,9 @@
 *.wav binary
 *.ogg binary
 *.vault binary
-*.kbsp binary
+*.kscene_c binary
 *.kmdl binary
 *.ktex binary
 *.kaud binary
-*.kwalk binary
 *.ico binary
 *.glb binary

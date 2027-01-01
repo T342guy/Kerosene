@@ -77,7 +77,6 @@ pub use kerosene_vfs as vfs;
 pub mod internals {
     pub use kerosene_asset as asset;
     pub use kerosene_audio as audio;
-    pub use kerosene_bsp as bsp;
     pub use kerosene_config as config;
     pub use kerosene_kv as kv;
     pub use kerosene_map as map;
@@ -87,6 +86,7 @@ pub mod internals {
     pub use kerosene_rhi as rhi;
     pub use kerosene_scene as scene;
     pub use kerosene_walk as walk;
+    pub use kerosene_world as world;
     pub use kerror;
 }
 

@@ -85,27 +85,38 @@ impl NavGraph {
 
         let mut arcs: Vec<Vec<Arc>> = vec![Vec::new(); nodes.len()];
 
-        // For each pair of faces (n is small — a level has hundreds, not
-        // millions), add an edge when they share a stretch of edge.
-        for i in 0..nodes.len() {
-            for j in (i + 1)..nodes.len() {
-                let portal = match shared_edge_midpoint(&walk.faces[i], &walk.faces[j]) {
-                    Some(p) => p,
-                    None => continue,
+        // Two faces that share a stretch of edge are joined. Going along the
+        // level, each is only held against those it has not yet gone past: a
+        // large one has thousands, and every pair of them is millions.
+        let near = |i: usize| walk.faces[i].bounds.expanded(MATCH_EPSILON);
+        let mut order: Vec<usize> = (0..nodes.len()).collect();
+        order.sort_by(|&a, &b| near(a).min.x.total_cmp(&near(b).min.x));
+        for (n, &a) in order.iter().enumerate() {
+            let box_a = near(a);
+            for &b in &order[n + 1..] {
+                let box_b = near(b);
+                if box_b.min.x > box_a.max.x {
+                    break;
+                }
+                if !box_a.intersects(&box_b) {
+                    continue;
+                }
+                let (i, j) = (a.min(b), a.max(b));
+                let Some(portal) = shared_edge_midpoint(&walk.faces[i], &walk.faces[j]) else {
+                    continue;
                 };
-                let cost_ji = edge_cost(nodes[i], nodes[j], portal);
-                let cost_ij = edge_cost(nodes[j], nodes[i], portal);
-                arcs[i].push(Arc {
-                    to: j,
-                    portal,
-                    cost: cost_ij,
-                });
-                arcs[j].push(Arc {
-                    to: i,
-                    portal,
-                    cost: cost_ji,
-                });
+                for (from, to) in [(i, j), (j, i)] {
+                    arcs[from].push(Arc {
+                        to,
+                        portal,
+                        cost: edge_cost(nodes[from], nodes[to], portal),
+                    });
+                }
             }
+        }
+        // In the faces' own order, whatever order they were met in.
+        for arcs in &mut arcs {
+            arcs.sort_by_key(|a| a.to);
         }
 
         NavGraph { nodes, arcs }
@@ -280,15 +291,12 @@ fn edge_cost(from: Node, to: Node, portal: Vec3) -> f32 {
 /// same line and overlap by more than [`MATCH_EPSILON`]; the middle of the
 /// overlap is on both faces, so it is still a safe crossing point.
 fn shared_edge_midpoint(a: &WalkFace, b: &WalkFace) -> Option<Vec3> {
-    let edges = |f: &WalkFace| {
-        let n = f.vertices.len();
-        (0..n)
-            .map(|i| (f.vertices[i], f.vertices[(i + 1) % n]))
-            .collect::<Vec<_>>()
-    };
-    let (edges_a, edges_b) = (edges(a), edges(b));
+    fn edges(f: &WalkFace) -> impl Iterator<Item = (Vec3, Vec3)> {
+        let to = f.vertices.iter().skip(1).chain(f.vertices.first());
+        f.vertices.iter().copied().zip(to.copied())
+    }
     let mut best: Option<(f32, Vec3)> = None;
-    for &(a0, a1) in &edges_a {
+    for (a0, a1) in edges(a) {
         let length = (a1 - a0).length();
         if length < MATCH_EPSILON {
             continue;
@@ -300,7 +308,7 @@ fn shared_edge_midpoint(a: &WalkFace, b: &WalkFace) -> Option<Vec3> {
             let t = (p - a0).dot(dir);
             ((a0 + dir * t - p).length(), t)
         };
-        for &(b0, b1) in &edges_b {
+        for (b0, b1) in edges(b) {
             let (d0, t0) = on_line(b0);
             let (d1, t1) = on_line(b1);
             if d0 > MATCH_EPSILON || d1 > MATCH_EPSILON {
@@ -492,5 +500,28 @@ mod tests {
                 )
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_tiled_floor_joins_each_tile_to_those_beside_it_and_no_others() {
+        const SIDE: usize = 8;
+        let tile = |i: usize| {
+            // Not in the order they lie in.
+            let i = i * 29 % (SIDE * SIDE);
+            let (x, y) = ((i % SIDE) as f32 * 64.0, (i / SIDE) as f32 * 64.0);
+            face_z(0.0, (x, y), (x + 64.0, y + 64.0))
+        };
+        let walk = Walkmap {
+            faces: (0..SIDE * SIDE).map(tile).collect(),
+        };
+        let graph = NavGraph::build(&walk);
+        assert_eq!(graph.edge_count(), 2 * 2 * SIDE * (SIDE - 1));
+        for (i, arcs) in graph.arcs.iter().enumerate() {
+            assert!(arcs.is_sorted_by_key(|a| a.to));
+            for arc in arcs {
+                let apart = graph.nodes[i].center.distance(graph.nodes[arc.to].center);
+                assert_eq!(apart, 64.0);
+            }
+        }
     }
 }

@@ -31,8 +31,7 @@ pub mod colors {
     pub const AXIS: Color32 = Color32::from_rgb(78, 84, 96);
     pub const BRUSH: Color32 = Color32::from_rgb(170, 178, 190);
     pub const BRUSH_ENTITY: Color32 = Color32::from_rgb(120, 200, 160);
-    /// A mesh: detail geometry, so it wants telling apart from the brushes
-    /// that seal and structure the map.
+    /// A mesh, told apart from a brush: the tools that work on each differ.
     pub const MESH: Color32 = Color32::from_rgb(200, 150, 230);
     pub const SELECTED: Color32 = Color32::from_rgb(255, 190, 70);
     pub const ENTITY: Color32 = Color32::from_rgb(120, 170, 255);
@@ -42,9 +41,8 @@ pub mod colors {
     /// the map will do once it is running.
     pub const MOTION: Color32 = Color32::from_rgb(110, 220, 210);
     pub const TEXT: Color32 = Color32::from_rgb(160, 168, 180);
-    /// The leak trace. Deliberately the loudest thing on screen: it is only
-    /// ever drawn when the map is broken.
-    pub const LEAK: Color32 = Color32::from_rgb(255, 70, 70);
+    /// The cordon. Loud: a map compiled with one on is missing the rest.
+    pub const CORDON: Color32 = Color32::from_rgb(255, 70, 70);
 
     // The move/rotate gizmo. Same red/green/blue as every other X/Y/Z
     // convention, so an axis reads the same way here as it does everywhere
@@ -259,7 +257,6 @@ pub fn draw_2d(
     viewport: &Viewport,
     document: &Document,
     tool: &Tool,
-    leak: &crate::leak::LeakTrace,
     entity_ghost: Option<(Vec3, Option<Aabb>)>,
     helpers: &Helpers2d<'_>,
 ) {
@@ -359,7 +356,6 @@ pub fn draw_2d(
         }
     }
 
-    draw_leak(painter, rect, viewport, leak);
     draw_motion(painter, rect, viewport, document);
     draw_cordon(painter, rect, viewport, document, tool);
     draw_resize_grips(painter, rect, viewport, document, tool);
@@ -529,9 +525,9 @@ fn draw_cordon(
         Pos2::new(rect.min.x + x, rect.min.y + y)
     };
     let color = if cordon.active {
-        colors::LEAK
+        colors::CORDON
     } else {
-        colors::LEAK.gamma_multiply(0.5)
+        colors::CORDON.gamma_multiply(0.5)
     };
     let width: f32 = if document.editing_cordon { 2.0 } else { 1.0 };
     for i in 0..4 {
@@ -734,7 +730,7 @@ fn draw_resize_grips(
     // The cordon's grips stand in for the selection's while it is edited.
     let (bounds, color) = if document.editing_cordon {
         match &document.map.cordon {
-            Some(c) => (c.bounds, colors::LEAK),
+            Some(c) => (c.bounds, colors::CORDON),
             None => return,
         }
     } else {
@@ -946,34 +942,6 @@ fn draw_tool_preview(
         egui::FontId::monospace(11.0),
         colors::TOOL_PREVIEW,
     );
-}
-
-/// Draw the route out of a leaking map.
-///
-/// A leak file that nothing draws is a list of coordinates, and finding a
-/// one-unit gap in a large map from coordinates is not a reasonable thing to
-/// ask. Follow the line to the wall it goes through.
-fn draw_leak(painter: &Painter, rect: Rect, viewport: &Viewport, leak: &crate::leak::LeakTrace) {
-    if leak.is_empty() {
-        return;
-    }
-    let stroke = Stroke::new(2.0_f32, colors::LEAK);
-    let to_screen = |world: Vec3| {
-        let (x, y) = viewport.world_to_screen(world);
-        Pos2::new(rect.min.x + x, rect.min.y + y)
-    };
-    for pair in leak.points.windows(2) {
-        painter.line_segment([to_screen(pair[0]), to_screen(pair[1])], stroke);
-    }
-    if let Some(start) = leak.origin() {
-        painter.text(
-            to_screen(start) + Vec2::new(6.0, -14.0),
-            egui::Align2::LEFT_TOP,
-            "leak",
-            egui::FontId::monospace(11.0),
-            colors::LEAK,
-        );
-    }
 }
 
 /// The name of a world axis, for a readout that would otherwise be two

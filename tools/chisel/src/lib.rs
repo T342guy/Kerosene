@@ -33,7 +33,6 @@ pub mod grid;
 pub mod helpers;
 pub mod icons;
 pub mod inspector;
-pub mod leak;
 pub mod motion;
 pub mod preview;
 pub mod raster;

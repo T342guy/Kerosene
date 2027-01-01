@@ -657,8 +657,7 @@ impl ChiselApp {
         ui.separator();
 
         // How the selected faces take part in the NPC walkmap. Set per face
-        // here; the compiler folds these rules into the `.kwalk` it writes
-        // on every compile.
+        // here; the compiler folds these rules into the walkmap.
         ui.label(theme::section_title("walkmap"));
         let rules: std::collections::BTreeSet<WalkmapRule> =
             specs.iter().map(|f| f.side.walkmap).collect();

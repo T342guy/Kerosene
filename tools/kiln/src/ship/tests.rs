@@ -26,7 +26,7 @@ impl Fixture {
         let root = scratch(name);
         let content = root.join("content");
         std::fs::create_dir_all(content.join("maps")).unwrap();
-        std::fs::write(content.join("maps/a.kbsp"), b"map").unwrap();
+        std::fs::write(content.join("maps/a.kscene_c"), b"map").unwrap();
 
         let path = root.join("game.kproj");
         std::fs::write(
@@ -243,12 +243,12 @@ fn shipping_a_stale_archive_is_refused_and_names_what_changed() {
     // reports a problem.
     let f = Fixture::new("stale");
     std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(f.settings.content.join("maps/a.kbsp"), b"edited").unwrap();
+    std::fs::write(f.settings.content.join("maps/a.kscene_c"), b"edited").unwrap();
 
     let err = f.ship_with_binary().unwrap_err().to_string();
     assert!(err.contains("older than"), "{err}");
     assert!(
-        err.contains("a.kbsp"),
+        err.contains("a.kscene_c"),
         "the stale file must be named: {err}"
     );
 }

@@ -24,10 +24,10 @@
 //! test can hand it any size it likes.
 
 use crate::engine::Engine;
-use kerosene_bsp::contents;
 use kerosene_entity::EntityId;
 use kerosene_math::Vec3;
 use kerosene_ui::{LogLevel, UiAction, UiInput, UiStore, UiSystem, Value};
+use kerosene_world::contents;
 use std::collections::VecDeque;
 
 /// Console request kinds the UI's commands leave.
@@ -253,7 +253,7 @@ impl Engine {
         let Some(level) = &self.level else {
             return false;
         };
-        let world = crate::LevelCollision::new(&level.bsp, &self.entities);
+        let world = crate::LevelCollision::new(&level.world, &self.entities);
         let mut best: Option<(f32, Vec3, Vec3)> = None;
         for dir in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
             let t = world.trace(
@@ -489,7 +489,7 @@ impl Engine {
         }
         // A wall between the eye and the panel hides it.
         if let (Some((t, _, _)), Some(level)) = (&best, &self.level) {
-            let world = crate::LevelCollision::new(&level.bsp, &self.entities);
+            let world = crate::LevelCollision::new(&level.world, &self.entities);
             let trace = world.trace(
                 eye,
                 eye + dir * *t,

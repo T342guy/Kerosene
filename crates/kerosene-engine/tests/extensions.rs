@@ -17,7 +17,7 @@ fn every_copy_of_an_extension_agrees_with_the_table() {
     );
     assert_eq!(kerosene_asset::ext::MODEL, ext::MODEL);
     assert_eq!(kerosene_asset::ext::MAP_SOURCE, ext::MAP);
-    assert_eq!(kerosene_asset::ext::MAP_COMPILED, ext::BSP);
+    assert_eq!(kerosene_asset::ext::MAP_COMPILED, ext::SCENE_COMPILED);
     assert_eq!(kerosene_asset::ext::ARCHIVE, ext::ARCHIVE);
     assert_eq!(kerosene_audio::compiled::EXTENSION, ext::AUDIO);
     assert_eq!(kerosene_audio::SCRIPT_EXTENSION, ext::SOUNDSCRIPT);

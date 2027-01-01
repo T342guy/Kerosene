@@ -11,7 +11,6 @@
 //! The directions are the same ones everywhere. Random ones would be as right
 //! on average, and would leave every wall a little blotchy.
 
-use crate::bake::{BakeOptions, BakeStats, Progress};
 use crate::lights::LightSet;
 use crate::surfaces::{Drawn, Place, Surface};
 use kerosene_math::{Vec2, Vec3};
@@ -25,6 +24,44 @@ const GATHER_EVERY: f32 = 32.0;
 /// Further than this there is nothing.
 const FAR: f32 = 65536.0;
 
+#[derive(Clone, Debug)]
+pub struct BakeOptions {
+    /// Samples per luxel per axis. 1 is fast and hard-edged; 2 or 3 softens
+    /// the stair-stepping along shadow boundaries.
+    pub supersample: u32,
+    /// How many times light bounces off surfaces.
+    pub bounces: u32,
+    /// Multiplier on everything, for exposure.
+    pub scale: f32,
+    /// Multiplier on the flat ambient term.
+    pub ambient_scale: f32,
+}
+
+impl Default for BakeOptions {
+    fn default() -> Self {
+        BakeOptions {
+            supersample: 2,
+            bounces: 1,
+            scale: 1.0,
+            ambient_scale: 1.0,
+        }
+    }
+}
+
+/// How a bake went.
+#[derive(Default, Debug)]
+pub struct BakeStats {
+    pub surfaces: usize,
+    /// Chunks that take no lightmap: sky, water.
+    pub chunks_unlit: usize,
+    pub luxels: usize,
+    /// Luxels lying wholly inside something, which take the light of those
+    /// around them.
+    pub luxels_rescued: usize,
+    /// Places bounced light was gathered at.
+    pub gathered: usize,
+}
+
 /// The light on each luxel of a surface; `None` where the surface is not.
 type Luxels = Vec<Option<Vec3>>;
 
@@ -32,8 +69,8 @@ type Luxels = Vec<Option<Vec3>>;
 pub fn bake(world: &mut World, lights: &LightSet, options: &BakeOptions) -> BakeStats {
     let surfaces = Surface::all(world);
     let mut stats = BakeStats {
-        faces_lit: surfaces.len(),
-        faces_unlit: world
+        surfaces: surfaces.len(),
+        chunks_unlit: world
             .chunks
             .iter()
             .filter(|c| c.page == kerosene_world::NO_PAGE)
@@ -69,7 +106,7 @@ pub fn bake(world: &mut World, lights: &LightSet, options: &BakeOptions) -> Bake
                     lit
                 })
                 .collect();
-            stats.bounce_patches = bounced.iter().map(|(_, n)| n).sum();
+            stats.gathered = bounced.iter().map(|(_, n)| n).sum();
             // Direct light plus what bounced, which already holds the bounce
             // before: that is how light gets around two corners.
             for ((total, direct), (bounced, _)) in total.iter_mut().zip(&direct).zip(bounced) {
@@ -349,6 +386,41 @@ fn spread(luxels: &mut Luxels, w: usize, h: usize) -> usize {
     filled
 }
 
+/// A line every tenth of the way through a pass, from whichever thread
+/// crosses the mark. Lighting is the longest stage of a build, and a build
+/// that prints nothing for minutes looks hung.
+struct Progress {
+    label: String,
+    total: usize,
+    done: std::sync::atomic::AtomicUsize,
+    started: std::time::Instant,
+}
+
+impl Progress {
+    fn new(label: &str, total: usize) -> Progress {
+        Progress {
+            label: label.to_string(),
+            total,
+            done: std::sync::atomic::AtomicUsize::new(0),
+            started: std::time::Instant::now(),
+        }
+    }
+
+    fn tick(&self) {
+        let done = self.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let step = (self.total / 10).max(1);
+        if self.total >= 200 && done.is_multiple_of(step) && done < self.total {
+            println!(
+                "  {:<10} {}% ({done}/{} surfaces, {:.0}s)",
+                self.label,
+                done * 100 / self.total,
+                self.total,
+                self.started.elapsed().as_secs_f32()
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,9 +433,7 @@ mod tests {
     }
 
     fn lit(map: &Map, options: &BakeOptions) -> World {
-        let mut world = cleave::scene::compile(map, &Default::default())
-            .unwrap()
-            .world;
+        let mut world = cleave::compile(map, &Default::default()).unwrap().world;
         let lights = LightSet::from_kv(&world.entities_kv().unwrap());
         bake(&mut world, &lights, options);
         world.validate().unwrap();
@@ -546,5 +616,97 @@ mod tests {
         let floor = |x: f32| seen(&w, &drawn, [x, 256.0, 0.0], [0.0, 0.0, 1.0]);
         assert!(floor(100.0) < 0.1);
         assert!((floor(400.0) - 200.0).abs() < 2.0, "{}", floor(400.0));
+    }
+
+    /// A floor with a wall standing on it, and whatever entities.
+    fn corner(entities: &[(&str, &[(&str, &str)])]) -> Map {
+        let mut map = Map::new();
+        map.add_world_solid(slab([0.0, 0.0, -16.0], [256.0, 256.0, 0.0]));
+        map.add_world_solid(slab([-16.0, 0.0, -16.0], [0.0, 256.0, 128.0]));
+        for (class, keys) in entities {
+            let e = map.add_entity(class);
+            for (k, v) in *keys {
+                e.set(k, *v);
+            }
+        }
+        map
+    }
+
+    fn every_luxel(w: &World) -> Vec<Vec3> {
+        let pages = w.lightmaps.iter().flat_map(|p| &p.texels);
+        pages.map(|t| decode_rgb9e5(*t) * 255.0).collect()
+    }
+
+    #[test]
+    fn with_no_lights_everything_is_black() {
+        let w = lit(&corner(&[]), &DIRECT);
+        assert!(every_luxel(&w).iter().all(|l| *l == Vec3::ZERO));
+    }
+
+    #[test]
+    fn ambient_light_reaches_everywhere_and_exposure_multiplies_it() {
+        let sky: &[(&str, &str)] = &[("_light", "255 255 255 0"), ("_ambient", "255 255 255 40")];
+        let map = corner(&[("light_environment", sky)]);
+        for (scale, ambient_scale, want) in [(1.0, 1.0, 40.0), (2.0, 1.0, 80.0), (1.0, 0.5, 20.0)] {
+            let options = BakeOptions {
+                scale,
+                ambient_scale,
+                ..DIRECT
+            };
+            let w = lit(&map, &options);
+            let drawn = Drawn::new(&w);
+            for (at, normal) in [
+                ([128.0, 128.0, 0.0], [0.0, 0.0, 1.0]),
+                ([0.0, 128.0, 64.0], [1.0, 0.0, 0.0]),
+            ] {
+                let seen = seen(&w, &drawn, at, normal);
+                assert!((seen - want).abs() < 1.0, "{seen}, not {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_sky_takes_no_lightmap() {
+        let mut map = corner(&[("light", &[("origin", "99 99 99"), ("_light", "9 9 9 9")])]);
+        let bare = lit(&map, &DIRECT).charts.len();
+        map.add_world_solid(Solid::cube(
+            Aabb::new(Vec3::new(0.0, 0.0, 300.0), Vec3::new(256.0, 256.0, 316.0)),
+            "tools/sky",
+        ));
+        map.add_world_solid(Solid::cube(
+            Aabb::new(Vec3::new(300.0, 0.0, 0.0), Vec3::new(316.0, 256.0, 99.0)),
+            "tools/nodraw",
+        ));
+        assert_eq!(lit(&map, &DIRECT).charts.len(), bare);
+    }
+
+    #[test]
+    fn a_bounce_reaches_the_wall_beside_a_lit_floor_and_darkens_nothing() {
+        let lamp: &[(&str, &str)] = &[("origin", "128 128 100"), ("_light", "255 255 255 300")];
+        let map = corner(&[("light", lamp)]);
+        let direct = lit(&map, &DIRECT);
+        let bounced = lit(
+            &map,
+            &BakeOptions {
+                bounces: 1,
+                ..DIRECT
+            },
+        );
+        for (a, b) in every_luxel(&direct).iter().zip(every_luxel(&bounced)) {
+            assert!(b.x >= a.x * 0.99 - 0.1, "{b} is darker than {a}");
+        }
+        let wall = |w: &World| seen(w, &Drawn::new(w), [0.0, 128.0, 20.0], [1.0, 0.0, 0.0]);
+        assert!(wall(&bounced) > wall(&direct) * 1.01);
+    }
+
+    #[test]
+    fn a_level_is_lit_the_same_every_time() {
+        let lamp: &[(&str, &str)] = &[("origin", "60 90 100"), ("_light", "200 90 30 300")];
+        let map = corner(&[("light", lamp)]);
+        let options = BakeOptions::default();
+        assert_eq!(
+            lit(&map, &options).to_bytes(),
+            lit(&map, &options).to_bytes()
+        );
     }
 }

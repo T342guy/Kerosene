@@ -3,7 +3,7 @@
 //!
 //! Everything a project ships has a source that is not what the engine loads:
 //! `.png` becomes `.ktex`, `.obj` becomes `.kmdl`, `.kmap` becomes a
-//! `.kbsp` with visibility and lighting baked into it, and the lot is
+//! `.kscene_c` with visibility and lighting baked into it, and the lot is
 //! packed into a `.vault`. Running those in the right order over a whole tree
 //! is a job, and it used to be a shell script in the repository.
 //!
@@ -107,8 +107,6 @@ pub struct Settings {
     pub fast: bool,
     /// Say what would run, and run nothing.
     pub dry_run: bool,
-    /// Compile a map even if it leaks.
-    pub ignore_leaks: bool,
     /// Rebuild everything, even what is already newer than its source. For
     /// when a compiler changed and the sources did not.
     pub force: bool,
@@ -141,7 +139,6 @@ impl Default for Settings {
             stages: Stage::ALL.to_vec(),
             fast: false,
             dry_run: false,
-            ignore_leaks: false,
             force: false,
             jobs: None,
             quiet: false,
@@ -225,8 +222,6 @@ pub struct Report {
     pub maps_skipped: usize,
     /// Whether the archive was already newer than everything in it.
     pub pack_skipped: bool,
-    /// Maps that compiled but do not seal the world.
-    pub leaking: Vec<String>,
     pub packed: Option<PathBuf>,
     pub shipped: Option<ship::Shipped>,
 }
@@ -306,7 +301,7 @@ pub fn build(settings: &Settings) -> Result<Report> {
                 report.maps_skipped += 1;
                 continue;
             }
-            build_map(settings, map, &mut report)?;
+            build_map(settings, map)?;
             report.maps += 1;
         }
         if !maps.is_empty() && report.maps == 0 {
@@ -417,7 +412,7 @@ fn build_stamp(map: &Path) -> PathBuf {
 /// least as thoroughly as this build wants: a fast build is current for
 /// another fast build, never for a full one.
 fn map_is_current(map: &Path, fast: bool, materials: Option<SystemTime>) -> bool {
-    let compiled = map.with_extension(ext::BSP);
+    let compiled = map.with_extension(ext::SCENE_COMPILED);
     if !is_current(map, &compiled) || !is_current(map, &build_stamp(map)) {
         return false;
     }
@@ -566,7 +561,7 @@ fn build_models(settings: &Settings) -> Result<(usize, usize)> {
 }
 
 /// Take one map through the four compilers.
-fn build_map(settings: &Settings, map: &Path, report: &mut Report) -> Result<()> {
+fn build_map(settings: &Settings, map: &Path) -> Result<()> {
     let name = map
         .file_stem()
         .unwrap_or_default()
@@ -574,57 +569,25 @@ fn build_map(settings: &Settings, map: &Path, report: &mut Report) -> Result<()>
         .into_owned();
     println!("--- {name}");
 
-    let leak = map.with_extension(ext::LEAK);
-    if !settings.dry_run {
-        // Neither may outlive the compile they described. A stamp left from
-        // the last build would call this one done if it stops part way; a
-        // leak trace left from it would make a map that fails for another
-        // reason look as if it leaked.
-        for stale in [build_stamp(map), leak.clone()] {
-            if stale.is_file() {
-                std::fs::remove_file(&stale)
-                    .with_context(|| format!("removing {}", stale.display()))?;
-            }
-        }
+    // A stamp may not outlive the compile it described: one left from the
+    // last build would call this one done if it stops part way.
+    let stamp = build_stamp(map);
+    if !settings.dry_run && stamp.is_file() {
+        std::fs::remove_file(&stamp).with_context(|| format!("removing {}", stamp.display()))?;
     }
     let stages = toolchain::MapStages {
         fast: settings.fast,
-        ignore_leaks: settings.ignore_leaks,
         ..toolchain::MapStages::new(map, &settings.content)
     };
-    let mut commands = stages.commands().into_iter();
-    let (cleave, args) = commands.next().expect("cleave is always the first stage");
-    let sealed = run_tool(cleave, &args, settings);
-    let leaked = !settings.dry_run && leak.is_file();
-
-    // A leak is reported rather than fatal to the *build*: Cleave writes the
-    // trace and refuses the map, and finding out at the end of a build of
-    // forty maps beats finding out on the first one. The other stages are
-    // skipped -- there is no BSP to light or cull -- unless the leak was
-    // waved through with --ignore-leaks, in which case the map is built and
-    // the leak is only worth a line.
-    match sealed {
-        Err(_) if leaked => {
-            report.leaking.push(name.clone());
-            println!("  {name} leaks; skipping vis, acoustics and lighting");
-            return Ok(());
-        }
-        Err(e) => return Err(e),
-        Ok(()) if leaked => {
-            println!("  warning: {name} leaks; built anyway (--ignore-leaks)");
-        }
-        Ok(()) => {}
-    }
-
-    for (tool, args) in commands {
+    for (tool, args) in stages.commands() {
         run_tool(tool, &args, settings)?;
     }
     // Written last, so a build that stopped part way leaves no stamp and is
     // done again next time.
     if !settings.dry_run {
         let how = if settings.fast { "fast" } else { "full" };
-        std::fs::write(build_stamp(map), format!("{how}\n"))
-            .with_context(|| format!("writing {}", build_stamp(map).display()))?;
+        std::fs::write(&stamp, format!("{how}\n"))
+            .with_context(|| format!("writing {}", stamp.display()))?;
     }
     Ok(())
 }

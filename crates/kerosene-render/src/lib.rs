@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! The renderer.
 //!
-//! Draws a compiled map with its baked lighting. The design follows Source's
-//! in the way that matters most for a BSP engine: *what* to draw is decided by
-//! the map's own visibility data long before anything reaches the GPU.
+//! Draws a compiled world with its baked lighting. *What* to draw is mostly
+//! settled long before anything reaches the GPU, by what the level's own
+//! visibility data says can be seen.
 //!
 //! Each frame:
 //!
-//! 1. Find the viewer's cluster in the BSP.
-//! 2. Take the PVS row for it -- the set of clusters that can possibly be seen.
-//! 3. Frustum-cull the leaves in those clusters, then their surfaces.
-//! 4. Draw what is left, batched by material.
+//! 1. Find which cell of open space the viewer is in.
+//! 2. Take its row: a bit for each cell that can possibly be seen from it.
+//! 3. Keep the chunks that face one of those and are in front of the camera.
+//! 4. Draw them, neighbours of one material together.
 //!
-//! Steps 1-3 are pure logic over data structures and are tested here without a
-//! GPU. Step 4 is a thin wgpu layer in [`gpu`].
-//!
-//! Lightmaps are packed into a single atlas ([`lightmap`]) so the world draws
-//! in as many calls as it has materials, rather than one per face.
+//! Steps 1-3 are pure logic over data structures ([`mesh::View`]) and are
+//! tested without a GPU. Step 4 is a thin wgpu layer in [`gpu`].
 use kerosene_rhi::wgpu;
 
 pub mod gpu;
@@ -24,38 +21,46 @@ pub mod ui;
 
 // The CPU-side data the renderer draws lives in `kerosene-scene`; these
 // re-exports keep the paths callers already use.
-pub use kerosene_scene::{Fog, brdf, camera, decals, lightmap, lights, mesh, probes};
+pub use kerosene_scene::{Fog, brdf, camera, decals, lights, mesh, probes};
 
 pub use camera::{Camera, Frustum, vertical_fov};
-pub use lightmap::{ATLAS_SIZE, AtlasRect, LightmapAtlas};
-pub use mesh::{Batch, NO_PROBE, Surface, WorldMesh, WorldVertex, probe_for};
+pub use mesh::{NO_PROBE, View};
 
-/// The atlas's texel format.
+/// A lightmap's texel format.
 ///
 /// Shared-exponent float: three 9-bit mantissas and one 5-bit exponent in 32
 /// bits. Light is HDR by nature -- a lamp against a wall bakes to many times
-/// what a lit floor does -- and the atlas used to squeeze that into 8-bit
-/// unorm through a Reinhard curve, which meant the frame's own tone-mapper
-/// then compressed it a second time and nothing downstream could tell a
-/// bright surface from a very bright one. This keeps it linear, in the same
-/// four bytes a texel cost before, and every GPU wgpu runs on can filter it.
-pub const ATLAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb9e5Ufloat;
+/// what a lit floor does -- and squeezed into 8-bit unorm it would be
+/// compressed once there and again by the frame's own tone-mapper. This keeps
+/// it linear in the same four bytes a texel, and every GPU wgpu runs on can
+/// filter it.
+pub const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb9e5Ufloat;
 
 /// Statistics for a frame, for the `r_speeds`-style overlay.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameStats {
+    /// Chunks of the world, and how many of them were drawn.
     pub surfaces_drawn: usize,
     pub surfaces_total: usize,
     pub triangles: usize,
     pub draw_calls: usize,
-    /// The cluster the viewer is in, or -1 outside the world.
-    pub cluster: i16,
+    /// The cell the viewer is in, if they are in the world.
+    pub cluster: Option<u16>,
     /// Dynamic lights drawn, and shadow layers rendered for them.
     pub lights: usize,
     pub shadow_views: usize,
     /// Props in the map, and how many of them the camera's view had in it.
     pub props_total: usize,
     pub props_drawn: usize,
+}
+
+/// What one draw came to, added to a frame's.
+impl std::ops::AddAssign for FrameStats {
+    fn add_assign(&mut self, drawn: FrameStats) {
+        self.surfaces_drawn += drawn.surfaces_drawn;
+        self.triangles += drawn.triangles;
+        self.draw_calls += drawn.draw_calls;
+    }
 }
 
 impl FrameStats {

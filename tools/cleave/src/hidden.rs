@@ -16,7 +16,7 @@
 //! * **Facing each other**, two shapes back to back: both drop it. It is a
 //!   seam inside the rock.
 
-use super::shape::Shape;
+use crate::shape::Shape;
 use kerosene_math::{Aabb, ON_EPSILON, Plane, Vec3, Winding};
 use rayon::prelude::*;
 use std::collections::HashMap;

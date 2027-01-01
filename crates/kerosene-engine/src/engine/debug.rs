@@ -179,7 +179,7 @@ pub(super) fn register_completers(engine: &mut Engine) {
             .collect()
     }
     let vfs = engine.vfs.clone();
-    let maps = move |_: &Console, _: &str| names(&vfs, "maps", kerosene_vfs::ext::BSP);
+    let maps = move |_: &Console, _: &str| names(&vfs, "maps", kerosene_vfs::ext::SCENE_COMPILED);
     let maps = std::sync::Arc::new(maps);
     for command in ["map", "maps", "changelevel"] {
         let maps = maps.clone();
@@ -343,11 +343,11 @@ impl Engine {
                 let filter = words.first().map(|w| w.to_lowercase()).unwrap_or_default();
                 let maps: Vec<String> = self
                     .vfs
-                    .list("maps", Some(kerosene_vfs::ext::BSP))
+                    .list("maps", Some(kerosene_vfs::ext::SCENE_COMPILED))
                     .into_iter()
                     .filter_map(|p| {
                         let name = p.strip_prefix("maps/")?;
-                        Some(name.strip_suffix(".kbsp")?.to_string())
+                        Some(name.strip_suffix(".kscene_c")?.to_string())
                     })
                     .filter(|m| m.to_lowercase().contains(&filter))
                     .collect();

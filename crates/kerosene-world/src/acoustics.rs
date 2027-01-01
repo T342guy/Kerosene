@@ -25,11 +25,11 @@ pub const VERSION: u32 = 1;
 /// header so a reader that expects different ones can say so.
 pub const BANDS_HZ: [u32; 4] = [125, 500, 2000, 8000];
 
-/// The leaf-to-room value for a leaf that is in no room: solid, or too small
+/// The cluster-to-room value for one that is in no room: too small
 /// or awkward to probe and with no neighbour to inherit from.
 pub const NO_ROOM: u16 = u16::MAX;
 
-/// The most rooms a map may have, since the leaf index is a `u16` with one
+/// The most rooms a map may have, since the cluster index is a `u16` with one
 /// value spoken for.
 pub const MAX_ROOMS: usize = NO_ROOM as usize;
 
@@ -41,7 +41,7 @@ pub mod room_flags {
     pub const OUTDOOR: u32 = 1 << 1;
     /// A designer's `env_acoustic_override` set these numbers, not the probe.
     pub const OVERRIDE: u32 = 1 << 2;
-    /// Every leaf in it was too small to probe and took a neighbour's figures.
+    /// Every cluster in it was too small to probe and took a neighbour's figures.
     pub const INHERITED: u32 = 1 << 3;
 }
 
@@ -56,7 +56,7 @@ pub struct AcousticHeader {
     pub _pad: u32,
 }
 
-/// One room: a set of leaves that sound alike, and how they sound.
+/// One room: a set of clusters that sound alike, and how they sound.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct AcousticRoom {
@@ -76,14 +76,14 @@ pub struct AcousticRoom {
     pub wet: f32,
     /// How evenly the reflections are spread, 0 to 1.
     pub diffusion: f32,
-    /// Centre and radius of the sphere around every leaf in the room.
+    /// Centre and radius of the sphere around every cluster in the room.
     pub centre: [f32; 3],
     pub radius: f32,
-    /// Total volume of the room's leaves, in cubic units.
+    /// Total volume of the room's clusters, in cubic units.
     pub volume: f32,
     /// [`room_flags`].
     pub flags: u32,
-    pub leaf_count: u32,
+    pub clusters: u32,
 }
 
 impl AcousticRoom {
@@ -111,8 +111,8 @@ pub struct AcousticPath {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Acoustics {
     pub rooms: Vec<AcousticRoom>,
-    /// One per leaf: an index into `rooms`, or [`NO_ROOM`].
-    pub leaf_room: Vec<u16>,
+    /// One per cluster: an index into `rooms`, or [`NO_ROOM`].
+    pub cluster_room: Vec<u16>,
     pub paths: Vec<AcousticPath>,
 }
 
@@ -120,7 +120,7 @@ impl Acoustics {
     /// Decode the two lumps. An empty acoustics lump is a map Resonance has
     /// not run on, and is `None` rather than an error, the same way an empty
     /// visibility lump is a map without vis.
-    pub fn parse(lump: &[u8], leaf_lump: &[u8]) -> Result<Option<Acoustics>, String> {
+    pub fn parse(lump: &[u8], cluster_lump: &[u8]) -> Result<Option<Acoustics>, String> {
         if lump.is_empty() {
             return Ok(None);
         }
@@ -155,21 +155,21 @@ impl Acoustics {
         }
         let rooms = copy_records(&lump[header_size..header_size + rooms_bytes]);
         let paths = copy_records(&lump[header_size + rooms_bytes..]);
-        if !leaf_lump.len().is_multiple_of(2) {
+        if !cluster_lump.len().is_multiple_of(2) {
             return Err(format!(
-                "acoustic leaf lump is {} bytes, not a whole number of u16",
-                leaf_lump.len()
+                "acoustic cluster lump is {} bytes, not a whole number of u16",
+                cluster_lump.len()
             ));
         }
-        let leaf_room = copy_records(leaf_lump);
+        let cluster_room = copy_records(cluster_lump);
         Ok(Some(Acoustics {
             rooms,
-            leaf_room,
+            cluster_room,
             paths,
         }))
     }
 
-    /// The two lumps' bytes: the acoustics lump, then the leaf lump.
+    /// The two lumps' bytes: the acoustics lump, then the cluster lump.
     pub fn encode(&self) -> (Vec<u8>, Vec<u8>) {
         let header = AcousticHeader {
             magic: MAGIC,
@@ -186,28 +186,28 @@ impl Acoustics {
         lump.extend_from_slice(bytemuck::bytes_of(&header));
         lump.extend_from_slice(cast_slice(&self.rooms));
         lump.extend_from_slice(cast_slice(&self.paths));
-        (lump, cast_slice(&self.leaf_room).to_vec())
+        (lump, cast_slice(&self.cluster_room).to_vec())
     }
 
     /// Check every index against the map it belongs to.
-    pub fn validate(&self, leaf_count: usize) -> Result<(), String> {
+    pub fn validate(&self, cluster_count: usize) -> Result<(), String> {
         if self.rooms.len() > MAX_ROOMS {
             return Err(format!(
                 "{} acoustic rooms, more than fit in a u16",
                 self.rooms.len()
             ));
         }
-        if self.leaf_room.len() != leaf_count {
+        if self.cluster_room.len() != cluster_count {
             return Err(format!(
-                "acoustic leaf lump has {} entries for {} leaves",
-                self.leaf_room.len(),
-                leaf_count
+                "acoustic cluster lump has {} entries for {} clusters",
+                self.cluster_room.len(),
+                cluster_count
             ));
         }
-        for (leaf, &room) in self.leaf_room.iter().enumerate() {
+        for (cluster, &room) in self.cluster_room.iter().enumerate() {
             if room != NO_ROOM && room as usize >= self.rooms.len() {
                 return Err(format!(
-                    "leaf {leaf} is in acoustic room {room} of {}",
+                    "cluster {cluster} is in acoustic room {room} of {}",
                     self.rooms.len()
                 ));
             }
@@ -234,9 +234,9 @@ impl Acoustics {
         Ok(())
     }
 
-    /// The room a leaf is in.
-    pub fn room_of_leaf(&self, leaf: usize) -> Option<(u16, &AcousticRoom)> {
-        let index = *self.leaf_room.get(leaf)?;
+    /// The room a cluster is in.
+    pub fn room_of_cluster(&self, cluster: usize) -> Option<(u16, &AcousticRoom)> {
+        let index = *self.cluster_room.get(cluster)?;
         if index == NO_ROOM {
             return None;
         }
@@ -272,7 +272,7 @@ mod tests {
                     radius: 400.0,
                     volume: 1e7,
                     flags: 0,
-                    leaf_count: 3,
+                    clusters: 3,
                 },
                 AcousticRoom {
                     rt60: [0.3, 0.25, 0.2, 0.1],
@@ -286,10 +286,10 @@ mod tests {
                     radius: 900.0,
                     volume: 4e8,
                     flags: room_flags::OUTDOOR,
-                    leaf_count: 1,
+                    clusters: 1,
                 },
             ],
-            leaf_room: vec![NO_ROOM, 0, 0, 0, 1],
+            cluster_room: vec![NO_ROOM, 0, 0, 0, 1],
             paths: vec![AcousticPath {
                 a: 0,
                 b: 1,
@@ -310,14 +310,14 @@ mod tests {
     #[test]
     fn round_trips() {
         let a = sample();
-        let (lump, leaves) = a.encode();
+        let (lump, clusters) = a.encode();
         assert_eq!(&lump[..4], b"ACST");
-        let back = Acoustics::parse(&lump, &leaves).unwrap().unwrap();
+        let back = Acoustics::parse(&lump, &clusters).unwrap().unwrap();
         assert_eq!(back, a);
         assert!(back.validate(5).is_ok());
-        assert_eq!(back.room_of_leaf(4).unwrap().0, 1);
-        assert!(back.room_of_leaf(0).is_none());
-        assert!(back.room_of_leaf(99).is_none());
+        assert_eq!(back.room_of_cluster(4).unwrap().0, 1);
+        assert!(back.room_of_cluster(0).is_none());
+        assert!(back.room_of_cluster(99).is_none());
     }
 
     #[test]
@@ -327,29 +327,29 @@ mod tests {
 
     #[test]
     fn a_damaged_lump_is_refused_by_name() {
-        let (mut lump, leaves) = sample().encode();
+        let (mut lump, clusters) = sample().encode();
         lump[0] = b'X';
         assert!(
-            Acoustics::parse(&lump, &leaves)
+            Acoustics::parse(&lump, &clusters)
                 .unwrap_err()
                 .contains("ACST")
         );
-        let (lump, leaves) = sample().encode();
+        let (lump, clusters) = sample().encode();
         assert!(
-            Acoustics::parse(&lump[..lump.len() - 8], &leaves)
+            Acoustics::parse(&lump[..lump.len() - 8], &clusters)
                 .unwrap_err()
                 .contains("rooms")
         );
-        assert!(Acoustics::parse(&lump[..8], &leaves).is_err());
-        assert!(Acoustics::parse(&lump, &leaves[1..]).is_err());
+        assert!(Acoustics::parse(&lump[..8], &clusters).is_err());
+        assert!(Acoustics::parse(&lump, &clusters[1..]).is_err());
     }
 
     #[test]
-    fn validation_catches_a_leaf_in_a_room_that_is_not_there() {
+    fn validation_catches_a_cluster_in_a_room_that_is_not_there() {
         let mut a = sample();
-        assert!(a.validate(4).is_err(), "wrong leaf count");
-        a.leaf_room[1] = 7;
-        assert!(a.validate(5).unwrap_err().contains("leaf 1"));
+        assert!(a.validate(4).is_err(), "wrong cluster count");
+        a.cluster_room[1] = 7;
+        assert!(a.validate(5).unwrap_err().contains("cluster 1"));
         let mut a = sample();
         a.rooms[0].rt60[2] = f32::NAN;
         assert!(a.validate(5).unwrap_err().contains("room 0"));

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Where an NPC may walk, and how to get there.
 //!
-//! Cleave writes `maps/<name>.kwalk` beside the compiled map: the floor
-//! faces a character can stand on, each marked allow or avoid. The engine
-//! loads it with the map and builds the graph over it once, so a game asks
+//! Cleave works out the floors a character can stand on, each marked allow or
+//! avoid, and the compiled map carries them. The engine builds the graph over
+//! them once, as the map loads, so a game asks
 //! for a path with one call and nothing is worked out per request that
 //! could have been worked out at load.
 
@@ -30,6 +30,20 @@ impl Nav {
         Nav { walkmap, graph }
     }
 
+    /// A level's, or `None` if there is nowhere in it to walk.
+    pub(crate) fn of(level: &kerosene_world::World) -> Option<Nav> {
+        if level.walk.faces.is_empty() {
+            return None;
+        }
+        let nav = Nav::new(level.walk.clone());
+        log::debug!(
+            "walk: {} faces, {} links",
+            nav.graph.node_count(),
+            nav.graph.edge_count()
+        );
+        Some(nav)
+    }
+
     /// Waypoints from `start` to `goal` over walkable faces, both ends
     /// included; `None` when either end is off the walkable floor or no
     /// route joins them.
@@ -45,9 +59,7 @@ impl Nav {
 }
 
 impl Engine {
-    /// The current map's walk data, when it has any: Cleave writes it for
-    /// every map with walkable floor, and a map compiled without it has
-    /// none.
+    /// The current map's walk data, if there is floor in it to walk on.
     pub fn nav(&self) -> Option<&Nav> {
         self.level.as_ref()?.nav.as_ref()
     }
@@ -56,28 +68,6 @@ impl Engine {
     /// [`Nav::find_path`].
     pub fn find_path(&self, start: Vec3, goal: Vec3) -> Option<Vec<Vec3>> {
         self.nav()?.find_path(start, goal)
-    }
-
-    /// Read `maps/<name>.kwalk`, if the map has one.
-    pub(crate) fn load_nav(&mut self, name: &str) -> Option<Nav> {
-        let path = format!("maps/{name}.kwalk");
-        let bytes = self.vfs.read(&path).ok()?;
-        match Walkmap::parse(&bytes) {
-            Ok(walkmap) => {
-                let nav = Nav::new(walkmap);
-                self.console.developer(format!(
-                    "  walk: {} faces, {} links",
-                    nav.graph.node_count(),
-                    nav.graph.edge_count()
-                ));
-                Some(nav)
-            }
-            Err(e) => {
-                self.console
-                    .warn(format!("{path}: {e}; no navigation on this map"));
-                None
-            }
-        }
     }
 }
 

@@ -23,7 +23,7 @@
 //! reaches, like the engine's `base/` -- so relative includes still land.
 //! Its `lib.rs` becomes `mod.rs`, and [`crate::rewrite`] turns `crate::` and
 //! other crates' names into `crate::__k::<module>::`. The public face is
-//! exactly the facade's: `kerosene::engine`, `kerosene::internals::bsp` and
+//! exactly the facade's: `kerosene::engine`, `kerosene::internals::world` and
 //! the rest re-export from `__k`, which is `#[doc(hidden)]`.
 //!
 //! Tests, examples and benches stay in the workspace, where they run. The
@@ -225,7 +225,7 @@ pub fn bundle(repo: &Path, out: &Path) -> Result<String> {
     let mut modules = String::from(
         "// The engine's crates, as modules of the one published crate. Written by\n\
          // `cargo xtask bundle`; see xtask/src/bundle.rs. Not part of Kerosene's\n\
-         // API: `kerosene::engine`, `kerosene::internals::bsp` and the rest are.\n\
+         // API: `kerosene::engine`, `kerosene::internals::world` and the rest are.\n\
          #![allow(missing_docs, rustdoc::all, clippy::all)]\n\n",
     );
     for name in &internal {

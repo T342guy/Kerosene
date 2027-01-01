@@ -197,7 +197,6 @@ impl ChiselApp {
                 &self.viewports[index],
                 &self.document,
                 &self.tool,
-                &self.leak,
                 entity_ghost,
                 &draw::Helpers2d {
                     helpers: &helpers,
@@ -656,7 +655,6 @@ impl ChiselApp {
             self.draw_gpu_pane(ui, painter, index, rect, target);
             self.draw_drag_ghost(painter, index, rect);
             self.draw_gizmo(painter, index, rect);
-            self.draw_leak_3d(painter, index, rect);
             return;
         }
 
@@ -742,7 +740,6 @@ impl ChiselApp {
 
         self.draw_drag_ghost(painter, index, rect);
         self.draw_gizmo(painter, index, rect);
-        self.draw_leak_3d(painter, index, rect);
     }
 
     /// What the GPU scene depends on, other than the camera.
@@ -1139,46 +1136,6 @@ impl ChiselApp {
         }
 
         true
-    }
-
-    /// The leak trace, over the 3D image.
-    ///
-    /// Not depth-tested on purpose: the whole point is to follow it *through*
-    /// the wall it escapes by.
-    pub(super) fn draw_leak_3d(&self, painter: &egui::Painter, index: usize, rect: egui::Rect) {
-        if self.leak.is_empty() {
-            return;
-        }
-        let viewport = &self.viewports[index];
-        let basis = viewport.angles.vectors();
-        let aspect = rect.width() / rect.height().max(1.0);
-        let half_y = (kerosene_render::vertical_fov(viewport.fov, aspect) * 0.5)
-            .tan()
-            .max(1e-4);
-        let half_x = half_y * aspect;
-
-        let camera = draw::to_camera_space(&self.leak.points, viewport.eye, basis);
-        let stroke = egui::Stroke::new(2.0_f32, draw::colors::LEAK);
-        for pair in camera.windows(2) {
-            // Clip the segment to the near plane rather than dropping it: the
-            // camera is usually inside the room the leak starts in.
-            let (mut a, mut b) = (pair[0], pair[1]);
-            if a.z < draw::NEAR && b.z < draw::NEAR {
-                continue;
-            }
-            if a.z < draw::NEAR {
-                a = a + (b - a) * ((draw::NEAR - a.z) / (b.z - a.z));
-            } else if b.z < draw::NEAR {
-                b = b + (a - b) * ((draw::NEAR - b.z) / (a.z - b.z));
-            }
-            let project = |c: Vec3| {
-                egui::pos2(
-                    rect.center().x + (c.x / (c.z * half_x)) * rect.width() * 0.5,
-                    rect.center().y - (c.y / (c.z * half_y)) * rect.height() * 0.5,
-                )
-            };
-            painter.line_segment([project(a), project(b)], stroke);
-        }
     }
 
     /// Outline where a dragged selection will land, over the 3D image.

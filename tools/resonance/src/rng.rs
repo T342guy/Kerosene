@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! A small, fast, seedable random source: PCG32.
 //!
-//! Seeded from the leaf index, so a map compiles to the same bytes every
+//! Seeded from the cluster index, so a map compiles to the same bytes every
 //! time and a room that rings differently after a rebuild does so because
 //! the map changed, not because the dice did. Written out rather than pulled
 //! in because it is twelve lines and the point is that they never change.

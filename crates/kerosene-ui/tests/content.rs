@@ -167,7 +167,7 @@ fn the_main_menu_and_the_loading_screen_run_clean() {
     let files = content();
     let mut ui = UiSystem::new();
     let mut s = store();
-    s.set("error.message", "maps/gone.kbsp is not there");
+    s.set("error.message", "maps/gone.kscene_c is not there");
     ui.show("menu", "ui/menus/main.kui", &files).unwrap();
     for page in ["main", "load", "options", "main"] {
         s.set("ui.page", page);

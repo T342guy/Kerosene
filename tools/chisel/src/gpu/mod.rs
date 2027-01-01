@@ -15,7 +15,7 @@
 //! device directly.
 //!
 //! The renderer is deliberately separate from `kerosene-render`'s. That one
-//! draws a *compiled* map -- BSP faces, lightmaps, probes -- and an editor
+//! draws a *compiled* map -- its chunks, lightmaps, probes -- and an editor
 //! draws a map that has not been compiled and changes on every drag. What
 //! they share is the device.
 //!

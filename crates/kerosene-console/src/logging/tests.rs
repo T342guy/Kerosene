@@ -62,10 +62,10 @@ fn the_consoles_own_output_is_not_queued_back_to_it() {
 #[test]
 fn levels_map_onto_the_consoles_own() {
     let relay = relay();
-    record(&relay, log::Level::Error, "kerosene_bsp", "e");
-    record(&relay, log::Level::Warn, "kerosene_bsp", "w");
-    record(&relay, log::Level::Info, "kerosene_bsp", "i");
-    record(&relay, log::Level::Debug, "kerosene_bsp", "d");
+    record(&relay, log::Level::Error, "kerosene_world", "e");
+    record(&relay, log::Level::Warn, "kerosene_world", "w");
+    record(&relay, log::Level::Info, "kerosene_world", "i");
+    record(&relay, log::Level::Debug, "kerosene_world", "d");
     let levels: Vec<LogLevel> = relay.take().0.into_iter().map(|l| l.level).collect();
     assert_eq!(
         levels,
@@ -159,7 +159,7 @@ fn the_environment_can_choose_the_level_but_nonsense_does_not() {
         log::LevelFilter::Warn
     );
     assert_eq!(
-        level_from_spec(Some("kerosene_bsp=trace"), log::LevelFilter::Info),
+        level_from_spec(Some("kerosene_world=trace"), log::LevelFilter::Info),
         log::LevelFilter::Info
     );
     assert_eq!(

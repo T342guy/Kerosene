@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 # Published only as part of the one `kerosene` crate: `cargo xtask bundle`.
 publish = false
-description = "Cleave: the Kerosene map compiler (CSG, BSP tree, portals, leak detection)."
+description = "Cleave: the Kerosene level compiler (geometry, collision, and which space is open)."
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -21,7 +21,6 @@ path = "src/lib.rs"
 [dependencies]
 kerosene-math.workspace = true
 kerosene-map.workspace = true
-kerosene-bsp.workspace = true
 kerosene-walk.workspace = true
 kerosene-world.workspace = true
 kerosene-kv.workspace = true

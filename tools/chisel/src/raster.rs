@@ -114,7 +114,7 @@ pub enum Shading {
     /// shape when a texture is busy.
     Flat,
     /// Untextured grey, so geometry is all that is visible. For hunting a
-    /// leak or a brush in the wrong place.
+    /// gap or a brush in the wrong place.
     Shaded,
     /// Each face coloured by its walkmap rule -- allow, deny, avoid, always --
     /// so a designer can read where NPCs may go without compiling.

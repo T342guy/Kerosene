@@ -17,13 +17,13 @@ use crate::game::Game;
 use crate::input::InputState;
 use crate::physics::PhysicsProps;
 use kerosene_audio::ReverbParams;
-use kerosene_bsp::{Bsp, contents};
 use kerosene_console::{ConVarFlags, Console, requests};
 use kerosene_entity::{ClassRegistry, EntityId, EntityWorld, SpawnError, Value};
 use kerosene_math::{Aabb, Angles, Pose, Quat, Vec3};
 use kerosene_physics::{MoveInput, MoveParams, MoveResult, MoveState, ParkourParams};
 use kerosene_script::rhai;
 use kerosene_vfs::{Vfs, VfsError};
+use kerosene_world::{World, contents};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,9 +45,9 @@ pub const DEFAULT_TICKRATE: f32 = 64.0;
 /// A loaded level.
 pub struct Level {
     pub name: String,
-    /// Shared with the host's section builder, which works on it off the
-    /// main thread.
-    pub bsp: std::sync::Arc<Bsp>,
+    /// The compiled level. Shared, so that the host can draw from it while the
+    /// engine runs.
+    pub world: Arc<World>,
     /// Which streamed sections are resident. See [`crate::streaming`].
     pub streaming: crate::streaming::Streaming,
     /// What the sky is tinted, from the map's `light_environment`.
@@ -58,28 +58,8 @@ pub struct Level {
     pub sky_color: Vec3,
     /// The map's fog, from its `worldspawn`, or `None` for clear air.
     pub fog: Option<kerosene_render::Fog>,
-    /// Where characters may walk, from `maps/<name>.kwalk`. See
-    /// [`Engine::nav`].
+    /// Where characters may walk. See [`Engine::nav`].
     pub nav: Option<crate::nav::Nav>,
-}
-
-/// How a brush model is placed, given where its entity has got to.
-///
-/// The pivot is the model's own centre, taken from its compiled bounds rather
-/// than from a keyvalue. A brush model is built in world coordinates, so there
-/// is no other point that means "spin where you stand", and asking a designer
-/// to place an origin brush -- Source's answer -- is asking them to state
-/// something the geometry already knows.
-pub fn brush_pose(bsp: Option<&Bsp>, model: usize, origin: Vec3, angles: Angles) -> Pose {
-    if angles == Angles::ZERO {
-        // The common case by a wide margin, and it needs no pivot at all.
-        return Pose::new(origin, angles);
-    }
-    let pivot = bsp
-        .and_then(|b| b.models.get(model))
-        .map(|m| m.bounds().center())
-        .unwrap_or(Vec3::ZERO);
-    Pose::about(origin, angles, pivot)
 }
 
 /// Whether a classname is a trigger volume's, case-insensitively.
@@ -128,7 +108,7 @@ pub struct Engine {
     /// Accumulated real time not yet simulated.
     accumulator: f32,
     /// Each moving brush model's pose as of the end of the previous tick, by
-    /// BSP model index, so rendering can interpolate a door or rotating
+    /// model index, so rendering can interpolate a door or rotating
     /// brush's motion instead of snapping it to a new pose every tick.
     pub(crate) previous_brush_poses: HashMap<usize, (Vec3, Angles)>,
     /// Where each [`ModelRole::Drawn`](kerosene_entity::ModelRole::Drawn)
@@ -657,7 +637,7 @@ impl Engine {
         &self.vfs
     }
 
-    /// The loaded map, BSP and all. Outside the SemVer promise: see
+    /// The loaded map, compiled world and all. Outside the SemVer promise: see
     /// `kerosene::internals`.
     #[doc(hidden)]
     pub fn level(&self) -> Option<&Level> {
@@ -772,9 +752,9 @@ impl Engine {
     }
 }
 
-/// Where a map's `.kbsp` should be, given its name.
+/// Where a map's `.kscene_c` should be, given its name.
 pub fn map_path(name: &str) -> String {
-    format!("maps/{name}.kbsp")
+    format!("maps/{name}.kscene_c")
 }
 
 /// Whether a path looks like a map name rather than a file.
@@ -863,7 +843,7 @@ mod tests {
     }
 
     fn not_found(name: &str) -> VfsError {
-        VfsError::NotFound(format!("maps/{name}.kbsp"))
+        VfsError::NotFound(format!("maps/{name}.kscene_c"))
     }
 
     #[test]
@@ -882,7 +862,10 @@ mod tests {
 
     #[test]
     fn a_map_nobody_has_heard_of_gets_the_list_of_ones_that_exist() {
-        let dir = tree("wrong-name", &["maps/arena.kbsp", "maps/lobby.kbsp"]);
+        let dir = tree(
+            "wrong-name",
+            &["maps/arena.kscene_c", "maps/lobby.kscene_c"],
+        );
         let said = explain_missing_map(&vfs_over(&dir), "areena", &not_found("areena"));
 
         assert!(said.contains("arena, lobby"), "{said}");
@@ -989,7 +972,7 @@ mod tests {
         let said = explain_missing_map(
             &vfs_over(&dir),
             "arena",
-            &VfsError::BadPath("maps/arena.kbsp".into()),
+            &VfsError::BadPath("maps/arena.kscene_c".into()),
         );
 
         assert!(!said.contains("has not been compiled"), "{said}");

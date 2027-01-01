@@ -15,8 +15,6 @@ fn the_set_covers_every_tool_material_the_compiler_knows() {
         "npcclip",
         "trigger",
         "skybox",
-        "hint",
-        "skip",
         "blocklight",
         "grate",
         "water",

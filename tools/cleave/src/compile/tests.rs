@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 use super::*;
 use kerosene_map::MeshFace;
+use kerosene_map::Solid;
 use kerosene_world::{contents::SOLID, triangle_flags};
 
 fn cube(lo: [f32; 3], hi: [f32; 3]) -> Solid {
@@ -438,6 +439,9 @@ fn glass_stops_people_and_not_light() {
     assert!(!w.trace_ray(a, b, contents::MASK_OPAQUE).hit());
     // And the same place is open on both sides of it.
     assert!(w.is_visible_between(a, b, kerosene_world::cells::BLOCKS_SPACE));
+    // A pane to a chunk, so that they can be drawn farthest first.
+    assert_eq!(w.chunks.len(), 6);
+    assert!(w.chunks.iter().all(|c| c.index_count == 6));
 }
 
 /// Two rooms with a wall between, a doorway this wide in the middle of it.

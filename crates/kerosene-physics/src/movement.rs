@@ -3,8 +3,8 @@
 
 use crate::world::CollisionWorld;
 use crate::{DUCKED_HULL, MAX_STANDABLE_Z, STANDING_HULL};
-use kerosene_bsp::contents;
 use kerosene_math::{Angles, Vec3};
+use kerosene_world::contents;
 
 mod parkour;
 

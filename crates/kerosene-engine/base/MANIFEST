@@ -16,5 +16,4 @@ scripts/kerosene.ksnd
 ui/
 
 # A plain room: what a project with no start map opens on.
-maps/kerosene_room.kbsp
-maps/kerosene_room.kwalk
+maps/kerosene_room.kscene_c

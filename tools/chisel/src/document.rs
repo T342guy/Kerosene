@@ -1100,13 +1100,10 @@ impl Document {
 
     /// Turn the selected world brushes into meshes, and select the meshes.
     ///
-    /// Source 2's workflow: block a space out in brushes, where the grid and
-    /// the CSG keep it honest, then convert the pieces that want sculpting.
-    /// Each face keeps its material, alignment and lightmap scale, so the
-    /// converted piece looks exactly as it did. What changes is how it
-    /// compiles: as detail, drawn and collided with but no longer part of
-    /// what seals the map or decides visibility -- so converting a brush
-    /// that seals the map will make it leak, and the compile says so.
+    /// Source 2's workflow: block a space out in brushes, where the grid
+    /// keeps it honest, then convert the pieces that want sculpting. Each
+    /// face keeps its material, alignment and lightmap scale, and the piece
+    /// compiles to exactly what it did.
     pub fn convert_selection_to_meshes(&mut self) -> usize {
         let chosen: Vec<u32> = self
             .map

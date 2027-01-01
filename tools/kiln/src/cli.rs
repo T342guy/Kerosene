@@ -43,10 +43,6 @@ struct Args {
     #[arg(long)]
     dry_run: bool,
 
-    /// Compile a map even if it leaks.
-    #[arg(long)]
-    ignore_leaks: bool,
-
     /// Rebuild everything, even what is already newer than its source.
     #[arg(long)]
     force: bool,
@@ -179,7 +175,6 @@ pub fn run(args: Vec<String>) -> Result<()> {
         stages,
         fast: args.fast,
         dry_run: args.dry_run,
-        ignore_leaks: args.ignore_leaks,
         force: args.force,
         jobs: args.jobs,
         quiet: args.quiet,
@@ -204,10 +199,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         if settings.runs(Stage::Ship) || settings.dry_run {
             bail!("--watch builds content; it does not ship, and a dry run has nothing to watch");
         }
-        let report_failure = |result: Result<crate::Report>| {
-            if let Err(e) = result.and_then(|report| summarize(&report)) {
-                eprintln!("error: {e:#}");
-            }
+        let report_failure = |result: Result<crate::Report>| match result {
+            Ok(report) => summarize(&report),
+            Err(e) => eprintln!("error: {e:#}"),
         };
         report_failure(crate::build(&settings));
         println!();
@@ -219,12 +213,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
 
-    let report = crate::build(&settings)?;
-    summarize(&report)
+    summarize(&crate::build(&settings)?);
+    Ok(())
 }
 
-/// Say what a build did; an error if a map leaked.
-fn summarize(report: &crate::Report) -> Result<()> {
+/// Say what a build did.
+fn summarize(report: &crate::Report) {
     println!();
     println!(
         "built {} textures ({} up to date), {} sounds ({} up to date), \
@@ -244,21 +238,4 @@ fn summarize(report: &crate::Report) -> Result<()> {
     if let Some(shipped) = &report.shipped {
         println!("shipped into {}", shipped.root.display());
     }
-
-    // Last, and on its own, because it is the thing worth reading: a leaking
-    // map compiles and then behaves like a broken renderer.
-    if !report.leaking.is_empty() {
-        println!();
-        println!(
-            "{} map(s) LEAK and were not lit or culled:",
-            report.leaking.len()
-        );
-        for name in &report.leaking {
-            println!("  {name} -- open it in Chisel; the leak is drawn as a red line");
-        }
-        // A build server should see this as the failure it is; the summary
-        // above is for the person reading the log.
-        anyhow::bail!("{} map(s) leak", report.leaking.len());
-    }
-    Ok(())
 }

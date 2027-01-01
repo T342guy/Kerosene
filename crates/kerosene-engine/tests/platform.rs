@@ -5,7 +5,7 @@
 
 mod common;
 
-use cleave::{CompileOptions, compile};
+use cleave::{Options, compile};
 use kerosene_engine::engine::{Engine, EngineConfig, report_unhandled, take_console_requests};
 use kerosene_engine::input::InputState;
 use kerosene_entity::Target;
@@ -155,9 +155,8 @@ fn setup(name: &str) -> (Engine, PathBuf) {
     for sub in ["maps", "scripts"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    let out = compile(&room(), &CompileOptions::default()).expect("the test map compiles");
-    assert!(out.leak.is_none());
-    std::fs::write(dir.join("maps/store.kbsp"), out.bsp.to_bytes()).unwrap();
+    let out = compile(&room(), &Options::default()).expect("the test map compiles");
+    std::fs::write(dir.join("maps/store.kscene_c"), out.world.to_bytes()).unwrap();
     std::fs::write(dir.join("scripts/store.kscr"), SCRIPT).unwrap();
     let mut engine = common::stock(
         &EngineConfig::default()

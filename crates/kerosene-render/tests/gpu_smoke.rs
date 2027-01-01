@@ -3,7 +3,7 @@
 //!
 //! The unit tests validate each shader with naga, which catches a typo but not
 //! a pipeline that disagrees with its render pass: a sample count, a target
-//! format, a texel format the atlas is uploaded in. Those only fail when wgpu
+//! format, a texel format a lightmap is uploaded in. Those only fail when wgpu
 //! is asked to build and run them, so this test does: one lit quad, drawn
 //! through the HDR target with and without MSAA, tone-mapped, and read back.
 //!
@@ -12,132 +12,99 @@
 //! error panics inside wgpu and fails the test, which is the point.
 use kerosene_rhi::wgpu;
 
-use kerosene_bsp::cubemaps::FACES;
-use kerosene_bsp::{
-    Bsp, BspPlane, ColorRgbExp32, Edge, Face, Leaf, Model, TexData, TexInfo, encode_leaf,
-};
-use kerosene_bsp::{Cubemaps, Probe, encode_rgb9e5};
-use kerosene_math::{Angles, Plane, PlaneSet, Pose, Vec3};
+use kerosene_math::{Angles, Pose, Vec3};
 use kerosene_render::gpu::{CameraUniform, Display, GpuProbes, MapResources, Renderer};
 use kerosene_render::lights::{DynamicLight, LightFrame};
-use kerosene_render::{Camera, LightmapAtlas, WorldMesh};
+use kerosene_render::{Camera, View};
+use kerosene_world::cubemaps::FACES;
+use kerosene_world::{
+    Chunk, Cubemaps, LightPage, Material, Model, NO_PAGE, NO_PROBE, Probe, Section, Vertex, World,
+    encode_rgb9e5,
+};
 
 const SIZE: u32 = 64;
 const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// One 64-unit floor quad facing +Z, lit to `light` (in 0..255 terms),
 /// wearing `material`.
-fn lit_quad(light: u8, material: &str) -> Bsp {
-    quads(light, material, false)
+fn lit_quad(light: u8, material: &str) -> World {
+    let mut world = World {
+        materials: vec![Material {
+            name: material.to_string(),
+            size: (64, 64),
+            reflectivity: [0.5; 3],
+            flags: 0,
+        }],
+        sections: vec![Section::default()],
+        models: vec![Model::default()],
+        lightmaps: vec![LightPage {
+            width: 5,
+            height: 5,
+            section: 0,
+            texels: vec![encode_rgb9e5(Vec3::splat(f32::from(light) / 255.0)); 25],
+        }],
+        ..Default::default()
+    };
+    add_quad(&mut world, [(-32.0, -32.0), (32.0, 32.0)], 0.0, 0);
+    world
 }
 
-/// The floor quad, and with `roof` a 16-unit quad at z = 32 over its centre,
-/// facing down: seen from above it is back-facing and culled, so it draws
-/// nothing -- but it is still there to cast a shadow.
-fn quads(light: u8, material: &str, roof: bool) -> Bsp {
-    let mut bsp = Bsp::new();
-    let mut planes = PlaneSet::new();
-    let floor = planes.insert(Plane::new(Vec3::Z, 0.0));
-    let roof_plane = planes.insert(Plane::new(-Vec3::Z, -32.0));
-    bsp.planes = planes.planes().iter().map(BspPlane::from_plane).collect();
-
-    let name = bsp.intern_texdata_string(material);
-    bsp.texdata.push(TexData {
-        reflectivity: [0.5; 3],
-        name_offset: name,
-        width: 64,
-        height: 64,
-        view_width: 64,
-        view_height: 64,
-    });
-    let mut texinfo = TexInfo::default();
-    texinfo.texture_vecs[0] = [1.0, 0.0, 0.0, 0.0];
-    texinfo.texture_vecs[1] = [0.0, -1.0, 0.0, 0.0];
-    texinfo.lightmap_vecs[0] = [1.0 / 16.0, 0.0, 0.0, 0.0];
-    texinfo.lightmap_vecs[1] = [0.0, 1.0 / 16.0, 0.0, 0.0];
-    bsp.texinfo.push(texinfo);
-
-    bsp.vertices.extend([
-        [-32.0, -32.0, 0.0],
-        [-32.0, 32.0, 0.0],
-        [32.0, 32.0, 0.0],
-        [32.0, -32.0, 0.0],
-    ]);
-    bsp.edges.extend((0..4).map(|i| Edge {
-        v: [i, (i + 1) % 4],
-    }));
-    bsp.surfedges.extend(0..4);
-
-    let (w, h) = (5u32, 5u32);
-    bsp.faces.push(Face {
-        plane: floor & !1,
-        side: (floor & 1) as u8,
-        first_surfedge: 0,
-        num_surfedges: 4,
-        texinfo: 0,
-        dispinfo: -1,
-        lightmap_offset: 0,
-        lightmap_size: [w, h],
-        light_styles: [0, 255, 255, 255],
-        area: 4096.0,
-        ..Default::default()
-    });
-    bsp.lighting.extend(std::iter::repeat_n(
-        ColorRgbExp32 {
-            r: light,
-            g: light,
-            b: light,
-            exponent: 0,
-        },
-        (w * h) as usize,
-    ));
-    bsp.leaffaces.push(0);
-    if roof {
-        // Clockwise seen from below, its front.
-        bsp.vertices.extend([
-            [8.0, -8.0, 32.0],
-            [8.0, 8.0, 32.0],
-            [-8.0, 8.0, 32.0],
-            [-8.0, -8.0, 32.0],
-        ]);
-        bsp.edges.extend((0..4).map(|i| Edge {
-            v: [4 + i, 4 + (i + 1) % 4],
-        }));
-        bsp.surfedges.extend(4..8);
-        bsp.faces.push(Face {
-            plane: roof_plane & !1,
-            side: (roof_plane & 1) as u8,
-            first_surfedge: 4,
-            num_surfedges: 4,
-            texinfo: 0,
-            dispinfo: -1,
-            lightmap_offset: -1,
-            light_styles: [0, 255, 255, 255],
-            area: 256.0,
-            ..Default::default()
-        });
-        bsp.leaffaces.push(1);
+/// Add a level quad between two corners at a height, facing up, or down if it
+/// takes no light.
+fn add_quad(world: &mut World, [low, high]: [(f32, f32); 2], z: f32, page: u32) {
+    let up = if page == NO_PAGE { -1.0 } else { 1.0 };
+    let mut corners = [low, (high.0, low.1), high, (low.0, high.1)];
+    if up < 0.0 {
+        corners.reverse();
     }
-    bsp.leaves.push(Leaf {
-        contents: kerosene_bsp::contents::EMPTY,
-        first_leafface: 0,
-        num_leaffaces: bsp.leaffaces.len() as u16,
-        cluster: 0,
-        mins: [-64, -64, -8],
-        maxs: [64, 64, 128],
+    let base = world.vertices.len() as u32;
+    world.vertices.extend(corners.map(|(x, y)| Vertex {
+        position: [x, y, z],
+        normal: [0.0, 0.0, up],
+        uv: [x / 64.0, -y / 64.0],
+        lightmap_uv: [x / 64.0 + 0.5, y / 64.0 + 0.5],
+        tangent: [1.0, 0.0, 0.0, -up],
+        probe: NO_PROBE,
+    }));
+    world.chunks.push(Chunk {
+        mins: [low.0, low.1, z],
+        maxs: [high.0, high.1, z],
+        page,
+        first_index: world.indices.len() as u32,
+        index_count: 6,
         ..Default::default()
     });
-    bsp.models.push(Model {
-        mins: [-64.0, -64.0, -8.0],
-        maxs: [64.0, 64.0, 128.0],
-        origin: [0.0; 3],
-        head_node: encode_leaf(0),
-        first_face: 0,
-        num_faces: bsp.faces.len() as u32,
-    });
-    bsp.entities = "entity { \"classname\" \"worldspawn\" }\n".into();
-    bsp.validate().expect("fixture is well formed");
-    bsp
+    world.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+    world.sections[0].vertex_count = world.vertices.len() as u32;
+    world.sections[0].index_count = world.indices.len() as u32;
+    world.models[0].chunk_count = world.chunks.len() as u32;
+}
+
+/// The floor quad, and a 16-unit quad at z = 32 over its centre, facing down:
+/// seen from above it is back-facing and culled, so it draws nothing -- but it
+/// is still there to cast a shadow.
+fn with_roof(light: u8, material: &str) -> World {
+    let mut world = lit_quad(light, material);
+    add_quad(&mut world, [(-8.0, -8.0), (8.0, 8.0)], 32.0, NO_PAGE);
+    world
+}
+
+/// Everything the GPU needs of a world of one section.
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &Renderer,
+    world: &World,
+    vfs: &kerosene_vfs::Vfs,
+) -> MapResources {
+    let probes = GpuProbes::upload(device, queue, world.cubemaps.as_ref());
+    MapResources::upload(device, queue, renderer, world, 0, &probes, vfs)
+}
+
+/// Draw all of a world that is solid.
+fn draw(renderer: &Renderer, pass: &mut wgpu::RenderPass, world: &World, gpu: &MapResources) {
+    let drawn = renderer.draw_world(pass, world, gpu, &gpu.chunks, 0);
+    assert_eq!(drawn.surfaces_drawn, gpu.chunks.len());
 }
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
@@ -149,21 +116,10 @@ fn render_centre(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut Renderer,
+    world: &World,
     resources: &MapResources,
-    mesh: &WorldMesh,
-    frame_bind_group: &wgpu::BindGroup,
 ) -> [u8; 4] {
-    let bsp = Bsp::new();
-    let image = render(
-        device,
-        queue,
-        renderer,
-        resources,
-        mesh,
-        frame_bind_group,
-        &bsp,
-        &[],
-    );
+    let image = render(device, queue, renderer, world, resources, &[]);
     pixel(&image, SIZE / 2, SIZE / 2)
 }
 
@@ -178,15 +134,12 @@ fn brightness(p: [u8; 4]) -> u32 {
 
 /// Draw the scene from above, with `lights` and their shadows, and return
 /// the tone-mapped image, four bytes a pixel.
-#[allow(clippy::too_many_arguments)]
 fn render(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut Renderer,
+    world: &World,
     resources: &MapResources,
-    mesh: &WorldMesh,
-    frame_bind_group: &wgpu::BindGroup,
-    bsp: &Bsp,
     lights: &[DynamicLight],
 ) -> Vec<u8> {
     renderer.ensure_targets(device, SIZE, SIZE);
@@ -212,15 +165,13 @@ fn render(
         |encoder| {
             for (layer, (view, light)) in light_frame.shadow_views.iter().enumerate() {
                 let frustum = kerosene_render::Frustum::from_view_projection(*view);
-                let surfaces = mesh.visible_surfaces(bsp, lights[*light].origin, &frustum);
+                let view = View::new(world, lights[*light].origin, frustum);
+                let seen = view.chunks(world, &resources.chunks);
                 let mut pass = renderer.begin_shadow_pass(encoder, layer);
-                renderer.draw_world_shadow(&mut pass, layer, resources, mesh, &surfaces, 0);
+                renderer.draw_world_shadow(&mut pass, layer, world, resources, &seen, 0);
             }
         },
-        |pass| {
-            let surfaces = mesh.world_surfaces();
-            renderer.draw_world(pass, frame_bind_group, resources, mesh, &surfaces);
-        },
+        |pass| draw(renderer, pass, world, resources),
     )
 }
 
@@ -312,20 +263,15 @@ impl Drop for CubeContent {
     }
 }
 
-/// What the scene shaders bind for a map with nothing in it: a model is drawn
-/// with a world's bind group whether or not any of the world is.
+/// What the scene shaders bind for a world with nothing in it: a model is
+/// drawn with a world's bind group whether or not any of the world is.
 fn empty_frame(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &Renderer,
     vfs: &kerosene_vfs::Vfs,
 ) -> wgpu::BindGroup {
-    let bsp = lit_quad(0, "missing/on/purpose");
-    let atlas = LightmapAtlas::build(&bsp, 1.0);
-    let mesh = WorldMesh::build(&bsp, &atlas);
-    let resources = MapResources::upload(device, queue, renderer, &mesh, &atlas, vfs);
-    let probes = GpuProbes::upload(device, queue, None);
-    renderer.create_frame_bind_group(device, &resources.lightmap_view, &probes)
+    upload(device, queue, renderer, &World::default(), vfs).unlit
 }
 
 /// Set up a frame seen by `camera`, with no lights and nothing posed.
@@ -345,22 +291,18 @@ fn a_lit_quad_draws_through_hdr_msaa_and_the_tonemap() {
         return;
     };
 
-    let dim_bsp = lit_quad(40, "missing/on/purpose");
-    let bright_bsp = lit_quad(255, "missing/on/purpose");
+    let dim = lit_quad(40, "missing/on/purpose");
+    let bright = lit_quad(255, "missing/on/purpose");
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
     let vfs = kerosene_vfs::Vfs::new();
-    let no_probes = GpuProbes::upload(&device, &queue, None);
 
     let mut centres = Vec::new();
-    for bsp in [&dim_bsp, &bright_bsp] {
-        let atlas = LightmapAtlas::build(bsp, 1.0);
-        let mesh = WorldMesh::build(bsp, &atlas);
-        let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &vfs);
-        let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &no_probes);
+    for world in [&dim, &bright] {
+        let resources = upload(&device, &queue, &renderer, world, &vfs);
 
         for msaa in [1, 4] {
             assert_eq!(renderer.set_msaa(&device, msaa), msaa);
-            let pixel = render_centre(&device, &queue, &mut renderer, &resources, &mesh, &frame);
+            let pixel = render_centre(&device, &queue, &mut renderer, world, &resources);
             centres.push(pixel);
         }
     }
@@ -411,9 +353,9 @@ fn a_metal_floor_reflects_its_probe() {
 
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
     let centre_with_probe = |renderer: &mut Renderer, brightness: f32| {
-        let mut bsp = lit_quad(128, "test/chrome");
+        let mut world = lit_quad(128, "test/chrome");
         let size = 4u32;
-        bsp.cubemaps = Some(Cubemaps {
+        world.cubemaps = Some(Cubemaps {
             face_size: size,
             probes: vec![Probe {
                 origin: Vec3::new(0.0, 0.0, 32.0),
@@ -423,17 +365,14 @@ fn a_metal_floor_reflects_its_probe() {
                 ],
             }],
         });
-        let atlas = LightmapAtlas::build(&bsp, 1.0);
-        let mesh = WorldMesh::build(&bsp, &atlas);
-        assert!(
-            mesh.vertices.iter().all(|v| v.probe == 0),
-            "the quad picks the only probe"
-        );
-        let resources = MapResources::upload(&device, &queue, renderer, &mesh, &atlas, &vfs);
+        let probe = world.probe_for(Vec3::new(0.0, 0.0, 2.0));
+        assert_eq!(probe, 0, "the quad picks the only probe");
+        for v in &mut world.vertices {
+            v.probe = probe;
+        }
+        let resources = upload(&device, &queue, renderer, &world, &vfs);
         assert!(resources.missing_materials.is_empty());
-        let probes = GpuProbes::upload(&device, &queue, bsp.cubemaps.as_ref());
-        let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
-        render_centre(&device, &queue, renderer, &resources, &mesh, &frame)
+        render_centre(&device, &queue, renderer, &world, &resources)
     };
 
     let dark = centre_with_probe(&mut renderer, 0.02);
@@ -454,30 +393,17 @@ fn a_dynamic_light_lights_the_floor_and_a_roof_shadows_it() {
         return;
     };
     // A dim bake, so what the dynamic light adds is plain to see.
-    let bsp = quads(10, "missing/on/purpose", true);
+    let world = with_roof(10, "missing/on/purpose");
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
     let vfs = kerosene_vfs::Vfs::new();
-    let atlas = LightmapAtlas::build(&bsp, 1.0);
-    let mesh = WorldMesh::build(&bsp, &atlas);
-    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &vfs);
-    let probes = GpuProbes::upload(&device, &queue, None);
-    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+    let resources = upload(&device, &queue, &renderer, &world, &vfs);
 
     let light = DynamicLight {
         brightness: 300.0,
         ..DynamicLight::point(Vec3::new(0.0, 0.0, 48.0))
     };
     let mut shoot = |lights: &[DynamicLight]| {
-        render(
-            &device,
-            &queue,
-            &mut renderer,
-            &resources,
-            &mesh,
-            &frame,
-            &bsp,
-            lights,
-        )
+        render(&device, &queue, &mut renderer, &world, &resources, lights)
     };
     let dark = shoot(&[]);
     let unshadowed = shoot(&[light]);
@@ -700,17 +626,12 @@ fn what_is_held_is_drawn_over_a_wall_it_is_behind() {
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
     let cube = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
     // A floor, and the cube underneath it.
-    let bsp = lit_quad(0, "missing/on/purpose");
-    let atlas = LightmapAtlas::build(&bsp, 1.0);
-    let mesh = WorldMesh::build(&bsp, &atlas);
-    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
-    let probes = GpuProbes::upload(&device, &queue, None);
-    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+    let world = lit_quad(0, "missing/on/purpose");
+    let resources = upload(&device, &queue, &renderer, &world, &content.1);
     begin(&device, &queue, &mut renderer, &camera_above(100.0));
     let below = [Pose::IDENTITY, Pose::at(Vec3::new(0.0, 0.0, -40.0))];
     renderer.update_models(&device, &queue, &below);
 
-    let surfaces = mesh.world_surfaces();
     let centre = |cube_is: &str| {
         let image = shoot(
             &device,
@@ -719,13 +640,13 @@ fn what_is_held_is_drawn_over_a_wall_it_is_behind() {
             |_| {},
             |pass| {
                 match cube_is {
-                    "held" => renderer.draw_view_model(pass, &frame, &cube, 1),
-                    "there" => renderer.draw_studio_model(pass, &frame, &cube, 1, 0),
+                    "held" => renderer.draw_view_model(pass, &resources.unlit, &cube, 1),
+                    "there" => renderer.draw_studio_model(pass, &resources.unlit, &cube, 1, 0),
                     _ => Default::default(),
                 };
                 // Afterwards, and nearer, and as deep as ever: the depth range
                 // was put back.
-                renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
+                draw(&renderer, pass, &world, &resources);
             },
         );
         brightness(pixel(&image, SIZE / 2, SIZE / 2))
@@ -760,22 +681,15 @@ fn a_glow_is_as_bright_as_its_material_says() {
         let text =
             format!(r#"lit {{ "$basetexture" "test/grey" "$selfillummask" "test/grey" {scale} }}"#);
         std::fs::write(dir.join("glow.kmat"), text).unwrap();
-        let bsp = lit_quad(0, "test/glow");
-        let atlas = LightmapAtlas::build(&bsp, 1.0);
-        let mesh = WorldMesh::build(&bsp, &atlas);
-        let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
-        let probes = GpuProbes::upload(&device, &queue, None);
-        let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+        let world = lit_quad(0, "test/glow");
+        let resources = upload(&device, &queue, &renderer, &world, &content.1);
         begin(&device, &queue, &mut renderer, &camera_above(100.0));
-        let surfaces = mesh.world_surfaces();
         let image = shoot(
             &device,
             &queue,
             &renderer,
             |_| {},
-            |pass| {
-                renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
-            },
+            |pass| draw(&renderer, pass, &world, &resources),
         );
         brightness(pixel(&image, SIZE / 2, SIZE / 2))
     };
@@ -810,27 +724,20 @@ fn the_sky_has_no_line_where_its_picture_wraps() {
     std::fs::write(dir.join("sky.kmat"), r#"sky { "$basetexture" "test/sky" }"#).unwrap();
 
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
-    let mut bsp = lit_quad(0, "test/sky");
-    bsp.texinfo[0].flags |= kerosene_bsp::surf::SKY;
-    let atlas = LightmapAtlas::build(&bsp, 1.0);
-    let mesh = WorldMesh::build(&bsp, &atlas);
-    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
-    let probes = GpuProbes::upload(&device, &queue, None);
-    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+    let mut world = lit_quad(0, "test/sky");
+    world.materials[0].flags |= kerosene_world::surf::SKY;
+    let resources = upload(&device, &queue, &renderer, &world, &content.1);
     // Turned a little, or the line would fall between two of the pairs of
     // pixels a GPU measures with, and not be drawn.
     let mut camera = camera_above(100.0);
     camera.angles.yaw += 8.0;
     begin(&device, &queue, &mut renderer, &camera);
-    let surfaces = mesh.world_surfaces();
     let image = shoot(
         &device,
         &queue,
         &renderer,
         |_| {},
-        |pass| {
-            renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
-        },
+        |pass| draw(&renderer, pass, &world, &resources),
     );
     // Walk round the middle, near the floor's edge. Half of it is white, and
     // in from black to white and out again is all there is to cross.
@@ -855,12 +762,8 @@ fn bloom_spreads_a_bright_floor_past_its_edge() {
     };
     let vfs = kerosene_vfs::Vfs::new();
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
-    let bsp = lit_quad(255, "missing/on/purpose");
-    let atlas = LightmapAtlas::build(&bsp, 1.0);
-    let mesh = WorldMesh::build(&bsp, &atlas);
-    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &vfs);
-    let probes = GpuProbes::upload(&device, &queue, None);
-    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+    let world = lit_quad(255, "missing/on/purpose");
+    let resources = upload(&device, &queue, &renderer, &world, &vfs);
     begin(&device, &queue, &mut renderer, &camera_above(100.0));
 
     let mut draw = |bloom: f32| {
@@ -869,15 +772,12 @@ fn bloom_spreads_a_bright_floor_past_its_edge() {
             ..Default::default()
         };
         renderer.update_display(&queue, &display);
-        let surfaces = mesh.world_surfaces();
         shoot(
             &device,
             &queue,
             &renderer,
             |_| {},
-            |pass| {
-                renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
-            },
+            |pass| draw(&renderer, pass, &world, &resources),
         )
     };
     let without = draw(0.0);
@@ -936,7 +836,6 @@ fn fog_hides_what_is_far_and_leaves_what_is_near() {
 
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
     let mut ui = UiRenderer::new(&device, &queue);
-    let probes = GpuProbes::upload(&device, &queue, None);
     let camera = camera_above(100.0);
     begin(&device, &queue, &mut renderer, &camera);
     let middle = |image: &[u8]| pixel(image, SIZE / 2, SIZE / 2);
@@ -975,13 +874,9 @@ fn fog_hides_what_is_far_and_leaves_what_is_near() {
     };
 
     for material in ["lit", "unlit", "sky"] {
-        let bsp = lit_quad(255, &format!("test/{material}"));
-        let atlas = LightmapAtlas::build(&bsp, 1.0);
-        let mesh = WorldMesh::build(&bsp, &atlas);
-        let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
+        let world = lit_quad(255, &format!("test/{material}"));
+        let resources = upload(&device, &queue, &renderer, &world, &content.1);
         assert!(resources.missing_materials.is_empty());
-        let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
-        let surfaces = mesh.world_surfaces();
         check(material, &mut |uniform| {
             renderer.update_camera(&queue, uniform);
             middle(&shoot(
@@ -989,9 +884,7 @@ fn fog_hides_what_is_far_and_leaves_what_is_near() {
                 &queue,
                 &renderer,
                 |_| {},
-                |pass| {
-                    renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
-                },
+                |pass| draw(&renderer, pass, &world, &resources),
             ))
         });
     }
@@ -1083,15 +976,11 @@ fn an_alpha_tested_surface_is_cut_out_and_an_opaque_one_is_not() {
     vfs.add_directory(&dir, "test");
 
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
-    let no_probes = GpuProbes::upload(&device, &queue, None);
     let mut centre = |material: &str| {
-        let bsp = lit_quad(255, material);
-        let atlas = LightmapAtlas::build(&bsp, 1.0);
-        let mesh = WorldMesh::build(&bsp, &atlas);
-        let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &vfs);
+        let world = lit_quad(255, material);
+        let resources = upload(&device, &queue, &renderer, &world, &vfs);
         assert!(resources.missing_materials.is_empty());
-        let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &no_probes);
-        render_centre(&device, &queue, &mut renderer, &resources, &mesh, &frame)
+        render_centre(&device, &queue, &mut renderer, &world, &resources)
     };
     let fence = centre("test/fence");
     let wall = centre("test/wall");

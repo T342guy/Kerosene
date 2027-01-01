@@ -197,11 +197,6 @@ impl ChiselApp {
             ui.close();
         }
         ui.separator();
-        if !self.leak.is_empty() && menu_item(ui, "Clear the leak trace", None).clicked() {
-            self.leak = crate::leak::LeakTrace::default();
-            self.status = "leak trace cleared".into();
-            ui.close();
-        }
         if menu_item(ui, "Check for problems", None).clicked() {
             // Every one, in the output panel: the status bar had room for
             // the first, and a map with five problems showed one at a time.
@@ -304,8 +299,8 @@ impl ChiselApp {
         }
         if menu_item_enabled(ui, has_selection, "Convert to mesh", None)
             .on_hover_text(
-                "Turn the selected world brushes into polygon meshes: detail geometry that is \
-                 drawn and collided with, but no longer seals the map or blocks visibility.",
+                "Turn the selected world brushes into polygon meshes, to be sculpted corner by \
+                 corner.",
             )
             .clicked()
         {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Saved games and level changes, against real compiled maps.
 
-use cleave::{CompileOptions, compile};
+use cleave::{Options, compile};
 use kerosene_engine::Game;
 use kerosene_engine::engine::{Engine, EngineConfig, report_unhandled, take_console_requests};
 use kerosene_engine::input::InputState;
@@ -143,9 +143,12 @@ fn setup(name: &str) -> (Engine, PathBuf) {
         ("keep", keep()),
         ("next", room(768.0, Vec3::new(600.0, 64.0, 0.0))),
     ] {
-        let out = compile(&map, &CompileOptions::default()).expect("the test map compiles");
-        assert!(out.leak.is_none());
-        std::fs::write(dir.join(format!("maps/{file}.kbsp")), out.bsp.to_bytes()).unwrap();
+        let out = compile(&map, &Options::default()).expect("the test map compiles");
+        std::fs::write(
+            dir.join(format!("maps/{file}.kscene_c")),
+            out.world.to_bytes(),
+        )
+        .unwrap();
     }
     std::fs::write(dir.join("scripts/keep.kscr"), SCRIPT).unwrap();
     let mut engine = Engine::with_game(

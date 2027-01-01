@@ -3,7 +3,7 @@
 //!
 //! Resonance wrote a room record per region of the map; the mixer's reverb
 //! wants a [`ReverbParams`]; this is the walk from the first to the second,
-//! every tick. It is a leaf lookup and a copy, plus one refinement: near a
+//! every tick. It is a lookup and a copy, plus one refinement: near a
 //! boundary between two rooms the two are blended by how close the boundary
 //! is, so stepping through a doorway is a slide rather than a switch. The
 //! mixer smooths on top of that, but its smoothing is in time and this is
@@ -14,8 +14,8 @@
 //! engine's, not the mixer's.
 
 use kerosene_audio::ReverbParams;
-use kerosene_bsp::{AcousticRoom, Bsp, contents};
-use kerosene_math::{Basis, Vec3};
+use kerosene_math::{Aabb, Basis, Vec3};
+use kerosene_world::{AcousticRoom, VisKind, World, contents};
 
 /// How close to a room boundary the blend towards the next room begins,
 /// in units. A couple of paces.
@@ -45,35 +45,40 @@ pub struct Surroundings {
 
 /// The listener's surroundings, or `None` if the map has no acoustics or
 /// the listener is somewhere nothing was measured.
-pub fn surroundings(bsp: &Bsp, eye: Vec3) -> Option<Surroundings> {
-    let acoustics = bsp.acoustics.as_ref()?;
-    let leaf = bsp.point_leaf(eye);
-    let (room, record) = acoustics.room_of_leaf(leaf)?;
+pub fn surroundings(world: &World, eye: Vec3) -> Option<Surroundings> {
+    let acoustics = world.acoustics.as_ref()?;
+    let (room, record) = world.room_at(eye)?;
     let mut params = params_for(record);
 
-    // Look across each face of the leaf's box that the eye is near. The
-    // leaf on the other side may be the same room, a wall, or another room;
-    // only the last matters, and the nearest such wins.
-    let bounds = bsp.leaves[leaf].bounds();
+    // Look a couple of paces each way, as far as there is nothing in the
+    // way, for somewhere that is another room. The nearest such wins.
     let mut nearest: Option<(u16, f32)> = None;
-    for axis in 0..3 {
-        for (face, sign) in [(bounds.min[axis], -1.0f32), (bounds.max[axis], 1.0)] {
-            let distance = (eye[axis] - face).abs();
-            if distance >= BLEND_DISTANCE {
-                continue;
+    for way in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
+        let end = eye + way * BLEND_DISTANCE;
+        let clear = world.trace_ray(eye, end, contents::MASK_SOLID).fraction * BLEND_DISTANCE;
+        let other = |far: f32| {
+            let (other, _) = world.room_at(eye + way * far)?;
+            (other != room).then_some(other)
+        };
+        let steps = (1..=4).map(|i| i as f32 * BLEND_DISTANCE / 4.0);
+        let Some((mut far, mut found)) = steps
+            .take_while(|far| *far <= clear)
+            .find_map(|far| Some((far, other(far)?)))
+        else {
+            continue;
+        };
+        // Then where the boundary is, to within a unit: a step at a time
+        // would be heard as steps.
+        let mut near = far - BLEND_DISTANCE / 4.0;
+        while far - near > 1.0 {
+            let middle = (near + far) * 0.5;
+            match other(middle) {
+                Some(room) => (far, found) = (middle, room),
+                None => near = middle,
             }
-            let mut probe = eye;
-            probe[axis] = face + sign * 1.0;
-            let other_leaf = bsp.point_leaf(probe);
-            let Some((other, _)) = acoustics.room_of_leaf(other_leaf) else {
-                continue;
-            };
-            if other == room {
-                continue;
-            }
-            if nearest.is_none_or(|(_, d)| distance < d) {
-                nearest = Some((other, distance));
-            }
+        }
+        if nearest.is_none_or(|(_, d)| far < d) {
+            nearest = Some((found, far));
         }
     }
 
@@ -124,25 +129,24 @@ pub enum Reach {
 
 /// How much wall lies between a sound at `source` and an ear at `eye`.
 ///
-/// Three questions, cheapest first. Is the source's cluster in the
-/// listener's *potentially audible set* -- the PVS grown by one room, which
-/// Umbra computes and nothing else has used until now? If not, no path
-/// exists and the sound is not heard. Otherwise, how many of three lines
-/// from the ear to the source, one straight and one to each side of it, are
-/// blocked? A wall blocks all three; a doorway lets one or two through, and
-/// the sound comes round it thinned rather than cut. Being in the same room
-/// halves the result: a pillar between two people in a hall is not a wall.
-pub fn reach(bsp: &Bsp, eye: Vec3, basis: &Basis, source: Vec3) -> Reach {
-    let source_leaf = bsp.point_leaf(source);
-    let eye_leaf = bsp.point_leaf(eye);
-    let source_cluster = bsp.leaves[source_leaf].cluster;
-    let eye_cluster = bsp.leaves[eye_leaf].cluster;
+/// Three questions, cheapest first. Is the source in the listener's
+/// *potentially audible set* -- what can be seen from anywhere that can be seen
+/// from here, which Umbra works out? If not, no path exists and the sound is
+/// not heard. Otherwise, how many of three lines from the ear to the source,
+/// one straight and one to each side of it, are blocked? A wall blocks all
+/// three; a doorway lets one or two through, and the sound comes round it
+/// thinned rather than cut. Being in the same room halves the result: a pillar
+/// between two people in a hall is not a wall.
+///
+/// `here` is the cluster the eye is in, which is the same for every sound.
+pub fn reach(world: &World, eye: Vec3, here: Option<u16>, basis: &Basis, source: Vec3) -> Reach {
+    let there = world.cluster_at(source);
     // A source inside the rock has no way out. The ear inside it -- noclip
     // through a wall -- is left hearing everything rather than nothing.
-    if !bsp.visibility.is_empty() && source_cluster < 0 {
+    if !world.visibility.is_empty() && there.is_none() {
         return Reach::Unreachable;
     }
-    if !bsp.cluster_audible(eye_cluster, source_cluster) {
+    if !world.reaches(here, there, VisKind::Pas) {
         return Reach::Unreachable;
     }
 
@@ -150,7 +154,7 @@ pub fn reach(bsp: &Bsp, eye: Vec3, basis: &Basis, source: Vec3) -> Reach {
     let side = basis.right * 40.0;
     let mut blocked = 0;
     for end in [source, source + side, source - side] {
-        if bsp.trace_ray(eye, end, mask).fraction < 1.0 {
+        if world.trace_ray(eye, end, mask).fraction < 1.0 {
             blocked += 1;
         }
     }
@@ -158,17 +162,11 @@ pub fn reach(bsp: &Bsp, eye: Vec3, basis: &Basis, source: Vec3) -> Reach {
         return Reach::Clear;
     }
     let mut occlusion = blocked as f32 / 3.0;
-    let same_room = match &bsp.acoustics {
-        Some(a) => {
-            let (Some((r1, _)), Some((r2, _))) =
-                (a.room_of_leaf(eye_leaf), a.room_of_leaf(source_leaf))
-            else {
-                return Reach::Occluded(occlusion);
-            };
-            r1 == r2
-        }
-        None => false,
+    let room = |cluster: Option<u16>| {
+        let acoustics = world.acoustics.as_ref()?;
+        Some(acoustics.room_of_cluster(cluster? as usize)?.0)
     };
+    let same_room = room(here).is_some_and(|r| room(there) == Some(r));
     if same_room {
         occlusion *= 0.5;
     }
@@ -179,23 +177,26 @@ pub fn reach(bsp: &Bsp, eye: Vec3, basis: &Basis, source: Vec3) -> Reach {
 /// overlay is a haze of lines with nothing to learn from.
 const DEBUG_RANGE: f32 = 2048.0;
 
-/// Wireframes for `snd_acoustics_debug 2`: every leaf near the eye boxed
+/// Wireframes for `snd_acoustics_debug 2`: every cell near the eye boxed
 /// in its room's colour -- blue for a dead room, red for a live one -- and a
 /// line from the eye to every followed sound, green where it gets through
 /// and red where it does not.
 pub fn debug_lines(
-    bsp: &Bsp,
+    world: &World,
     eye: Vec3,
     voices: impl Iterator<Item = (Vec3, Option<f32>)>,
 ) -> Vec<crate::physics::DebugLine> {
     use crate::physics::DebugLine;
     let mut lines = Vec::new();
-    if let Some(acoustics) = &bsp.acoustics {
-        for (i, leaf) in bsp.leaves.iter().enumerate() {
-            let Some((_, room)) = acoustics.room_of_leaf(i) else {
+    if let Some(acoustics) = &world.acoustics {
+        for (i, cluster) in world.cells.clusters.iter().enumerate() {
+            let Some((_, room)) = acoustics.room_of_cluster(i) else {
                 continue;
             };
-            let bounds = leaf.bounds();
+            let bounds = Aabb::new(
+                Vec3::from_array(cluster.mins),
+                Vec3::from_array(cluster.maxs),
+            );
             if bounds.center().distance(eye) > DEBUG_RANGE {
                 continue;
             }
@@ -205,7 +206,7 @@ pub fn debug_lines(
                 .clamp(0.0, 1.0);
             let color = [t, 0.2, 1.0 - t];
             let corners = bounds.corners();
-            for (a, b) in kerosene_math::Aabb::EDGES {
+            for (a, b) in Aabb::EDGES {
                 lines.push(DebugLine {
                     a: corners[a],
                     b: corners[b],
@@ -256,7 +257,6 @@ mod tests {
 
     #[test]
     fn a_map_without_acoustics_has_no_surroundings() {
-        let bsp = Bsp::new();
-        assert_eq!(surroundings(&bsp, Vec3::ZERO), None);
+        assert_eq!(surroundings(&World::default(), Vec3::ZERO), None);
     }
 }

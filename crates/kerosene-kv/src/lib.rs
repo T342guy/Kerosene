@@ -2,7 +2,7 @@
 //! KeyValues -- the text format Kerosene uses for anything human-editable.
 //!
 //! This is Source's KeyValues, and it shows up in the same places: `.kmap`
-//! source maps, `.kmat` materials, the entity lump inside a compiled `.kbsp`,
+//! source maps, `.kmat` materials, the entity lump inside a compiled `.kscene_c`,
 //! game configuration, and the FGD-adjacent entity metadata Chisel reads.
 //!
 //! ```text

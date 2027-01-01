@@ -178,26 +178,6 @@ impl Aabb {
             PlaneSide::Cross
         }
     }
-
-    /// Longest axis (0/1/2) -- the one a spatial split should cut.
-    pub fn longest_axis(&self) -> usize {
-        let s = self.size();
-        if s.x >= s.y && s.x >= s.z {
-            0
-        } else if s.y >= s.z {
-            1
-        } else {
-            2
-        }
-    }
-
-    /// Snap outward to whole units, which is what the BSP lumps store.
-    pub fn rounded_out(&self) -> Aabb {
-        Aabb {
-            min: self.min.floor(),
-            max: self.max.ceil(),
-        }
-    }
 }
 
 impl Default for Aabb {
@@ -241,22 +221,6 @@ mod tests {
         assert!(a.intersects(&b) && b.intersects(&a));
         let c = Aabb::new(Vec3::splat(11.0), Vec3::splat(20.0));
         assert!(!a.intersects(&c));
-    }
-
-    #[test]
-    fn longest_axis_picks_the_widest() {
-        assert_eq!(
-            Aabb::new(Vec3::ZERO, Vec3::new(1.0, 5.0, 2.0)).longest_axis(),
-            1
-        );
-        assert_eq!(
-            Aabb::new(Vec3::ZERO, Vec3::new(9.0, 5.0, 2.0)).longest_axis(),
-            0
-        );
-        assert_eq!(
-            Aabb::new(Vec3::ZERO, Vec3::new(1.0, 5.0, 9.0)).longest_axis(),
-            2
-        );
     }
 
     #[test]

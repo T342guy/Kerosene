@@ -126,6 +126,8 @@ pub struct Mover {
     /// Played when something tries it while it is locked.
     #[reflect(@Key("noise_locked"))]
     pub noise_locked: String,
+    /// Where it is when it is closed: where the map put it. Set at spawn.
+    pub closed: Vec3,
     /// How far it travels, from its geometry. Set at spawn.
     pub travel: f32,
     /// How far along it is: 0 at rest, 1 at the far end.
@@ -151,6 +153,7 @@ impl Default for Mover {
             noise_move: "door/move".into(),
             noise_stop: String::new(),
             noise_locked: String::new(),
+            closed: Vec3::ZERO,
             travel: 64.0,
             progress: 0.0,
             door_state: state::CLOSED,
@@ -402,6 +405,7 @@ pub fn travel(size: Vec3, movedir: Vec3, lip: f32) -> (Vec3, f32) {
 /// That is what lets a designer resize a door and have it still work.
 fn spawn_mover(world: &mut EntityWorld, id: EntityId) {
     let Some(entity) = world.get(id) else { return };
+    let closed = entity.origin;
     // The brush's bounds, which the loader puts on every brush entity.
     let mins = entity.fields.vec3("model_mins", Vec3::ZERO);
     let maxs = entity.fields.vec3("model_maxs", Vec3::ZERO);
@@ -414,6 +418,7 @@ fn spawn_mover(world: &mut EntityWorld, id: EntityId) {
 
     let (dir, travel) = travel(maxs - mins, mover.movedir, mover.lip);
     mover.movedir = dir;
+    mover.closed = closed;
     mover.travel = travel;
     mover.speed = mover.speed.max(1.0);
     mover.progress = if start_open { 1.0 } else { 0.0 };
@@ -427,7 +432,7 @@ fn spawn_mover(world: &mut EntityWorld, id: EntityId) {
     world.set_keyvalue(id, "looping", Value::Bool(false));
 
     if start_open && let Some(e) = world.get_mut(id) {
-        e.origin = dir * travel;
+        e.origin = closed + dir * travel;
     }
 }
 
@@ -536,7 +541,7 @@ fn think_mover(world: &mut EntityWorld, id: EntityId) {
         m.door_state = next_state;
     }
     if let Some(e) = world.get_mut(id) {
-        e.origin = mover.movedir * (mover.travel * progress);
+        e.origin = mover.closed + mover.movedir * (mover.travel * progress);
     }
 
     if next_state != mover.door_state {

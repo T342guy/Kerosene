@@ -45,7 +45,7 @@ pub mod ext {
     pub const MATERIAL_COMPILED: &str = "kmat_c";
     pub const MODEL: &str = "kmdl";
     pub const MAP_SOURCE: &str = "kmap";
-    pub const MAP_COMPILED: &str = "kbsp";
+    pub const MAP_COMPILED: &str = "kscene_c";
     pub const ARCHIVE: &str = "vault";
 }
 

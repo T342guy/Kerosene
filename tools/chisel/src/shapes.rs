@@ -2,8 +2,8 @@
 //! Primitives that are not boxes.
 //!
 //! A brush is a convex solid, and no convex solid is curved. That is not a
-//! limitation to be worked around -- it is what makes the BSP compiler, the
-//! collision system and the lighting all tractable -- but it does mean the
+//! limitation to be worked around -- it is what makes cutting, hollowing and
+//! exact collision all tractable -- but it does mean the
 //! answer to "I want an archway" cannot be one brush. It is *several*,
 //! arranged so that together they read as a curve.
 //!

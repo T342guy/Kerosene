@@ -488,26 +488,7 @@ impl Solid {
             return vec![None; self.sides.len()];
         }
 
-        planes
-            .iter()
-            .enumerate()
-            .map(|(i, plane)| {
-                let mut w = Winding::base_for_plane(plane);
-                for (j, other) in planes.iter().enumerate() {
-                    if i == j {
-                        continue;
-                    }
-                    // Keep the half we are inside: the other face's plane,
-                    // flipped to point into the brush.
-                    match w.clipped(&other.flipped(), ON_EPSILON) {
-                        Some(next) => w = next,
-                        None => return None,
-                    }
-                }
-                w.remove_collinear();
-                (!w.is_tiny()).then_some(w)
-            })
-            .collect()
+        Winding::faces_of(&planes)
     }
 
     /// Faces paired with their polygons, skipping faces that bound nothing.

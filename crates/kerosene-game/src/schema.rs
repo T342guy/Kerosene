@@ -363,7 +363,7 @@ class
     "name" "detail"
     "kind" "brush"
     "base" "Entity"
-    "help" "Brushes that decorate without shaping the level. Merged into the world at compile time and never split the BSP tree, which is what keeps a detailed map fast."
+    "help" "Brushes that are part of the world, kept apart in the editor. They compile to exactly what world brushes do."
 }
 
 class

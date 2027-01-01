@@ -23,7 +23,7 @@ steam = ["kerosene-platform/steam"]
 
 [dependencies]
 kerosene-math.workspace = true
-kerosene-bsp.workspace = true
+kerosene-world.workspace = true
 kerosene-asset.workspace = true
 kerosene-resource.workspace = true
 kerosene-vfs.workspace = true
@@ -65,4 +65,3 @@ umbra.workspace = true
 resonance.workspace = true
 kerosene-asset.workspace = true
 kerosene-map.workspace = true
-kerosene-bsp.workspace = true

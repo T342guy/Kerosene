@@ -14,7 +14,7 @@
 
 use crate::engine::Engine;
 use kerosene_entity::{EntityId, Value, host_requests};
-use kerosene_math::{Aabb, Vec3};
+use kerosene_math::{Aabb, Pose, Vec3};
 
 /// Half the size of a point entity's touch box, unless it sets
 /// `touch_size`: about a pickup's.
@@ -70,14 +70,8 @@ impl Engine {
             let Some(entity) = self.entities.get(id) else {
                 continue;
             };
-            let bounds = match entity.brush_model.and_then(|m| level.bsp.models.get(m)) {
-                Some(model) => crate::engine::brush_pose(
-                    Some(&level.bsp),
-                    entity.brush_model.unwrap_or(0),
-                    entity.origin,
-                    entity.angles,
-                )
-                .bounds_of(model.bounds()),
+            let bounds = match entity.brush_model.and_then(|m| level.world.models.get(m)) {
+                Some(model) => Pose::new(entity.origin, entity.angles).bounds_of(model.bounds()),
                 None => {
                     let half = self
                         .entities

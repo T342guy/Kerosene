@@ -9,7 +9,7 @@ impl Renderer {
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(uniform));
     }
 
-    /// Tell the GPU where each brush model has got to.
+    /// Tell the GPU where each entity's model has got to.
     ///
     /// Written once per frame, before the pass, because a buffer written
     /// during a pass is not read by the draws in it -- every draw would see
@@ -36,8 +36,8 @@ impl Renderer {
     /// Draw one uploaded studio model, at the pose in model slot `slot`.
     ///
     /// Physics props and other dynamic models are drawn through here: the
-    /// geometry comes from a `.kmdl` (not from the BSP), and the transform
-    /// comes from the same model buffer the brush models use.
+    /// geometry comes from a `.kmdl` and not from the level, and the transform
+    /// from the same model buffer as a door's.
     ///
     /// `bones` is the palette slot from [`Renderer::update_palettes`] -- 0,
     /// the identity, for a model that is not animated.
@@ -76,7 +76,6 @@ impl Renderer {
             stats.draw_calls += 1;
             stats.triangles += (count / 3) as usize;
         }
-        stats.surfaces_drawn = gpu_model.meshes.len();
         stats
     }
 
@@ -124,8 +123,8 @@ impl Renderer {
         pass.draw(0..vertex_count, 0..1);
     }
 
-    /// Everything a frame's draws share for one section: the camera, that
-    /// section's lightmap atlas, and the map's probes.
+    /// Everything a frame's draws share for one page of the lightmap: the
+    /// camera, that page, and the level's probes.
     pub fn create_frame_bind_group(
         &self,
         device: &wgpu::Device,
@@ -176,177 +175,86 @@ impl Renderer {
         })
     }
 
-    /// Draw the visible surfaces of a map.
+    /// Draw `chunks` of a section, at the pose in model slot `model`, less
+    /// those that can be seen through. The world itself is slot 0, which
+    /// never moves.
     ///
-    /// `visible` must be sorted by material, which is what
-    /// [`WorldMesh::visible_surfaces`] returns. Runs of surfaces that are
-    /// adjacent in the index buffer are merged into one draw call.
+    /// They should be in the order the file has them, which is by material:
+    /// those that are neighbours in it are one draw call.
     pub fn draw_world(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        frame_bind_group: &wgpu::BindGroup,
+        world: &World,
         resources: &MapResources,
-        mesh: &WorldMesh,
-        visible: &[u32],
+        chunks: &[u32],
+        model: usize,
     ) -> FrameStats {
-        // The world is model 0, which never moves.
-        self.draw_surfaces(pass, frame_bind_group, resources, mesh, visible, 0, None)
+        let solid = chunks.iter().copied().filter(|&i| {
+            let material = world.chunks[i as usize].material;
+            !resources.material_mode(material).translucent
+        });
+        self.draw_chunks(pass, world, resources, solid, model)
     }
 
-    /// The world's `$translucent` surfaces among `visible`, back to front
-    /// from `eye`. Call after everything solid -- the world, the brush
-    /// models, the props -- so glass blends over what is behind it.
+    /// Draw those of `chunks` that [`draw_world`](Renderer::draw_world) left
+    /// out, farthest from `eye` first. Call it after everything solid, so
+    /// that glass is blended over what is behind it.
+    ///
+    /// `eye` is in the chunks' own space: for a door, where the camera is
+    /// from the door.
+    ///
+    /// Each pane goes by its middle. Two that cross each other can still come
+    /// out in the wrong order, which is the usual price.
     pub fn draw_world_translucent(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        frame_bind_group: &wgpu::BindGroup,
+        world: &World,
         resources: &MapResources,
-        mesh: &WorldMesh,
-        visible: &[u32],
-        eye: Vec3,
-    ) -> FrameStats {
-        self.draw_surfaces(
-            pass,
-            frame_bind_group,
-            resources,
-            mesh,
-            visible,
-            0,
-            Some(eye),
-        )
-    }
-
-    /// One brush model's `$translucent` surfaces, back to front from `eye`.
-    /// See [`draw_world_translucent`](Renderer::draw_world_translucent).
-    pub fn draw_model_translucent(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame_bind_group: &wgpu::BindGroup,
-        resources: &MapResources,
-        mesh: &WorldMesh,
+        chunks: &[u32],
         model: usize,
         eye: Vec3,
     ) -> FrameStats {
-        let Some(surfaces) = mesh.model_surfaces.get(model) else {
-            return FrameStats::default();
-        };
-        self.draw_surfaces(
+        let mut glass: Vec<(f32, u32)> = chunks
+            .iter()
+            .map(|&i| (&world.chunks[i as usize], i))
+            .filter(|(c, _)| resources.material_mode(c.material).translucent)
+            .map(|(c, i)| (c.bounds().center().distance_squared(eye), i))
+            .collect();
+        glass.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.draw_chunks(
             pass,
-            frame_bind_group,
+            world,
             resources,
-            mesh,
-            surfaces,
+            glass.into_iter().map(|(_, i)| i),
             model,
-            Some(eye),
         )
     }
 
-    /// Draw one brush model's surfaces, wherever it has moved to.
-    ///
-    /// Doors, lifts, anything tied to a class. Their leaves are not in the
-    /// world's PVS, so they cannot be found by the leaf walk that finds
-    /// everything else -- they are drawn by asking each model whether it is in
-    /// front of the camera.
-    pub fn draw_model(
+    fn draw_chunks(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        frame_bind_group: &wgpu::BindGroup,
+        world: &World,
         resources: &MapResources,
-        mesh: &WorldMesh,
+        chunks: impl Iterator<Item = u32>,
         model: usize,
     ) -> FrameStats {
-        let Some(surfaces) = mesh.model_surfaces.get(model) else {
-            return FrameStats::default();
-        };
-        self.draw_surfaces(
-            pass,
-            frame_bind_group,
-            resources,
-            mesh,
-            surfaces,
-            model,
-            None,
-        )
-    }
+        let mut stats = FrameStats::default();
+        // What the last chunk was drawn with, and those drawn with the same
+        // that have yet to be: they are one run of the index buffer.
+        let mut bound: Option<(Pass, u32, u32)> = None;
+        let mut run = 0..0;
 
-    /// Draw `visible`'s surfaces of one model. With no `eye` this is the
-    /// solid phase, and translucent surfaces are skipped; with one, it is
-    /// the translucent phase, and only they are drawn, farthest first.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_surfaces(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        frame_bind_group: &wgpu::BindGroup,
-        resources: &MapResources,
-        mesh: &WorldMesh,
-        visible: &[u32],
-        model: usize,
-        translucent_from: Option<Vec3>,
-    ) -> FrameStats {
-        let mut stats = FrameStats {
-            surfaces_total: mesh.surfaces.len(),
-            ..Default::default()
-        };
-        let is_translucent = |index: u32| {
-            resources
-                .material_mode(mesh.surfaces[index as usize].material)
-                .translucent
-        };
-        let sorted: Vec<u32>;
-        let visible: &[u32] = match translucent_from {
-            None => visible,
-            Some(eye) => {
-                // Back to front by each surface's centre. Per surface rather
-                // than per triangle: two panes crossing each other can still
-                // sort wrong, the usual price, and the one Source pays.
-                let mut glass: Vec<(f32, u32)> = visible
-                    .iter()
-                    .copied()
-                    .filter(|&i| is_translucent(i))
-                    .map(|i| {
-                        let centre = mesh.surfaces[i as usize].bounds.center();
-                        ((centre - eye).length_squared(), i)
-                    })
-                    .collect();
-                glass.sort_by(|a, b| b.0.total_cmp(&a.0));
-                sorted = glass.into_iter().map(|(_, i)| i).collect();
-                &sorted
-            }
-        };
-        if visible.is_empty() {
-            return stats;
-        }
-
-        pass.set_bind_group(0, frame_bind_group, &[]);
-        pass.set_bind_group(2, &self.models.bind_group, &[self.models.offset(model)]);
-        pass.set_vertex_buffer(0, resources.vertices.slice(..));
-        pass.set_index_buffer(resources.indices.slice(..), wgpu::IndexFormat::Uint32);
-
-        let mut current_material = u32::MAX;
-        let mut current_pass: Option<Pass> = None;
-        // Accumulate adjacent surfaces into one draw.
-        let mut run: Option<(u32, u32)> = None;
-
-        let flush = |pass: &mut wgpu::RenderPass<'_>,
-                     run: &mut Option<(u32, u32)>,
-                     stats: &mut FrameStats| {
-            if let Some((first, count)) = run.take() {
-                pass.draw_indexed(first..first + count, 0, 0..1);
-                stats.draw_calls += 1;
-                stats.triangles += (count / 3) as usize;
-            }
-        };
-
-        for &index in visible {
-            let surface = &mesh.surfaces[index as usize];
-            let mode = resources.material_mode(surface.material);
-            if translucent_from.is_none() && mode.translucent {
+        for index in chunks {
+            let chunk = &world.chunks[index as usize];
+            let Some(material) = resources.material_bind_group(chunk.material) else {
                 continue;
-            }
-            let wanted_pass = if surface.flags & surf::SKY != 0 {
+            };
+            let mode = resources.material_mode(chunk.material);
+            let lit = mesh::is_lit(world, chunk);
+            let how = if mesh::is_sky(world, chunk) {
                 Pass::Sky
             } else {
-                match (mode.translucent, mode.two_sided, surface.lit) {
+                match (mode.translucent, mode.two_sided, lit) {
                     (true, _, true) => Pass::Translucent,
                     (true, _, false) => Pass::TranslucentUnlit,
                     (false, true, true) => Pass::WorldTwoSided,
@@ -355,45 +263,46 @@ impl Renderer {
                     (false, false, false) => Pass::Unlit,
                 }
             };
-
-            if current_pass != Some(wanted_pass) {
+            let wanted = (how, chunk.page, chunk.material);
+            if bound != Some(wanted) || run.end != chunk.first_index {
                 flush(pass, &mut run, &mut stats);
-                let Some(pipeline) = self.pipelines.get(&PipelineKey::from(wanted_pass)) else {
-                    continue;
-                };
-                pass.set_pipeline(pipeline);
-                current_pass = Some(wanted_pass);
-                // A pipeline change invalidates nothing about bindings, but
-                // the material must be re-bound after the first set_pipeline.
-                current_material = u32::MAX;
             }
-
-            if surface.material != current_material {
-                flush(pass, &mut run, &mut stats);
-                let Some(bind_group) = resources.material_bind_group(surface.material) else {
-                    continue;
-                };
-                pass.set_bind_group(1, bind_group, &[]);
-                current_material = surface.material;
+            if bound.is_none() {
+                pass.set_bind_group(2, &self.models.bind_group, &[self.models.offset(model)]);
+                pass.set_vertex_buffer(0, resources.vertices.slice(..));
+                pass.set_index_buffer(resources.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
-
-            run = match run {
-                Some((first, count)) if first + count == surface.first_index => {
-                    Some((first, count + surface.index_count))
-                }
-                other => {
-                    if let Some((f, c)) = other {
-                        pass.draw_indexed(f..f + c, 0, 0..1);
-                        stats.draw_calls += 1;
-                        stats.triangles += (c / 3) as usize;
-                    }
-                    Some((surface.first_index, surface.index_count))
-                }
-            };
+            if bound.is_none_or(|(h, ..)| h != how) {
+                pass.set_pipeline(&self.pipelines[&PipelineKey::from(how)]);
+            }
+            if bound.is_none_or(|(_, page, _)| page != chunk.page) {
+                pass.set_bind_group(0, resources.lit_by(chunk.page), &[]);
+            }
+            if bound.is_none_or(|(.., m)| m != chunk.material) {
+                pass.set_bind_group(1, material, &[]);
+            }
+            bound = Some(wanted);
+            if run.is_empty() {
+                run = chunk.first_index..chunk.first_index;
+            }
+            run.end += chunk.index_count;
             stats.surfaces_drawn += 1;
         }
-
         flush(pass, &mut run, &mut stats);
         stats
+    }
+}
+
+/// Draw a run of the index buffer, if there is one.
+pub(super) fn flush(
+    pass: &mut wgpu::RenderPass<'_>,
+    run: &mut std::ops::Range<u32>,
+    stats: &mut FrameStats,
+) {
+    let run = std::mem::take(run);
+    if !run.is_empty() {
+        stats.draw_calls += 1;
+        stats.triangles += run.len() / 3;
+        pass.draw_indexed(run, 0, 0..1);
     }
 }

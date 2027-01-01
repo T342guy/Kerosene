@@ -310,28 +310,45 @@ impl World {
         if v != NOWHERE && sees(home) {
             return Some(v);
         }
-        let mut near: Vec<(f32, [i32; 3], u16)> = Vec::new();
-        for dz in -REACH..=REACH {
-            for dy in -REACH..=REACH {
-                for dx in -REACH..=REACH {
-                    // A point can be any distance off, and the sum has to
-                    // stay a number.
-                    let at = [
-                        home[0].saturating_add(dx),
-                        home[1].saturating_add(dy),
-                        home[2].saturating_add(dz),
-                    ];
-                    let v = cells.voxel(at);
-                    if v != NOWHERE && at != home {
-                        near.push((cells.centre_of(at).distance_squared(p), at, v & !CLEAR));
-                    }
+        // From inside something nothing is seen, and finding that out a voxel
+        // at a time is slow.
+        if self.contents_at(p) & BLOCKS_SPACE != 0 {
+            return None;
+        }
+        // Those around it, and only if none of them will do those around
+        // them: almost always the first one looked at is the one.
+        (1..=REACH).find_map(|ring| {
+            let mut near = [(f32::MAX, [0; 3], NOWHERE); ((2 * REACH + 1).pow(3)) as usize];
+            let mut count = 0;
+            let side = || -ring..=ring;
+            for [dx, dy, dz] in side()
+                .flat_map(|z| side().flat_map(move |y| side().map(move |x| [x, y, z])))
+                .filter(|d| d.iter().any(|d| d.abs() == ring))
+            {
+                // A point can be any distance off, and the sum has to stay a
+                // number.
+                let at = [
+                    home[0].saturating_add(dx),
+                    home[1].saturating_add(dy),
+                    home[2].saturating_add(dz),
+                ];
+                let v = cells.voxel(at);
+                if v != NOWHERE {
+                    near[count] = (cells.centre_of(at).distance_squared(p), at, v & !CLEAR);
+                    count += 1;
                 }
             }
-        }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        near.into_iter()
-            .find(|(_, at, _)| sees(*at))
-            .map(|(.., cluster)| cluster)
+            // Picked out one at a time, for the first is nearly always it.
+            let near = &mut near[..count];
+            (0..count).find_map(|from| {
+                let rest = near[from..].iter().enumerate();
+                let (next, _) =
+                    rest.min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))?;
+                near.swap(from, from + next);
+                let (_, at, cluster) = near[from];
+                sees(at).then_some(cluster)
+            })
+        })
     }
 }
 

@@ -2,23 +2,21 @@
 //! The wgpu layer.
 //!
 //! Deliberately thin: every decision about *what* to draw has already been
-//! made by [`crate::mesh::WorldMesh::visible_surfaces`], so this is buffer
-//! management, pipeline setup, and a draw loop.
+//! made by a [`crate::mesh::View`], so this is buffer management, pipeline
+//! setup, and a draw loop.
 //!
-//! Materials each get their own bind group, and surfaces arrive sorted by
-//! material, so the loop rebinds only when the material actually changes.
+//! Materials each get their own bind group, and the world's chunks arrive
+//! sorted by material, so the loop rebinds only when something changes.
 
-use crate::ATLAS_FORMAT;
 use crate::Fog;
 use crate::FrameStats;
+use crate::LIGHT_FORMAT;
 use crate::camera::Camera;
-use crate::lightmap::{ATLAS_SIZE, LightmapAtlas};
 use crate::lights::{ClusterMasks, LightFrame, LightsUniform, SHADOW_LAYERS, SHADOW_SIZE};
-use crate::mesh::{NO_PROBE, WorldMesh, WorldVertex};
+use crate::mesh::{self, NO_PROBE, Vertex, World};
 use crate::probes::ProbeChain;
 use bytemuck::{Pod, Zeroable};
 use kerosene_asset::Model;
-use kerosene_bsp::surf;
 pub use kerosene_material::{
     MAP_BINDING_BASE, MAP_COUNT, MAP_KINDS, MATERIAL_ALPHA_TEST, MATERIAL_TRANSLUCENT,
     MaterialBindings, MaterialMode, MaterialUniform,

@@ -402,16 +402,6 @@ pub fn set() -> Vec<DevTexture> {
             canvas: || tool([210, 118, 32], "TRIGGER"),
         },
         DevTexture {
-            name: "tools/hint",
-            shader: "unlit",
-            canvas: || tool([196, 186, 48], "HINT"),
-        },
-        DevTexture {
-            name: "tools/skip",
-            shader: "unlit",
-            canvas: || tool([104, 76, 176], "SKIP"),
-        },
-        DevTexture {
             name: "tools/skybox",
             shader: "sky",
             canvas: || tool([88, 146, 196], "SKY"),

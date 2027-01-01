@@ -27,7 +27,7 @@ pub(super) fn scene_pipelines(
     })];
 
     let vertex_layout = wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<WorldVertex>() as wgpu::BufferAddress,
+        array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &[
             wgpu::VertexAttribute {

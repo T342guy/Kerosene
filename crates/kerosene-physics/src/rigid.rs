@@ -20,7 +20,8 @@
 //! Kerosene vector -- inches, Z-up, no conversion anywhere.
 
 use box3d_rust as b3;
-use kerosene_math::{Quat, Vec3};
+use kerosene_math::{Plane, Quat, Vec3};
+use std::collections::BTreeMap;
 
 /// Kerosene gravity, units per second squared (Source's default: about 20 m/s²,
 /// a little stronger than Earth).
@@ -157,6 +158,15 @@ impl Hull {
     pub fn corners(&self) -> Vec<Vec3> {
         let points = b3::hull::get_hull_points(&self.0);
         points.iter().map(|&p| from_b3(p)).collect()
+    }
+
+    /// The planes of its faces, outward.
+    pub fn faces(&self) -> Vec<Plane> {
+        let planes = b3::hull::get_hull_planes(&self.0);
+        planes
+            .iter()
+            .map(|p| Plane::new(from_b3(p.normal), p.offset))
+            .collect()
     }
 
     /// Its edges, as pairs of corners: what a debug view draws.
@@ -311,8 +321,7 @@ impl PhysicsWorld {
     /// Add a static convex hull through the given points (level geometry).
     ///
     /// Returns `None` when the points do not form a valid hull (fewer than four
-    /// points, or all coplanar); callers extracting hulls from BSP brushes
-    /// should skip such degenerate brushes.
+    /// points, or all coplanar).
     pub fn add_static_hull(
         &mut self,
         points: &[Vec3],
@@ -321,6 +330,55 @@ impl PhysicsWorld {
     ) -> Option<Body> {
         let hull = Hull::around(points)?;
         Some(self.add_static_body(&hull, position, rotation))
+    }
+
+    /// Add a static mesh: level geometry that is not convex. Each triangle is
+    /// counter-clockwise from the side it is solid from.
+    ///
+    /// `points` may hold more than the triangles use. Returns `None` when no
+    /// triangle has any area.
+    pub fn add_static_mesh(
+        &mut self,
+        points: &[[f32; 3]],
+        triangles: &[[u32; 3]],
+        position: Vec3,
+        rotation: Quat,
+    ) -> Option<Body> {
+        let mut numbers: BTreeMap<u32, i32> = BTreeMap::new();
+        let mut vertices = Vec::new();
+        let mut indices = Vec::with_capacity(triangles.len() * 3);
+        for &i in triangles.iter().flatten() {
+            let next = vertices.len() as i32;
+            indices.push(*numbers.entry(i).or_insert_with(|| {
+                vertices.push(to_b3(Vec3::from_array(points[i as usize])));
+                next
+            }));
+        }
+        let def = b3::mesh::MeshDef {
+            vertices,
+            indices,
+            ..Default::default()
+        };
+        let mesh = b3::mesh::create_mesh(&def, None)?;
+        let id = self.add_body(position, rotation, b3::types::BodyType::Static);
+        let mut shape_def = b3::types::default_shape_def();
+        let material = BodyMaterial::default();
+        shape_def.base_material.friction = material.friction;
+        shape_def.base_material.restitution = material.restitution;
+        let whole = to_b3(Vec3::ONE);
+        b3::shape::create_mesh_shape(&mut self.world, id.0, &shape_def, &mesh, whole);
+        Some(id)
+    }
+
+    /// An empty body.
+    fn add_body(&mut self, position: Vec3, rotation: Quat, body_type: b3::types::BodyType) -> Body {
+        let mut def = b3::types::default_body_def();
+        def.type_ = body_type;
+        def.position = to_b3(position);
+        def.rotation = to_b3_quat(rotation);
+        let body = Body(b3::body::create_body(&mut self.world, &def));
+        self.bodies.push(body);
+        body
     }
 
     /// Add a static convex solid: a model that never moves. The hull's own
@@ -361,21 +419,13 @@ impl PhysicsWorld {
         body_type: b3::types::BodyType,
         material: BodyMaterial,
     ) -> Body {
-        let mut body_def = b3::types::default_body_def();
-        body_def.type_ = body_type;
-        body_def.position = to_b3(position);
-        body_def.rotation = to_b3_quat(rotation);
-        let id = b3::body::create_body(&mut self.world, &body_def);
-
+        let body = self.add_body(position, rotation, body_type);
         let mut shape_def = b3::types::default_shape_def();
         shape_def.density = material.density;
         shape_def.base_material.friction = material.friction;
         shape_def.base_material.restitution = material.restitution;
         shape_def.enable_hit_events = body_type == b3::types::BodyType::Dynamic;
-        b3::shape::create_hull_shape(&mut self.world, id, &shape_def, hull);
-
-        let body = Body(id);
-        self.bodies.push(body);
+        b3::shape::create_hull_shape(&mut self.world, body.0, &shape_def, hull);
         body
     }
 

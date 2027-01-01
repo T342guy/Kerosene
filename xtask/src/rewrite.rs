@@ -119,14 +119,14 @@ mod tests {
         let crates = crates();
         let r = Rewrite {
             crates: &crates,
-            own: Some("crate::__k::bsp"),
+            own: Some("crate::__k::world"),
         };
         let src = "use crate::io::read;\nuse kerosene_math::{Vec3, Aabb};\n\
                    pub(crate) fn f() -> kerosene_math::Vec3 { crate::io::g() }\n";
         assert_eq!(
             r.apply(src),
-            "use crate::__k::bsp::io::read;\nuse crate::__k::math::{Vec3, Aabb};\n\
-             pub(crate) fn f() -> crate::__k::math::Vec3 { crate::__k::bsp::io::g() }\n"
+            "use crate::__k::world::io::read;\nuse crate::__k::math::{Vec3, Aabb};\n\
+             pub(crate) fn f() -> crate::__k::math::Vec3 { crate::__k::world::io::g() }\n"
         );
     }
 

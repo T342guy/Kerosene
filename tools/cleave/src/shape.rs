@@ -6,7 +6,7 @@
 //! questions are answered that decide how it is treated from here on. Is it
 //! *closed*, with an inside? And is it *convex*?
 
-use crate::brush::{Warning, resolve_contents_of};
+use crate::Warning;
 use crate::material;
 use kerosene_map::{Mesh, TextureAxis, WalkmapRule, polygon_normal};
 use kerosene_math::{Aabb, Plane, Vec3, Winding, snap_normal};
@@ -88,7 +88,7 @@ impl Shape {
     ) -> Option<Shape> {
         let mut warn = |message: String| {
             warnings.push(Warning {
-                brush_id: mesh.id,
+                id: mesh.id,
                 message,
             })
         };
@@ -142,13 +142,13 @@ impl Shape {
         }
 
         let contents = material::contents_for_classname(placing.classname).unwrap_or_else(|| {
-            resolve_contents_of(mesh.faces.iter().map(|f| {
+            material::resolve_contents_of(mesh.faces.iter().map(|f| {
                 let flags = material::flags_for(&f.material);
                 (flags.contents, material::is_known_tool(&f.material))
             }))
-        }) & !contents::DETAIL;
+        });
         if contents == contents::EMPTY && looks.iter().all(|l| !l.drawn) {
-            // A hint, a skip: nothing to see and nothing to touch.
+            // A hint, left from when maps had them: nothing to see and nothing to touch.
             return None;
         }
 

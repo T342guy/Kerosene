@@ -14,23 +14,13 @@
 
 use crate::{Aabb, Angles, Mat3, Mat4, Vec3};
 
-/// A rigid placement: a displacement, a turn, and the point turned about.
-///
-/// The pivot is not decoration. Brush models are compiled in world
-/// coordinates and their `origin` is a *displacement* from where they were
-/// built -- zero for a door that has not opened. Turning such a model about
-/// its origin would swing it around the world origin rather than spinning it
-/// where it stands, so the point to turn about has to be stated separately.
-/// Source solves the same problem with an `origin` brush; this is the same
-/// answer without the extra brush.
+/// A rigid placement: where something is, and how it is turned about there.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pose {
     /// Where the body is.
     pub origin: Vec3,
     /// How it is turned.
     pub angles: Angles,
-    /// The point, in the body's own space, that the angles turn about.
-    pub pivot: Vec3,
 }
 
 impl Pose {
@@ -38,25 +28,11 @@ impl Pose {
     pub const IDENTITY: Pose = Pose {
         origin: Vec3::ZERO,
         angles: Angles::ZERO,
-        pivot: Vec3::ZERO,
     };
 
-    /// A pose turning about its own origin -- what a point entity wants.
+    /// A place and a turn.
     pub const fn new(origin: Vec3, angles: Angles) -> Pose {
-        Pose {
-            origin,
-            angles,
-            pivot: Vec3::ZERO,
-        }
-    }
-
-    /// A pose turning about a stated point -- what a brush model wants.
-    pub const fn about(origin: Vec3, angles: Angles, pivot: Vec3) -> Pose {
-        Pose {
-            origin,
-            angles,
-            pivot,
-        }
+        Pose { origin, angles }
     }
 
     /// A pose that only moves.
@@ -64,7 +40,6 @@ impl Pose {
         Pose {
             origin,
             angles: Angles::ZERO,
-            pivot: Vec3::ZERO,
         }
     }
 
@@ -84,15 +59,13 @@ impl Pose {
 
     /// The full transform, for a shader that wants one matrix.
     pub fn to_mat4(&self) -> Mat4 {
-        Mat4::from_translation(self.origin + self.pivot)
-            * Mat4::from_mat3(self.rotation())
-            * Mat4::from_translation(-self.pivot)
+        Mat4::from_translation(self.origin) * Mat4::from_mat3(self.rotation())
     }
 
     /// A point in the body's own space, placed into the world.
     pub fn to_world(&self, local: Vec3) -> Vec3 {
         if self.is_rotated() {
-            self.rotation() * (local - self.pivot) + self.pivot + self.origin
+            self.rotation() * local + self.origin
         } else {
             local + self.origin
         }
@@ -105,7 +78,7 @@ impl Pose {
     /// direction does.
     pub fn to_local(&self, world: Vec3) -> Vec3 {
         if self.is_rotated() {
-            self.rotation().transpose() * (world - self.origin - self.pivot) + self.pivot
+            self.rotation().transpose() * (world - self.origin)
         } else {
             world - self.origin
         }

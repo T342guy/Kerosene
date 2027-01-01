@@ -2,16 +2,13 @@
 //! Meshes: world geometry stored as vertices and faces rather than planes.
 //!
 //! A brush is the intersection of half-spaces, which makes it convex, sealed
-//! and exact -- everything the BSP needs -- and makes an arch, a pipe or a
-//! sloped rock a pile of fiddly wedges. A mesh is the other trade, and it is
+//! and exact, and makes an arch, a pipe or a sloped rock a pile of fiddly
+//! wedges. A mesh is the other trade, and it is
 //! the one Source 2's Hammer made for everything: a list of points and the
 //! polygons between them, any shape, open or closed, concave if it likes.
 //!
-//! Kerosene keeps both. Brushes stay the *structure* -- they seal the map,
-//! cut the tree and decide what can see what -- and meshes are *detail*, like
-//! `detail`: Cleave draws them, lights them and collides with them, but
-//! never splits the tree on them and never lets them block visibility. Block
-//! a room out in brushes; dress it in meshes.
+//! The compiler makes no difference between them: both are drawn, lit and
+//! collided with as what they are, and both hide what is behind them.
 //!
 //! ```text
 //! mesh

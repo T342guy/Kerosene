@@ -271,7 +271,7 @@ fn play(level: &Level) -> Result<Value> {
 /// many a millisecond each.
 fn traces(engine: &Engine) -> Result<(f64, f64)> {
     let level = engine.level().context("the level is loaded")?;
-    let world = LevelCollision::new(&level.bsp, &engine.entities);
+    let world = LevelCollision::new(&level.world, &engine.entities);
     let around: Vec<Vec3> = engine.entities.iter().map(|e| e.origin).collect();
     let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
     let moves: Vec<(Vec3, Vec3)> = (0..TRACES)
@@ -281,7 +281,7 @@ fn traces(engine: &Engine) -> Result<(f64, f64)> {
         })
         .collect();
     let (mins, maxs) = (Vec3::new(-16.0, -16.0, 0.0), Vec3::new(16.0, 16.0, 72.0));
-    let mask = kerosene_bsp::contents::MASK_PLAYER_SOLID;
+    let mask = kerosene_world::contents::MASK_PLAYER_SOLID;
 
     let rate = |reach: f32, mins: Vec3, maxs: Vec3| {
         let mut hits = 0;

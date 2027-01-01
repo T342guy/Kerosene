@@ -7,13 +7,13 @@
 //! ([`rooms`](crate::rooms)).
 
 use crate::materials::Absorption;
-use crate::overrides::Override;
-use crate::probe::{self, LeafAcoustics, MASK, Met, Options, Skipped};
+use crate::overrides::{self, Override};
+use crate::probe::{self, Heard, MASK, Met, Options, Skipped};
 use crate::rng::Pcg32;
-use crate::rooms::Adjacency;
+use crate::rooms::{self, Adjacency, Tolerance};
 use crate::{Progress, Report};
 use kerosene_math::{Aabb, Vec3};
-use kerosene_world::{Acoustics, World, contents, surf};
+use kerosene_world::{Acoustics, World, contents, room_flags, surf};
 use rayon::prelude::*;
 
 /// Work out what each part of a scene sounds like.
@@ -25,7 +25,7 @@ pub fn compute(world: &World, absorption: &Absorption, options: &Options) -> (Ac
     }
 
     let progress = Progress::new("probing", clusters.len());
-    let mut heard: Vec<Result<LeafAcoustics, Skipped>> = (0..clusters.len())
+    let mut heard: Vec<Result<Heard, Skipped>> = (0..clusters.len())
         .into_par_iter()
         .map(|i| {
             let result = hear(world, i, &open[i], absorption, options);
@@ -39,14 +39,34 @@ pub fn compute(world: &World, absorption: &Absorption, options: &Options) -> (Ac
         .map(|c| Aabb::new(c.mins.into(), c.maxs.into()))
         .collect();
     let volumes: Vec<f32> = clusters.iter().map(|c| c.volume).collect();
-    crate::gather(
-        &mut heard,
+    let adjacency = Adjacency::from_links(&world.cells.links, &bounds);
+    let inherited = rooms::inherit(&mut heard, &adjacency);
+    let mut acoustics = rooms::cluster(&heard, &bounds, &volumes, &adjacency, Tolerance::DEFAULT);
+    let overridden = overrides::apply(
+        &mut acoustics,
         &bounds,
-        &volumes,
-        &Adjacency::from_links(&world.cells.links),
         &Override::all(world.entities_kv()),
         |p| world.cluster_at(p).map(usize::from),
-    )
+    );
+
+    let with = |flag: u32| acoustics.rooms.iter().filter(|r| r.has(flag)).count();
+    let mut mids: Vec<f32> = acoustics.rooms.iter().map(|r| r.rt60[1]).collect();
+    mids.sort_by(f32::total_cmp);
+    let mid = |i: usize| mids.get(i).copied().unwrap_or_default();
+    let report = Report {
+        clusters: heard.len(),
+        probed: heard.iter().flatten().filter(|h| !h.inherited).count(),
+        inherited,
+        unplaced: heard.iter().filter(|h| h.is_err()).count(),
+        rooms: acoustics.rooms.len(),
+        outdoor_rooms: with(room_flags::OUTDOOR),
+        water_rooms: with(room_flags::WATER),
+        overridden_rooms: overridden,
+        rt60_min: mid(0),
+        rt60_median: mid(mids.len() / 2),
+        rt60_max: mid(mids.len().saturating_sub(1)),
+    };
+    (acoustics, report)
 }
 
 /// What it sounds like in one cluster, whose open voxels these are.
@@ -56,7 +76,7 @@ fn hear(
     open: &[Vec3],
     absorption: &Absorption,
     options: &Options,
-) -> Result<LeafAcoustics, Skipped> {
+) -> Result<Heard, Skipped> {
     let cluster = &world.cells.clusters[index];
     let size = Vec3::from(cluster.maxs) - Vec3::from(cluster.mins);
     if open.is_empty() || size.length() < probe::TINY {

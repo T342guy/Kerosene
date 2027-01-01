@@ -268,9 +268,7 @@ mod tests {
             map.add_entity("info_player_start")
                 .set("origin", format!("{x} 256 20"));
         }
-        cleave::scene::compile(&map, &Default::default())
-            .unwrap()
-            .world
+        cleave::compile(&map, &Default::default()).unwrap().world
     }
 
     #[test]

@@ -11,17 +11,15 @@
 //! compile got slower" is a question level designers ask, and the only useful
 //! answer names a stage.
 
-pub mod charts;
-pub mod faces;
-pub mod hidden;
-pub mod shape;
-pub mod space;
-
-use crate::brush::Warning;
-use charts::{Group, Page};
-use faces::Fragment;
+use crate::Warning;
+use crate::charts::{self, Group, Page};
+use crate::faces::{self, Fragment};
+use crate::hidden;
+use crate::sections::SectionTable;
+use crate::shape::{Placing, Shape};
+use crate::space::{Facing, Space};
 use kerosene_kv::KeyValues;
-use kerosene_map::{Entity, Map, Mesh, Solid, WalkmapRule};
+use kerosene_map::{Entity, Map, Mesh, WalkmapRule};
 use kerosene_math::{Aabb, Vec3, Winding};
 use kerosene_walk::{WalkFace, Walkmap};
 use kerosene_world::{
@@ -29,8 +27,6 @@ use kerosene_world::{
     contents, surf,
 };
 use rayon::prelude::*;
-use shape::{Placing, Shape};
-use space::{Facing, Space};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -156,7 +152,7 @@ pub fn compile(map: &Map, options: &Options) -> Result<Output, Error> {
     let space = Space::measure(&world, around, &entities);
     for p in &space.buried {
         warnings.push(Warning {
-            brush_id: 0,
+            id: 0,
             message: format!("an entity at {} {} {} is inside something", p.x, p.y, p.z),
         });
     }
@@ -210,7 +206,7 @@ pub fn compile(map: &Map, options: &Options) -> Result<Output, Error> {
         if drawn && !known {
             let (w, h) = UNKNOWN_TEXTURE.size;
             warnings.push(Warning {
-                brush_id: 0,
+                id: 0,
                 message: format!(
                     "material '{}' has no compiled texture; its faces are scaled as if it were {w}x{h}",
                     material.name
@@ -253,7 +249,7 @@ fn gather(
     options: &Options,
     warnings: &mut Vec<Warning>,
 ) -> (Vec<Shape>, Vec<usize>) {
-    let mut sections = crate::sections::SectionTable::of(map);
+    let mut sections = SectionTable::of(map);
     let mut shapes: Vec<Shape> = Vec::new();
     let mut owners: Vec<usize> = Vec::new();
 
@@ -282,13 +278,13 @@ fn gather(
         for mesh in meshes {
             if mesh.faces.is_empty() {
                 warnings.push(Warning {
-                    brush_id: mesh.id,
+                    id: mesh.id,
                     message: "encloses no volume and was dropped".into(),
                 });
                 continue;
             }
             let section = match slot {
-                0 => sections.assign(&stand_in(&mesh), warnings),
+                0 => sections.assign(&mesh, warnings),
                 _ => 0,
             };
             let placing = Placing {
@@ -348,21 +344,6 @@ fn is_glass(mesh: &Mesh, options: &Options) -> bool {
         })
 }
 
-/// A mesh as the solid the section rules are written for.
-fn stand_in(mesh: &Mesh) -> Solid {
-    let b = mesh.bounds();
-    let mut solid = Solid::cube(
-        Aabb::new(b.min - Vec3::ONE, b.max + Vec3::ONE),
-        "tools/nodraw",
-    );
-    solid.id = mesh.id;
-    solid.editor = mesh.editor.clone();
-    if let Some(section) = mesh.get("section") {
-        solid.set("section", section);
-    }
-    solid
-}
-
 fn intern(world: &mut World, options: &Options, name: &str) -> u32 {
     if let Some(i) = world.materials.iter().position(|m| m.name == name) {
         return i as u32;
@@ -371,11 +352,15 @@ fn intern(world: &mut World, options: &Options, name: &str) -> u32 {
         .textures
         .get(&name.to_ascii_lowercase())
         .unwrap_or(&UNKNOWN_TEXTURE);
+    let mut flags = crate::material::flags_for(name).surface;
+    if texture.see_through {
+        flags |= surf::TRANS;
+    }
     world.materials.push(Material {
         name: name.to_string(),
         size: texture.size,
         reflectivity: texture.reflectivity,
-        flags: crate::material::flags_for(name).surface,
+        flags,
     });
     world.materials.len() as u32 - 1
 }
@@ -563,6 +548,11 @@ fn emit(
 
     // Streamed sections first and the one that is always there last, so that
     // a section's triangles and a model's chunks are both one run of theirs.
+    let glass: Vec<bool> = world
+        .materials
+        .iter()
+        .map(|m| m.flags & surf::TRANS != 0)
+        .collect();
     let key = |g: &Group| {
         let first = &fragments[g.fragments[0] as usize];
         let shape = &shapes[first.shape as usize];
@@ -580,7 +570,12 @@ fn emit(
         let section = u32::from(shape.section);
         let order = if section == 0 { u32::MAX } else { section };
         let bucket = if shape.slot == 0 { bucket(middle) } else { 0 };
-        (order, shape.slot as u32, material, page, bucket)
+        // Glass is drawn farthest first, which takes a pane at a time.
+        let pane = match glass[material as usize] {
+            true => g.fragments[0] + 1,
+            false => 0,
+        };
+        (order, shape.slot as u32, material, page, bucket, pane)
     };
     groups.sort_by_cached_key(|g| (key(g), g.fragments[0]));
 
@@ -599,7 +594,7 @@ fn emit(
     };
     for group in &groups {
         let this = key(group);
-        let (_, slot, material, page, _) = this;
+        let (_, slot, material, page, ..) = this;
         let section =
             u32::from(shapes[fragments[group.fragments[0] as usize].shape as usize].section);
         if last != Some(this) {

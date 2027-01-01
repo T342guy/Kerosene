@@ -19,7 +19,7 @@ pub const CLASSNAME: &str = "env_acoustic_override";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Override {
     pub origin: Vec3,
-    /// Reaches every room with a leaf within this of the origin. Zero is
+    /// Reaches every room with a cluster within this of the origin. Zero is
     /// the room the origin is in and nothing more.
     pub radius: f32,
     /// Seconds per band; `None` keeps the measured figure.
@@ -71,14 +71,14 @@ impl Override {
         match entities {
             Ok(kv) => kv.blocks("entity").filter_map(Override::parse).collect(),
             Err(e) => {
-                log::warn!("resonance: entity lump did not parse ({e}); no overrides");
+                log::warn!("resonance: the entities did not parse ({e}); no overrides");
                 Vec::new()
             }
         }
     }
 }
 
-/// Apply every override. `place` is the leaf or cluster a point is in, if it
+/// Apply every override. `place` is the cluster a point is in, if it
 /// is in one. Returns how many rooms were changed.
 pub fn apply(
     acoustics: &mut Acoustics,
@@ -89,15 +89,15 @@ pub fn apply(
     let mut changed = 0;
     for o in overrides {
         let mut rooms: Vec<u16> = Vec::new();
-        let here = place(o.origin).and_then(|leaf| acoustics.room_of_leaf(leaf));
+        let here = place(o.origin).and_then(|cluster| acoustics.room_of_cluster(cluster));
         if let Some((room, _)) = here {
             rooms.push(room);
         }
         if o.radius > 0.0 {
-            for (leaf, &room) in acoustics.leaf_room.iter().enumerate() {
+            for (cluster, &room) in acoustics.cluster_room.iter().enumerate() {
                 if room != NO_ROOM
                     && !rooms.contains(&room)
-                    && sphere_touches(bounds[leaf], o.origin, o.radius)
+                    && sphere_touches(bounds[cluster], o.origin, o.radius)
                 {
                     rooms.push(room);
                 }

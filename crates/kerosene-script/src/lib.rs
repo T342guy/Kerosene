@@ -9,7 +9,7 @@
 //! engine in this lineage grew a script VM.
 //!
 //! This is that layer. It is deliberately *not* a second way to write the
-//! engine: a script cannot allocate an entity slot, walk the BSP tree, or
+//! engine: a script cannot allocate an entity slot, change the level, or
 //! touch the renderer. It reads a snapshot of the world and returns a list of
 //! things it would like done.
 //!

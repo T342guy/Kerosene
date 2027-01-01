@@ -19,7 +19,7 @@ impl GpuProbes {
     pub fn upload(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        cubemaps: Option<&kerosene_bsp::Cubemaps>,
+        cubemaps: Option<&kerosene_world::Cubemaps>,
     ) -> GpuProbes {
         let chain = ProbeChain::build(cubemaps);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -32,7 +32,7 @@ impl GpuProbes {
             mip_level_count: chain.levels.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: ATLAS_FORMAT,
+            format: LIGHT_FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });

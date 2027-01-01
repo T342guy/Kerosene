@@ -8,8 +8,7 @@ use super::*;
 ///
 /// [`crate::decals`] cuts the geometry; this keeps it in one vertex buffer,
 /// re-uploaded only when the set of decals changes, and draws it per
-/// section -- each section has its own lightmap atlas, and a decal's
-/// lightmap coordinates are the section's it was cut from.
+/// section, each piece lit by the lightmap page of what it was cut from.
 pub struct GpuDecals {
     pub(super) neutrals: NeutralMaps,
     pub(super) fallback_view: wgpu::TextureView,
@@ -18,16 +17,27 @@ pub struct GpuDecals {
     /// Materials that would not load, reported once each.
     pub missing: Vec<String>,
     pub(super) vertices: Option<(wgpu::Buffer, u64)>,
-    /// `(section, material, first vertex, vertex count)`.
-    pub(super) draws: Vec<(usize, String, u32, u32)>,
+    pub(super) draws: Vec<Draw>,
     pub(super) revision: Option<u64>,
 }
 
-/// One decal to draw: its section, material and cut geometry.
+/// Decals drawn together.
+#[derive(PartialEq)]
+pub(super) struct Draw {
+    section: usize,
+    page: u32,
+    material: String,
+    vertices: std::ops::Range<u32>,
+}
+
+/// One piece of a decal to draw: what it lies on, its material and its cut
+/// geometry.
 pub struct DecalDraw<'a> {
     pub section: usize,
+    /// The lightmap page it is lit by.
+    pub page: u32,
     pub material: &'a str,
-    pub vertices: &'a [WorldVertex],
+    pub vertices: &'a [Vertex],
 }
 
 impl GpuDecals {
@@ -61,7 +71,7 @@ impl GpuDecals {
         }
         self.revision = Some(revision);
         self.draws.clear();
-        let mut vertices: Vec<WorldVertex> = Vec::new();
+        let mut vertices: Vec<Vertex> = Vec::new();
         for decal in decals {
             if decal.vertices.is_empty() {
                 continue;
@@ -81,27 +91,29 @@ impl GpuDecals {
                 );
                 self.materials.insert(decal.material.to_string(), entry);
             }
-            // Adjacent decals of one material in one section draw together.
             let first = vertices.len() as u32;
-            let count = decal.vertices.len() as u32;
             vertices.extend_from_slice(decal.vertices);
+            let draw = Draw {
+                section: decal.section,
+                page: decal.page,
+                material: decal.material.to_string(),
+                vertices: first..vertices.len() as u32,
+            };
+            // Neighbours that differ only in where they are draw together.
             match self.draws.last_mut() {
-                Some((section, material, start, n))
-                    if *section == decal.section
-                        && material == decal.material
-                        && *start + *n == first =>
+                Some(last)
+                    if (last.section, last.page) == (draw.section, draw.page)
+                        && last.material == draw.material =>
                 {
-                    *n += count;
+                    last.vertices.end = draw.vertices.end;
                 }
-                _ => self
-                    .draws
-                    .push((decal.section, decal.material.to_string(), first, count)),
+                _ => self.draws.push(draw),
             }
         }
         if vertices.is_empty() {
             return;
         }
-        let bytes = (vertices.len() * std::mem::size_of::<WorldVertex>()) as u64;
+        let bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
         if self.vertices.as_ref().is_none_or(|(_, cap)| *cap < bytes) {
             let capacity = bytes.next_power_of_two();
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -122,7 +134,7 @@ impl GpuDecals {
         &self,
         renderer: &Renderer,
         pass: &mut wgpu::RenderPass<'_>,
-        frame_bind_group: &wgpu::BindGroup,
+        resources: &MapResources,
         section: usize,
     ) -> FrameStats {
         let mut stats = FrameStats::default();
@@ -133,24 +145,21 @@ impl GpuDecals {
             return stats;
         };
         let mut bound = false;
-        for (s, material, first, count) in &self.draws {
-            if *s != section {
-                continue;
-            }
-            let Some((group, _)) = self.materials.get(material) else {
+        for draw in self.draws.iter().filter(|d| d.section == section) {
+            let Some((material, _)) = self.materials.get(&draw.material) else {
                 continue;
             };
             if !bound {
                 pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, frame_bind_group, &[]);
                 pass.set_bind_group(2, &renderer.models.bind_group, &[renderer.models.offset(0)]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 bound = true;
             }
-            pass.set_bind_group(1, group, &[]);
-            pass.draw(*first..*first + *count, 0..1);
+            pass.set_bind_group(0, resources.lit_by(draw.page), &[]);
+            pass.set_bind_group(1, material, &[]);
+            pass.draw(draw.vertices.clone(), 0..1);
             stats.draw_calls += 1;
-            stats.triangles += (*count / 3) as usize;
+            stats.triangles += draw.vertices.len() / 3;
         }
         stats
     }

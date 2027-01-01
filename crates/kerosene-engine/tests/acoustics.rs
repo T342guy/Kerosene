@@ -7,14 +7,14 @@
 
 mod common;
 
-use cleave::{CompileOptions, compile};
+use cleave::{Options, compile};
 use kerosene_audio::{ReverbParams, SoundParams};
-use kerosene_bsp::{Bsp, VisBuilder};
 use kerosene_engine::acoustics::{self, Reach};
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
 use kerosene_map::{Entity, Map, Solid};
 use kerosene_math::{Aabb, Angles, Vec3};
+use kerosene_world::World;
 
 const WALL: f32 = 16.0;
 const TICK: f32 = 1.0 / 64.0;
@@ -122,39 +122,27 @@ fn hall_and_closet() -> Map {
 }
 
 /// Cleave, Umbra and Resonance, in memory.
-fn compiled() -> Bsp {
-    let out = compile(&hall_and_closet(), &CompileOptions::default()).expect("should compile");
-    assert!(out.leak.is_none(), "the test map leaks");
-    let mut bsp = Bsp::from_bytes(&out.bsp.to_bytes(), "test.kbsp").unwrap();
+fn compiled() -> World {
+    let out = compile(&hall_and_closet(), &Options::default()).expect("should compile");
+    let mut level = out.world;
+    level.visibility = umbra::sight::look(&level).encode();
 
-    let graph = umbra::prt::PortalGraph::parse(&out.prt).unwrap();
-    let vis = umbra::flow::compute(&graph, false);
-    let mut builder = VisBuilder::new(graph.clusters);
-    for (from, visible) in vis.cluster_vis.iter().enumerate() {
-        for to in visible.iter_set() {
-            builder.set_visible(from, to);
-        }
-    }
-    builder.derive_pas();
-    bsp.visibility = builder.build();
-
-    let absorption = resonance::Absorption::build(&bsp, |name| {
+    let absorption = resonance::Absorption::build(&level, |name| {
         let family = name.split('/').next().unwrap_or(name);
         Some(kerosene_asset::AcousticProfile::of(
             &kerosene_asset::SurfaceProperty::parse(family),
         ))
     });
-    let (acoustics, _) =
-        resonance::compute(&bsp, Some(&graph), &absorption, &resonance::Options::FAST);
-    bsp.acoustics = Some(acoustics);
-    Bsp::from_bytes(&bsp.to_bytes(), "test.kbsp").expect("acoustics should round-trip")
+    let (acoustics, _) = resonance::compute(&level, &absorption, &resonance::Options::FAST);
+    level.acoustics = Some(acoustics);
+    World::from_bytes(&level.to_bytes()).expect("acoustics should round-trip")
 }
 
 #[test]
 fn the_engine_hears_the_room_the_compiler_wrote() {
-    let bsp = compiled();
-    let hall = acoustics::surroundings(&bsp, HALL.center()).expect("the hall is a room");
-    let closet = acoustics::surroundings(&bsp, CLOSET.center()).expect("the closet is a room");
+    let level = compiled();
+    let hall = acoustics::surroundings(&level, HALL.center()).expect("the hall is a room");
+    let closet = acoustics::surroundings(&level, CLOSET.center()).expect("the closet is a room");
     assert_ne!(hall.room, closet.room);
     assert!(hall.params.enabled && closet.params.enabled);
     assert!(
@@ -167,20 +155,26 @@ fn the_engine_hears_the_room_the_compiler_wrote() {
         hall.blending, None,
         "the middle of the hall is nowhere near a door"
     );
-    assert_eq!(closet.blending, None);
+    // The closet is so small that its middle is only just clear of the door,
+    // give or take the size of a cell.
+    assert!(
+        closet.blending.is_none_or(|(_, t)| t < 0.1),
+        "{:?}",
+        closet.blending
+    );
 }
 
 #[test]
 fn a_doorway_is_a_slide_between_rooms_not_a_switch() {
-    let bsp = compiled();
+    let level = compiled();
     let mid_y = (DOOR_Y.0 + DOOR_Y.1) / 2.0;
     // In the doorway itself, a few units from the closet side of it. The
     // doorway belongs to one room or the other; either way the far side of
     // it is the other room, and standing in it should sound like both.
     let in_doorway = Vec3::new(HALL.max.x + 8.0, mid_y, 48.0);
-    let hall = acoustics::surroundings(&bsp, HALL.center()).unwrap();
-    let closet = acoustics::surroundings(&bsp, CLOSET.center()).unwrap();
-    let here = acoustics::surroundings(&bsp, in_doorway).unwrap();
+    let hall = acoustics::surroundings(&level, HALL.center()).unwrap();
+    let closet = acoustics::surroundings(&level, CLOSET.center()).unwrap();
+    let here = acoustics::surroundings(&level, in_doorway).unwrap();
     assert!(
         here.room == hall.room || here.room == closet.room,
         "a doorway is part of one of the rooms it joins, not a room of its own"
@@ -208,19 +202,17 @@ fn a_doorway_is_a_slide_between_rooms_not_a_switch() {
 
 #[test]
 fn walls_occlude_and_a_sealed_box_is_unreachable() {
-    let bsp = compiled();
+    let level = compiled();
     let eye = Vec3::new(384.0, 192.0, 64.0);
     let basis = Angles::ZERO.vectors();
+    let reach = |eye, source| acoustics::reach(&level, eye, level.cluster_at(eye), &basis, source);
 
     // Same room, nothing between: clear.
-    assert_eq!(
-        acoustics::reach(&bsp, eye, &basis, Vec3::new(600.0, 192.0, 64.0)),
-        Reach::Clear
-    );
+    assert_eq!(reach(eye, Vec3::new(600.0, 192.0, 64.0)), Reach::Clear);
 
     // In the closet, behind the solid part of the wall.
     let behind_wall = Vec3::new(850.0, 140.0, 64.0);
-    match acoustics::reach(&bsp, eye, &basis, behind_wall) {
+    match reach(eye, behind_wall) {
         Reach::Occluded(o) => assert!(o > 0.6, "a wall should mostly block: {o}"),
         other => panic!("a wall should occlude, got {other:?}"),
     }
@@ -229,17 +221,14 @@ fn walls_occlude_and_a_sealed_box_is_unreachable() {
     // side lines are blocked.
     let eye_in_line = Vec3::new(384.0, (DOOR_Y.0 + DOOR_Y.1) / 2.0, 48.0);
     let through_door = Vec3::new(850.0, (DOOR_Y.0 + DOOR_Y.1) / 2.0, 48.0);
-    match acoustics::reach(&bsp, eye_in_line, &basis, through_door) {
+    match reach(eye_in_line, through_door) {
         Reach::Clear => {}
         Reach::Occluded(o) => assert!(o < 0.7, "a doorway should let most through: {o}"),
         Reach::Unreachable => panic!("a doorway is a way through"),
     }
 
     // The sealed box: no way sound could get there.
-    assert_eq!(
-        acoustics::reach(&bsp, eye, &basis, VAULT.center()),
-        Reach::Unreachable
-    );
+    assert_eq!(reach(eye, VAULT.center()), Reach::Unreachable);
 }
 
 /// A steady tone, so level is readable straight off the output.
@@ -251,7 +240,7 @@ fn tone() -> std::sync::Arc<kerosene_audio::Sound> {
     })
 }
 
-fn engine_with(bsp: &Bsp) -> (Engine, std::path::PathBuf) {
+fn engine_with(level: &World) -> (Engine, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!(
         "kerosene-acoustics-{}-{}",
         std::process::id(),
@@ -261,7 +250,7 @@ fn engine_with(bsp: &Bsp) -> (Engine, std::path::PathBuf) {
             .as_nanos()
     ));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    std::fs::write(dir.join("maps/acoustics.kbsp"), bsp.to_bytes()).unwrap();
+    std::fs::write(dir.join("maps/acoustics.kscene_c"), level.to_bytes()).unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
         .load_map("acoustics")
@@ -283,13 +272,13 @@ fn peak(engine: &Engine) -> f32 {
 
 #[test]
 fn the_engine_sets_the_room_and_muffles_what_is_behind_a_wall() {
-    let bsp = compiled();
-    let (mut engine, dir) = engine_with(&bsp);
+    let level = compiled();
+    let (mut engine, dir) = engine_with(&level);
     let input = InputState::default();
     engine.tick(TICK, &input);
 
     // The player spawned in the hall, and the mixer was told so.
-    let hall = acoustics::surroundings(&bsp, HALL.center()).unwrap();
+    let hall = acoustics::surroundings(&level, HALL.center()).unwrap();
     assert_eq!(engine.audio.room, Some(hall.room));
     let told = engine.audio.reverb().expect("a room was set");
     assert!(told.enabled);
@@ -339,8 +328,8 @@ fn the_engine_sets_the_room_and_muffles_what_is_behind_a_wall() {
 
 #[test]
 fn a_forced_preset_wins_over_the_map() {
-    let bsp = compiled();
-    let (mut engine, dir) = engine_with(&bsp);
+    let level = compiled();
+    let (mut engine, dir) = engine_with(&level);
     engine.console.execute("snd_reverb_preset cave");
     engine.tick(TICK, &InputState::default());
     assert_eq!(engine.audio.reverb(), ReverbParams::preset("cave"));

@@ -14,7 +14,7 @@
 //!   [`Angles`]. Pitch is positive *downward*, which is a Quake inheritance
 //!   that Source never corrected and neither do we.
 //!
-//! [`Vec3`] and friends come from `glam`; this crate adds the pieces a BSP
+//! [`Vec3`] and friends come from `glam`; this crate adds the pieces an
 //! engine needs on top: planes, polygon windings with exact clipping, and
 //! axis-aligned bounds.
 
@@ -33,7 +33,7 @@ mod winding;
 
 pub use aabb::Aabb;
 pub use angles::{Angles, Basis, angle_diff, wrap180};
-pub use plane::{Plane, PlaneKind, PlaneSet, PlaneSide};
+pub use plane::{Plane, PlaneKind, PlaneSide};
 pub use pose::Pose;
 pub use rng::Rng;
 pub use winding::Winding;
@@ -64,7 +64,7 @@ pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4, vec2, vec3, vec4};
 /// Geometry outside this is rejected by the compiler rather than silently
 /// producing a broken tree; the value is chosen so that coordinates stay
 /// exactly representable in f32 at the precision the tools assume.
-pub const MAX_MAP_COORD: f32 = 16_384.0;
+pub const MAX_MAP_COORD: f32 = 131_072.0;
 
 /// Diagonal of the world cube -- the length of the longest possible ray.
 pub const MAX_MAP_RANGE: f32 = MAX_MAP_COORD * 3.4641016; // sqrt(3) * 2 * half

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! What movement code needs from the world.
 
-use kerosene_bsp::{Bsp, Trace};
 use kerosene_math::Vec3;
+use kerosene_world::{Trace, World};
 
 /// Everything player movement needs to know about its surroundings.
 ///
-/// A trait rather than a concrete `Bsp` so that movement can be tested against
-/// a hand-made world -- a single floor plane, one step, one ramp -- where the
-/// expected answer is obvious. Testing movement against a compiled map means
-/// debugging the map when a test fails.
+/// A trait rather than a concrete [`World`] so that movement can be tested
+/// against a hand-made one -- a single floor plane, one step, one ramp --
+/// where the expected answer is obvious. Testing movement against a compiled
+/// level means debugging the level when a test fails.
 pub trait CollisionWorld {
     /// Sweep the player's box from `start` to `end`.
     fn trace_hull(&self, start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3, mask: u32) -> Trace;
@@ -18,26 +18,14 @@ pub trait CollisionWorld {
     fn contents_at(&self, point: Vec3) -> u32;
 }
 
-/// The world as a compiled map.
-pub struct BspWorld<'a> {
-    /// The compiled map traced against.
-    pub bsp: &'a Bsp,
-}
-
-impl<'a> BspWorld<'a> {
-    /// The world of a compiled map.
-    pub fn new(bsp: &'a Bsp) -> Self {
-        BspWorld { bsp }
-    }
-}
-
-impl CollisionWorld for BspWorld<'_> {
+/// A compiled level, and nothing that moves about in it.
+impl CollisionWorld for World {
     fn trace_hull(&self, start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3, mask: u32) -> Trace {
-        self.bsp.trace_box(start, end, mins, maxs, mask)
+        self.trace_box(start, end, mins, maxs, mask)
     }
 
     fn contents_at(&self, point: Vec3) -> u32 {
-        self.bsp.point_contents_brushes(point)
+        World::contents_at(self, point)
     }
 }
 
@@ -62,7 +50,8 @@ impl BoxWorld {
 
     /// Add a solid box.
     pub fn solid(mut self, mins: Vec3, maxs: Vec3) -> Self {
-        self.boxes.push((mins, maxs, kerosene_bsp::contents::SOLID));
+        self.boxes
+            .push((mins, maxs, kerosene_world::contents::SOLID));
         self
     }
 
@@ -101,7 +90,7 @@ impl CollisionWorld for BoxWorld {
                 best.plane = Some(kerosene_math::Plane::from_point_normal(Vec3::ZERO, hit.1));
                 best.contents = box_contents;
             }
-            // Starting inside counts as solid, matching the BSP tracer.
+            // Starting inside counts as solid, matching the level's own tracer.
             let inside = (0..3).all(|i| start[i] > expanded_min[i] && start[i] < expanded_max[i]);
             if inside {
                 best.start_solid = true;
@@ -182,7 +171,7 @@ pub fn sweep_point_vs_box(start: Vec3, end: Vec3, min: Vec3, max: Vec3) -> Optio
         return None;
     }
 
-    // Stop a hair short of the surface, matching the BSP tracer, so the next
+    // Stop a hair short of the surface, matching the level's own tracer, so the next
     // tick does not begin inside what was just hit.
     let backed = (enter - kerosene_math::DIST_EPSILON / delta.length().max(1e-6)).max(0.0);
     Some((backed, normal))

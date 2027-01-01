@@ -842,13 +842,7 @@ fn tool_volumes_are_see_through_and_world_materials_are_not() {
     // The whole point: a trigger is a region, not a wall. Drawn opaque it
     // hides the room it is sitting in, which makes a level with triggers in
     // it impossible to work in.
-    for tool in [
-        "tools/trigger",
-        "tools/clip",
-        "tools/hint",
-        "tools/skip",
-        "tools/water",
-    ] {
+    for tool in ["tools/trigger", "tools/clip", "tools/water"] {
         assert!(opacity_for(tool) < 1.0, "{tool} is drawn solid");
     }
     // `nodraw` is a wall nobody sees, not a volume, so it stays solid -- and

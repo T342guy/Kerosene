@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Tool materials: how a material name decides what a brush *means*.
 //!
-//! Source encodes compile-time intent in the texture applied to a face. A
-//! brush textured `tools/toolsclip` blocks players but never renders; one
-//! textured `tools/toolshint` exists only to force a BSP split. Kerosene
+//! Source encodes compile-time intent in the texture applied to a face: a
+//! brush textured `tools/toolsclip` blocks players but never renders. Kerosene
 //! keeps the convention, with shorter names, because it is genuinely good
 //! design: the level designer expresses intent with the same tool they use for
 //! everything else, and it is visible in the 3D view.
@@ -11,7 +10,7 @@
 //! Everything under `tools/` is a tool material. Everything else is ordinary
 //! world geometry that draws and blocks.
 
-use kerosene_bsp::{contents, surf};
+use kerosene_world::{contents, surf};
 
 /// What a material means to the compiler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +19,7 @@ pub struct MaterialFlags {
     pub contents: u32,
     /// Surface flags for faces wearing it.
     pub surface: u32,
-    /// Whether faces with this material survive into the face lump at all.
+    /// Whether faces with this material are ever drawn.
     pub emits_face: bool,
 }
 
@@ -66,13 +65,11 @@ pub fn flags_for(material: &str) -> MaterialFlags {
         // is where sunlight enters the world.
         "skybox" | "sky" => MaterialFlags::new(contents::SOLID, surf::SKY | surf::NOLIGHT, true),
 
-        // Hint forces a BSP split along its plane and then vanishes; skip is
-        // what the hint brush's other five faces wear so they do nothing.
-        // Together they are how a designer hand-tunes visibility.
         // Not solid: you walk into a ladder, and then you climb it.
         "ladder" => MaterialFlags::new(contents::LADDER, surf::NODRAW, false),
-        "hint" => MaterialFlags::new(contents::EMPTY, surf::HINT | surf::NODRAW, false),
-        "skip" => MaterialFlags::new(contents::EMPTY, surf::SKIP | surf::NODRAW, false),
+        // What a designer once tuned visibility with by hand. Nothing needs
+        // it now, and a level that has some is no worse for them.
+        "hint" | "skip" => MaterialFlags::new(contents::EMPTY, surf::NODRAW, false),
 
         // Blocks light during the lighting compile without being solid --
         // for casting a shadow from geometry that is not really there.
@@ -114,8 +111,7 @@ pub fn describe(material: &str) -> &'static str {
         "trigger" => "not solid; touching it fires its entity's outputs",
         "skybox" | "sky" => "draws the sky, and lets the sun's light in",
         "ladder" => "not solid; standing in it lets you climb",
-        "hint" => "forces a BSP split along this face, then vanishes",
-        "skip" => "does nothing at all -- the other faces of a hint brush",
+        "hint" | "skip" => "does nothing any more: visibility needs no hints",
         "blocklight" => "casts a shadow without being solid",
         "grate" => "blocks movement and bullets; you can see through it",
         "water" => "water: swimmable, translucent, unlit",
@@ -137,10 +133,6 @@ pub fn contents_words(contents: u32) -> String {
         (contents::MONSTER_CLIP, "blocks NPCs"),
         (contents::OPAQUE, "blocks light"),
         (contents::SOLID, "solid"),
-        (
-            contents::DETAIL,
-            "detail: it does not seal the map or cut visibility",
-        ),
         (contents::MOVEABLE, "moves"),
         (contents::TRANSLUCENT, "see-through"),
     ] {
@@ -168,7 +160,7 @@ pub fn contents_words(contents: u32) -> String {
 pub fn describe_brush(materials: &[String], classname: Option<&str>) -> String {
     let by_class = classname.and_then(contents_for_classname);
     let contents = by_class.unwrap_or_else(|| {
-        crate::brush::resolve_contents_of(
+        resolve_contents_of(
             materials
                 .iter()
                 .map(|m| (flags_for(m).contents, is_known_tool(m))),
@@ -181,6 +173,35 @@ pub fn describe_brush(materials: &[String], classname: Option<&str>) -> String {
             format!("{words} -- decided by {class}, whatever its faces wear")
         }
         _ => words,
+    }
+}
+
+/// Collapse per-face contents into one value for the whole shape.
+///
+/// A single special face makes the whole of it special: a wall with one clip
+/// face is a clip. Plain solid faces say nothing, which is what stops a clip
+/// with one world-textured side from becoming a wall.
+///
+/// Each face is its contents and whether its material spoke for itself. A
+/// hint face says `EMPTY` and means it; a plain world face says `SOLID` only
+/// because nothing more specific applied. When every face is one of the former
+/// the shape really is empty, and the "nothing said anything, so solid"
+/// fallback must not fire.
+pub fn resolve_contents_of(faces: impl IntoIterator<Item = (u32, bool)>) -> u32 {
+    let mut combined = contents::EMPTY;
+    let mut all_empty = true;
+    let mut any = false;
+    for (face, explicit) in faces {
+        any = true;
+        if face != contents::SOLID {
+            combined |= face;
+        }
+        all_empty &= explicit && face == contents::EMPTY;
+    }
+    match combined {
+        contents::EMPTY if any && all_empty => contents::EMPTY,
+        contents::EMPTY => contents::SOLID,
+        some => some,
     }
 }
 
@@ -212,16 +233,16 @@ pub fn is_known_tool(material: &str) -> bool {
 
 /// Contents implied by an entity's classname, overriding its brushes'.
 ///
-/// A `trigger_multiple` is a trigger whatever its faces are textured with; a
-/// `detail` is detail geometry. This is the same override Source applies,
-/// and it is why a designer does not have to texture every trigger by hand.
+/// A `trigger_multiple` is a trigger whatever its faces are textured with.
+/// This is the same override Source applies, and it is why a designer does not
+/// have to texture every trigger by hand.
 pub fn contents_for_classname(classname: &str) -> Option<u32> {
     let lower = classname.to_lowercase();
     if lower.starts_with("trigger_") {
         return Some(contents::TRIGGER);
     }
     match lower.as_str() {
-        "detail" => Some(contents::SOLID | contents::DETAIL),
+        "detail" => Some(contents::SOLID),
         "water" | "liquid" => Some(contents::WATER | contents::TRANSLUCENT),
         "illusionary" => Some(contents::EMPTY),
         "ladder" => Some(contents::LADDER),
@@ -248,7 +269,7 @@ mod tests {
     fn nodraw_is_solid_but_invisible() {
         let f = flags_for("tools/nodraw");
         assert_eq!(f.contents, contents::SOLID);
-        assert!(!f.emits_face, "nodraw must not reach the face lump");
+        assert!(!f.emits_face, "nodraw must not be drawn");
         assert!(f.surface & surf::NODRAW != 0);
     }
 
@@ -276,6 +297,21 @@ mod tests {
     }
 
     #[test]
+    fn a_shape_all_of_hint_faces_is_empty_not_an_invisible_wall() {
+        let of = |names: &[&str]| {
+            resolve_contents_of(
+                names
+                    .iter()
+                    .map(|n| (flags_for(n).contents, is_known_tool(n))),
+            )
+        };
+        assert_eq!(of(&["tools/hint", "tools/skip"]), contents::EMPTY);
+        // But one ordinary face still makes a wall, as it always did.
+        assert_eq!(of(&["tools/hint", "dev/grid"]), contents::SOLID);
+        assert_eq!(of(&["tools/clip", "dev/grid"]), contents::PLAYER_CLIP);
+    }
+
+    #[test]
     fn hint_and_skip_are_not_solid() {
         for name in ["tools/hint", "tools/skip"] {
             let f = flags_for(name);
@@ -286,8 +322,6 @@ mod tests {
             );
             assert!(!f.emits_face);
         }
-        assert!(flags_for("tools/hint").surface & surf::HINT != 0);
-        assert!(flags_for("tools/skip").surface & surf::SKIP != 0);
     }
 
     #[test]
@@ -314,10 +348,7 @@ mod tests {
 
     #[test]
     fn classnames_override_brush_contents() {
-        assert_eq!(
-            contents_for_classname("detail"),
-            Some(contents::SOLID | contents::DETAIL)
-        );
+        assert_eq!(contents_for_classname("detail"), Some(contents::SOLID));
         assert_eq!(
             contents_for_classname("trigger_multiple"),
             Some(contents::TRIGGER)

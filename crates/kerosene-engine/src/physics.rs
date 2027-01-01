@@ -7,19 +7,22 @@
 //! Box3D (through `PhysicsWorld`) simulates them in native Kerosene units,
 //! so there is no coordinate conversion anywhere in this file.
 //!
-//! The world's own brushes become static convex hulls so props have something
-//! to land on. Each `prop_physics` entity gets one dynamic body, the convex
+//! The level's own solids become static bodies so props have something to land
+//! on. Each `prop_physics` entity gets one dynamic body, the convex
 //! hull of its model, and every tick the body's pose is written back to the
 //! entity so the renderer draws the prop exactly where the simulation put it.
-//! To the player's own movement a prop is the box around it.
+//! To the player's own movement, and to a bullet, it is that same hull.
 
-use kerosene_bsp::Bsp;
 use kerosene_entity::{EntityId, EntityWorld, ModelRole};
 use kerosene_math::{Aabb, Angles, Quat, Vec3};
 use kerosene_physics::rigid::{Body, BodyMaterial, Hull, PhysicsWorld};
 use kerosene_vfs::Vfs;
+use kerosene_world::{Sweep, World};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+mod solid;
+pub(crate) use solid::Solid;
 
 /// What a model is to the simulation.
 struct Shape {
@@ -70,6 +73,33 @@ impl Shape {
         }
     }
 
+    /// Its corners, for a body at this pose.
+    fn corners(&self, position: Vec3, rotation: Quat) -> Vec<Vec3> {
+        match &self.hull {
+            Some(hull) => hull
+                .corners()
+                .iter()
+                .map(|&corner| position + rotation * corner)
+                .collect(),
+            None => box_corners(self.half_extent, position, rotation).to_vec(),
+        }
+    }
+
+    /// Its edges, as pairs of corners, for a body at this pose.
+    fn edges(&self, position: Vec3, rotation: Quat) -> Vec<(Vec3, Vec3)> {
+        match &self.hull {
+            Some(hull) => hull
+                .edges()
+                .iter()
+                .map(|(a, b)| (position + rotation * *a, position + rotation * *b))
+                .collect(),
+            None => {
+                let corners = box_corners(self.half_extent, position, rotation);
+                Aabb::EDGES.map(|(a, b)| (corners[a], corners[b])).to_vec()
+            }
+        }
+    }
+
     /// The space it takes up, in cubic units.
     fn volume(&self) -> f32 {
         match &self.hull {
@@ -104,8 +134,6 @@ struct Mover {
     /// Whose bodies these are: they go when it does.
     entity: EntityId,
     bodies: Vec<Body>,
-    /// The point the entity's angles turn about, in its own space.
-    pivot: Vec3,
     /// Where the bodies were last put, so one standing still is left alone.
     placed: (Vec3, Angles),
 }
@@ -119,14 +147,14 @@ struct Mover {
 pub struct PhysicsProps {
     pub rigid: PhysicsWorld,
     props: BTreeMap<EntityId, PropBody>,
-    /// `prop_static`s: a static box each, from its model's bounds, and that
-    /// box in world space for the player's hull to sweep against.
-    statics: BTreeMap<EntityId, (Body, Aabb)>,
-    /// Solid brush entities, by BSP model index.
+    /// `prop_static`s: a body each, and the same again for the player to walk
+    /// into.
+    statics: BTreeMap<EntityId, (Body, Solid)>,
+    /// Solid brush entities, by model index.
     movers: BTreeMap<usize, Mover>,
     /// Static world body count, for reporting.
     static_bodies: usize,
-    /// The static hulls of each streamed section, present while the
+    /// The static bodies of each streamed section, present while the
     /// section is resident. Section 0 is the world and is always here.
     section_bodies: Vec<Vec<Body>>,
     /// The player, as the simulation sees them.
@@ -176,7 +204,7 @@ impl PhysicsProps {
         self.previous.get(&id).copied()
     }
 
-    /// Add the static world's solid brushes as convex hulls.
+    /// Add the level's solids.
     ///
     /// Every solid brush entity (a door, a `breakable`, a `detail`, a game's
     /// own class) gets static bodies of its own, kept at its pose and gone
@@ -184,13 +212,13 @@ impl PhysicsProps {
     /// through, and so does a window once it is broken. Triggers, water,
     /// ladders and the player/monster clip volumes are solid only to specific
     /// actors and are skipped entirely.
-    pub fn build_static_world(&mut self, bsp: &Bsp, entities: &EntityWorld) {
+    pub fn build_static_world(&mut self, world: &World, entities: &EntityWorld) {
         self.static_bodies = 0;
-        self.section_bodies = vec![Vec::new(); bsp.section_count()];
-        self.add_section_hulls(bsp, 0);
+        self.section_bodies = vec![Vec::new(); world.section_count()];
+        self.add_section_solids(world, 0);
 
-        // Brush entities. Each gets a static hull (or several, for a door
-        // built from multiple brushes) placed at its current pose, and
+        // Brush entities. Each gets a static body (or several, for a door
+        // built from several shapes) placed at its current pose, and
         // `sync_and_step` moves the bodies when the entity moves.
         for entity in entities.iter() {
             let Some(model) = entity.brush_model else {
@@ -200,14 +228,13 @@ impl PhysicsProps {
                 continue;
             }
 
-            if let Some((bodies, pivot)) =
-                self.rigid
-                    .add_mover(bsp, model, entity.origin, entity.angles)
-            {
+            let bodies = self
+                .rigid
+                .add_mover(world, model, entity.origin, entity.angles);
+            if !bodies.is_empty() {
                 let mover = Mover {
                     entity: entity.id,
                     bodies,
-                    pivot,
                     placed: (entity.origin, entity.angles),
                 };
                 self.movers.insert(model, mover);
@@ -215,16 +242,16 @@ impl PhysicsProps {
         }
     }
 
-    /// The static hulls of one section.
-    fn add_section_hulls(&mut self, bsp: &Bsp, section: usize) {
-        let bodies = self.rigid.add_world_section(bsp, section);
+    /// The static bodies of one section.
+    fn add_section_solids(&mut self, world: &World, section: usize) {
+        let bodies = self.rigid.add_world_section(world, section);
         self.static_bodies += bodies.len();
         if let Some(slot) = self.section_bodies.get_mut(section) {
             *slot = bodies;
         }
     }
 
-    fn remove_section_hulls(&mut self, section: usize) {
+    fn remove_section_solids(&mut self, section: usize) {
         let Some(bodies) = self.section_bodies.get_mut(section) else {
             return;
         };
@@ -234,20 +261,21 @@ impl PhysicsProps {
         }
     }
 
-    /// Bring the section hulls in step with what is resident: hulls for a
+    /// Bring the sections' bodies in step with what is resident: some for a
     /// section the moment it is wanted, since a prop may be about to land
     /// on it, and none once it is unloaded.
-    pub fn sync_sections(&mut self, bsp: &Bsp, streaming: &crate::streaming::Streaming) {
-        if self.section_bodies.len() != bsp.section_count() {
-            self.section_bodies.resize(bsp.section_count(), Vec::new());
+    pub fn sync_sections(&mut self, world: &World, streaming: &crate::streaming::Streaming) {
+        if self.section_bodies.len() != world.section_count() {
+            self.section_bodies
+                .resize(world.section_count(), Vec::new());
         }
-        for section in 1..bsp.section_count() {
+        for section in 1..world.section_count() {
             let has = !self.section_bodies[section].is_empty();
             let wants = streaming.is_resident(section);
             if wants && !has {
-                self.add_section_hulls(bsp, section);
+                self.add_section_solids(world, section);
             } else if !wants && has {
-                self.remove_section_hulls(section);
+                self.remove_section_solids(section);
             }
         }
     }
@@ -346,8 +374,8 @@ impl PhysicsProps {
                     .rigid
                     .add_static_box(shape.half_extent, position, rotation),
             };
-            let world = Aabb::from_points(&box_corners(shape.half_extent, position, rotation));
-            self.statics.insert(id, (body, world));
+            let solid = Solid::new(shape, position, rotation);
+            self.statics.insert(id, (body, solid));
         }
         self.previous.retain(|id, _| self.props.contains_key(id));
 
@@ -370,9 +398,8 @@ impl PhysicsProps {
             }
             mover.placed = pose;
             let rotation = Quat::from_mat3(&entity.angles.to_mat3());
-            let position = entity.origin + mover.pivot;
             for &body in &mover.bodies {
-                self.rigid.set_body_transform(body, position, rotation);
+                self.rigid.set_body_transform(body, entity.origin, rotation);
             }
         }
 
@@ -517,7 +544,7 @@ impl PhysicsProps {
         self.props.len()
     }
 
-    /// Number of static world hulls added at map load.
+    /// Number of static bodies the level's own solids are.
     pub fn static_body_count(&self) -> usize {
         self.static_bodies
     }
@@ -570,18 +597,17 @@ impl PhysicsProps {
         self.props.get(&id).map(|p| p.body)
     }
 
-    /// World-space axis-aligned boxes of every prop, for player collision.
-    ///
-    /// A prop can be rotated, so each returned box is the axis-aligned bounds
-    /// of its oriented collision box -- a good enough approximation for the
-    /// player's hull trace, and exactly what the debug overlay draws.
-    pub fn prop_aabbs(&self) -> Vec<Aabb> {
-        let mut out = Vec::with_capacity(self.props.len() + self.statics.len());
-        for prop in self.props.values() {
-            out.push(prop_aabb(&self.rigid, prop));
-        }
-        out.extend(self.statics.values().map(|(_, aabb)| *aabb));
-        out
+    /// The props that move, as things to walk into, where they are now.
+    pub(crate) fn solids(&self) -> Vec<Solid> {
+        self.props
+            .values()
+            .map(|prop| prop_solid(&self.rigid, prop))
+            .collect()
+    }
+
+    /// And those that do not.
+    pub(crate) fn static_solids(&self) -> impl Iterator<Item = &Solid> {
+        self.statics.values().map(|(_, solid)| solid)
     }
 
     /// World-space boxes of the moving props, with whose each is: what a
@@ -634,12 +660,7 @@ impl PhysicsProps {
 
     /// The nearest prop body -- physics, static or animated -- a box swept
     /// from `start` to `end` hits: its entity, the fraction of the way, and
-    /// the face's normal.
-    ///
-    /// Each body is taken as the world box around it, which is exact for
-    /// statics and for a prop at rest square to the world, and a little
-    /// generous for one lying turned. The hull is folded into the box
-    /// (Minkowski), so a point ray and a player-sized sweep are one test.
+    /// the face's normal. One that starts inside a prop does not meet it.
     pub fn trace_bodies(
         &self,
         start: Vec3,
@@ -647,18 +668,28 @@ impl PhysicsProps {
         mins: Vec3,
         maxs: Vec3,
     ) -> Option<(f32, EntityId, Vec3)> {
+        let sweep = Sweep {
+            start,
+            end,
+            mins,
+            maxs,
+            mask: u32::MAX,
+        };
         let props = self
             .props
             .iter()
-            .map(|(&id, prop)| (id, prop_aabb(&self.rigid, prop)));
-        let statics = self.statics.iter().map(|(&id, (_, aabb))| (id, *aabb));
+            .map(|(&id, prop)| (id, prop_solid(&self.rigid, prop).trace(&sweep)));
+        let statics = self
+            .statics
+            .iter()
+            .map(|(&id, (_, solid))| (id, solid.trace(&sweep)));
         let mut best: Option<(f32, EntityId, Vec3)> = None;
-        for (id, aabb) in props.chain(statics) {
-            let (min, max) = (aabb.min - maxs, aabb.max - mins);
-            if let Some((t, normal)) = kerosene_physics::sweep_point_vs_box(start, end, min, max)
-                && best.is_none_or(|(bt, _, _)| t < bt)
+        for (id, trace) in props.chain(statics) {
+            if let Some(trace) = trace
+                && let Some(plane) = trace.plane
+                && trace.fraction < best.map_or(1.0, |(nearest, ..)| nearest)
             {
-                best = Some((t, id, normal));
+                best = Some((trace.fraction, id, plane.normal));
             }
         }
         best
@@ -922,17 +953,7 @@ impl PhysicsProps {
         let mut lines = Vec::with_capacity(self.props.len() * 12);
         for prop in self.props.values() {
             let (position, rotation) = self.rigid.body_transform(prop.body);
-            let edges = match &prop.shape.hull {
-                Some(hull) => hull
-                    .edges()
-                    .iter()
-                    .map(|(a, b)| (position + rotation * *a, position + rotation * *b))
-                    .collect(),
-                None => {
-                    let corners = box_corners(prop.shape.half_extent, position, rotation);
-                    Aabb::EDGES.map(|(a, b)| (corners[a], corners[b])).to_vec()
-                }
-            };
+            let edges = prop.shape.edges(position, rotation);
             lines.extend(edges.into_iter().map(|(a, b)| DebugLine {
                 a,
                 b,
@@ -981,10 +1002,15 @@ pub struct HoldLimits {
     pub max_angular_accel: f32,
 }
 
-/// The world-space axis-aligned bounds of one prop's oriented box.
+/// The box around a prop, where it is.
 fn prop_aabb(rigid: &PhysicsWorld, prop: &PropBody) -> Aabb {
     let (position, rotation) = rigid.body_transform(prop.body);
-    Aabb::from_points(&box_corners(prop.shape.half_extent, position, rotation))
+    Aabb::from_points(&prop.shape.corners(position, rotation))
+}
+
+fn prop_solid(rigid: &PhysicsWorld, prop: &PropBody) -> Solid {
+    let (position, rotation) = rigid.body_transform(prop.body);
+    Solid::new(prop.shape.clone(), position, rotation)
 }
 
 /// The world-space corners of a turned box, in [`Aabb::corners`]'s order.
@@ -1039,7 +1065,7 @@ mod tests {
     use super::*;
 
     /// A 16-unit cube about its own middle.
-    fn cube_shape() -> Arc<Shape> {
+    pub(super) fn cube_shape() -> Arc<Shape> {
         Arc::new(Shape {
             center: Vec3::ZERO,
             half_extent: Vec3::splat(8.0),
@@ -1061,7 +1087,7 @@ mod tests {
 
     /// A barrel lying along X, 48 long and 32 across, off to one side of its
     /// own origin.
-    fn barrel() -> kerosene_asset::Model {
+    pub(super) fn barrel() -> kerosene_asset::Model {
         let rim = |x: f32| {
             (0..24).map(move |i| {
                 let (sin, cos) = (i as f32 / 24.0 * std::f32::consts::TAU).sin_cos();

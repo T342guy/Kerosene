@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! `.kwalk` -- the compiled NPC walkmap.
+//! The compiled NPC walkmap, which a compiled scene carries inside it.
 //!
 //! A walkmap is the answer to "where can NPCs go", built once at compile time
 //! from the flat walkable faces of the world and then read by NPC navigation.
@@ -18,7 +18,6 @@
 //! ```
 
 use kerosene_math::{Aabb, Vec3};
-use std::io::{self, Write};
 
 pub mod nav;
 mod rule;
@@ -31,14 +30,12 @@ const VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WalkError {
-    #[error("not a .kwalk file (bad magic)")]
+    #[error("not a walkmap (bad magic)")]
     BadMagic,
     #[error("unsupported walkmap version {0}")]
     BadVersion(u32),
-    #[error("truncated walkmap file")]
+    #[error("truncated walkmap")]
     Truncated,
-    #[error(transparent)]
-    Io(#[from] io::Error),
 }
 
 /// How far a query point may sit from a face's plane and still count as on it.
@@ -124,7 +121,7 @@ impl Walkmap {
         self.face_under(point, max_dist).map(|f| f.rule)
     }
 
-    /// Serialise to bytes, ready to be written or packed into a `.vault`.
+    /// The bytes a compiled scene holds it as.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(16 + self.faces.len() * 64);
         out.extend_from_slice(&MAGIC);
@@ -143,16 +140,7 @@ impl Walkmap {
         out
     }
 
-    pub fn write_to(&self, w: &mut impl Write) -> io::Result<()> {
-        w.write_all(&self.to_bytes())
-    }
-
-    /// Write to a file path.
-    pub fn write(&self, path: impl AsRef<std::path::Path>) -> io::Result<()> {
-        let bytes = self.to_bytes();
-        std::fs::write(path, bytes)
-    }
-
+    /// Read back what [`to_bytes`](Walkmap::to_bytes) wrote.
     pub fn parse(bytes: &[u8]) -> Result<Walkmap, WalkError> {
         let mut r = Reader { bytes, at: 0 };
         if r.read_bytes(4)? != MAGIC {
@@ -192,12 +180,6 @@ impl Walkmap {
             });
         }
         Ok(Walkmap { faces })
-    }
-
-    /// Load from a file path.
-    pub fn read(path: impl AsRef<std::path::Path>) -> Result<Walkmap, WalkError> {
-        let bytes = std::fs::read(path)?;
-        Self::parse(&bytes)
     }
 }
 

@@ -169,7 +169,7 @@ impl World {
     pub fn room_at(&self, point: Vec3) -> Option<(u16, &AcousticRoom)> {
         self.acoustics
             .as_ref()?
-            .room_of_leaf(self.cluster_at(point)? as usize)
+            .room_of_cluster(self.cluster_at(point)? as usize)
     }
 
     /// How many sections there are: at least the world.

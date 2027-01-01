@@ -202,28 +202,23 @@ impl Engine {
     /// Resolve the physical surface `reach` away from a point by tracing to it
     /// and looking up the material's `$surfaceprop`.
     ///
-    /// The trace reports the texinfo of the face it hit, and the BSP names that
-    /// texinfo's material; the material file then carries the `$surfaceprop`.
-    /// This is the runtime end of the chain the compiler stores — the first
-    /// consumer the format's key was added for.
+    /// The trace reports the material of the face it hit, by its place in the
+    /// world's list, and the material's file carries the `$surfaceprop`.
     pub(super) fn surface_property_at(
         &self,
         origin: Vec3,
         reach: Vec3,
     ) -> Option<kerosene_asset::SurfaceProperty> {
-        let bsp = &self.level.as_ref()?.bsp;
+        let world = &self.level.as_ref()?.world;
         let hull = self.player.movement.hull();
-        let trace = bsp.trace_box(
+        let trace = world.trace_box(
             origin + Vec3::Z,
             origin + reach,
             hull.mins,
             hull.maxs,
             contents::MASK_PLAYER_SOLID,
         );
-        if trace.texture_index < 0 {
-            return None;
-        }
-        self.surface_of(bsp.texinfo_name(trace.texture_index as usize))
+        self.surface_of(world.material_name(trace.material?))
     }
 
     /// The `$surfaceprop` of a material, by name.
@@ -337,7 +332,7 @@ impl Engine {
             return;
         }
 
-        let world = LevelCollision::new(&level.bsp, &self.entities);
+        let world = LevelCollision::new(&level.world, &self.entities);
         let trace = world.trace(
             eye,
             end,
@@ -416,8 +411,8 @@ impl Engine {
     pub fn player_contents(&self) -> u32 {
         match &self.level {
             Some(level) => level
-                .bsp
-                .point_contents_brushes(self.player.movement.origin + Vec3::Z * 4.0),
+                .world
+                .contents_at(self.player.movement.origin + Vec3::Z * 4.0),
             None => contents::EMPTY,
         }
     }

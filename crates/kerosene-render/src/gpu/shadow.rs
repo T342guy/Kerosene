@@ -2,6 +2,7 @@
 //! Dynamic lights and the shadow pass.
 use kerosene_rhi::wgpu;
 
+use super::draw::flush;
 use super::*;
 
 /// The shadow maps and what draws into them.
@@ -128,7 +129,7 @@ impl Shadows {
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     front_face: wgpu::FrontFace::Ccw,
-                    // Both sides: a brush wall is one-sided, and a light on
+                    // Both sides: a wall is one-sided, and a light on
                     // its far side must still be stopped by it.
                     cull_mode: None,
                     ..Default::default()
@@ -156,7 +157,7 @@ impl Shadows {
                 "shadow world",
                 &layout,
                 "vs_shadow",
-                &[vertices::<WorldVertex>(&[POSITION])],
+                &[vertices::<Vertex>(&[POSITION])],
             ),
             model: pipeline(
                 "shadow model",
@@ -231,20 +232,19 @@ impl Renderer {
         })
     }
 
-    /// Draw world or brush-model surfaces into a shadow layer, at the pose in
-    /// model slot `model` (0 for the world). Sky casts no shadow.
-    #[allow(clippy::too_many_arguments)]
+    /// Draw `chunks` of a section into a shadow layer, at the pose in model
+    /// slot `model` (0 for the world). Sky casts no shadow.
     pub fn draw_world_shadow(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         layer: usize,
+        world: &World,
         resources: &MapResources,
-        mesh: &WorldMesh,
-        surfaces: &[u32],
+        chunks: &[u32],
         model: usize,
     ) -> FrameStats {
         let mut stats = FrameStats::default();
-        if surfaces.is_empty() {
+        if chunks.is_empty() {
             return stats;
         }
         pass.set_pipeline(&self.shadows.world);
@@ -257,34 +257,21 @@ impl Renderer {
         pass.set_vertex_buffer(0, resources.vertices.slice(..));
         pass.set_index_buffer(resources.indices.slice(..), wgpu::IndexFormat::Uint32);
 
-        // Depth only, so the material does not matter and any two surfaces
-        // adjacent in the index buffer are one draw.
-        let mut run: Option<(u32, u32)> = None;
-        for &index in surfaces {
-            let Some(surface) = mesh.surfaces.get(index as usize) else {
-                continue;
-            };
-            if surface.flags & surf::SKY != 0 {
+        // Depth only, so the material does not matter and any two chunks
+        // that are neighbours in the index buffer are one draw.
+        let mut run = 0..0;
+        for &index in chunks {
+            let chunk = &world.chunks[index as usize];
+            if mesh::is_sky(world, chunk) {
                 continue;
             }
-            run = match run {
-                Some((first, count)) if first + count == surface.first_index => {
-                    Some((first, count + surface.index_count))
-                }
-                other => {
-                    if let Some((f, c)) = other {
-                        pass.draw_indexed(f..f + c, 0, 0..1);
-                        stats.draw_calls += 1;
-                    }
-                    Some((surface.first_index, surface.index_count))
-                }
-            };
-            stats.triangles += (surface.index_count / 3) as usize;
+            if run.end != chunk.first_index {
+                flush(pass, &mut run, &mut stats);
+                run = chunk.first_index..chunk.first_index;
+            }
+            run.end += chunk.index_count;
         }
-        if let Some((f, c)) = run {
-            pass.draw_indexed(f..f + c, 0, 0..1);
-            stats.draw_calls += 1;
-        }
+        flush(pass, &mut run, &mut stats);
         stats
     }
 

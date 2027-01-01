@@ -255,7 +255,7 @@ impl Engine {
             anyhow::bail!("nothing to save: no map is loaded");
         };
         let map = level.name.clone();
-        let map_hash = fingerprint(&level.bsp.entities);
+        let map_hash = fingerprint(&level.world.entities);
 
         let game = self
             .with_game_mut(|game, engine| game.save(engine))
@@ -414,9 +414,9 @@ impl Engine {
     pub fn load_game(&mut self, name: &str) -> anyhow::Result<()> {
         let save = self.read_save(name)?;
         if let Ok(bytes) = self.vfs.read(&crate::engine::map_path(&save.map))
-            && let Ok(bsp) = kerosene_bsp::Bsp::from_bytes(&bytes, &save.map)
+            && let Ok(level) = kerosene_world::World::from_bytes(&bytes)
             && !save.map_hash.is_empty()
-            && fingerprint(&bsp.entities) != save.map_hash
+            && fingerprint(&level.entities) != save.map_hash
         {
             self.console.warn(format!(
                 "load: {} has been rebuilt since `{name}` was saved; things may be out of place",

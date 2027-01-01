@@ -7,7 +7,7 @@
 //! map loads again and the player is put back where they stood.
 //!
 //! Kiln writes a map's build stamp (`.kbuild`) after the last compiler is
-//! done with it, so where there is one that is what is watched: the `.kbsp`
+//! done with it, so where there is one that is what is watched: the `.kscene_c`
 //! itself is rewritten by each compiler in turn, and watching it would load
 //! the map unlit, then lit.
 
@@ -47,8 +47,12 @@ impl Engine {
             // A map loaded since the last look: start watching it, as it is.
             let vfs = &self.vfs;
             let stamp = vfs.disk_path(&format!("maps/{name}.{}", kerosene_vfs::ext::BUILD_STAMP));
-            let file =
-                stamp.or_else(|| vfs.disk_path(&format!("maps/{name}.{}", kerosene_vfs::ext::BSP)));
+            let file = stamp.or_else(|| {
+                vfs.disk_path(&format!(
+                    "maps/{name}.{}",
+                    kerosene_vfs::ext::SCENE_COMPILED
+                ))
+            });
             *watch = MapWatch {
                 written: file.as_deref().and_then(written),
                 map: name,
@@ -93,9 +97,9 @@ mod tests {
         let name = crate::base::FALLBACK_MAP;
         let bytes = Engine::new(&EngineConfig::default())
             .vfs()
-            .read(&format!("maps/{name}.kbsp"))
+            .read(&format!("maps/{name}.kscene_c"))
             .unwrap();
-        let loose = dir.join(format!("maps/{name}.kbsp"));
+        let loose = dir.join(format!("maps/{name}.kscene_c"));
         std::fs::write(&loose, &bytes).unwrap();
 
         let config = EngineConfig {

@@ -116,7 +116,7 @@ fn maps_are_listed_from_the_project_including_subdirectories() {
     let root = scratch("list");
     touch(&root.join("maps/arena.kmap"));
     touch(&root.join("maps/chapter1/start.kmap"));
-    touch(&root.join("maps/arena.kbsp"));
+    touch(&root.join("maps/arena.kscene_c"));
     touch(&root.join("maps/notes.txt"));
 
     let found = maps_in(&root);
@@ -143,8 +143,8 @@ fn renaming_takes_the_compiled_map_with_it() {
     let root = scratch("rename");
     let from = root.join("maps/old.kmap");
     touch(&from);
-    touch(&root.join("maps/old.kbsp"));
-    touch(&root.join("maps/old.kleak"));
+    touch(&root.join("maps/old.kscene_c"));
+    touch(&root.join("maps/old.kbuild"));
 
     let to = root.join("maps/new.kmap");
     let moved = move_map(&from, &to).unwrap();
@@ -152,11 +152,11 @@ fn renaming_takes_the_compiled_map_with_it() {
     assert!(to.is_file());
     assert!(!from.exists());
     assert!(
-        root.join("maps/new.kbsp").is_file(),
+        root.join("maps/new.kscene_c").is_file(),
         "the compiled map follows its source"
     );
     assert!(
-        !root.join("maps/old.kbsp").exists(),
+        !root.join("maps/old.kscene_c").exists(),
         "and does not stay behind under the old name"
     );
     assert_eq!(moved.len(), 2);

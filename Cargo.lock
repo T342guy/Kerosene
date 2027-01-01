@@ -1804,7 +1804,6 @@ dependencies = [
  "glam",
  "kerosene-asset",
  "kerosene-audio",
- "kerosene-bsp",
  "kerosene-chisel",
  "kerosene-config",
  "kerosene-console",
@@ -1827,6 +1826,7 @@ dependencies = [
  "kerosene-ui",
  "kerosene-vfs",
  "kerosene-walk",
+ "kerosene-world",
  "kerror",
  "log",
  "rhai",
@@ -1883,21 +1883,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kerosene-bsp"
-version = "1.0.0-a4"
-dependencies = [
- "anyhow",
- "bytemuck",
- "glam",
- "kerosene-kv",
- "kerosene-math",
- "kerosene-vfs",
- "kerosene-world",
- "log",
- "thiserror 2.0.30",
-]
-
-[[package]]
 name = "kerosene-chisel"
 version = "1.0.0-a4"
 dependencies = [
@@ -1932,7 +1917,6 @@ dependencies = [
  "clap",
  "glam",
  "kerosene-asset",
- "kerosene-bsp",
  "kerosene-kv",
  "kerosene-map",
  "kerosene-math",
@@ -1982,7 +1966,6 @@ dependencies = [
  "kerosene-anim",
  "kerosene-asset",
  "kerosene-audio",
- "kerosene-bsp",
  "kerosene-cleave",
  "kerosene-config",
  "kerosene-console",
@@ -2003,6 +1986,7 @@ dependencies = [
  "kerosene-umbra",
  "kerosene-vfs",
  "kerosene-walk",
+ "kerosene-world",
  "kerror",
  "log",
  "png",
@@ -2134,8 +2118,8 @@ version = "1.0.0-a4"
 dependencies = [
  "box3d-rust",
  "glam",
- "kerosene-bsp",
  "kerosene-math",
+ "kerosene-world",
  "log",
 ]
 
@@ -2154,7 +2138,6 @@ dependencies = [
  "anyhow",
  "clap",
  "glam",
- "kerosene-bsp",
  "kerosene-cleave",
  "kerosene-kv",
  "kerosene-map",
@@ -2181,13 +2164,13 @@ dependencies = [
  "bytemuck",
  "glam",
  "kerosene-asset",
- "kerosene-bsp",
  "kerosene-material",
  "kerosene-math",
  "kerosene-rhi",
  "kerosene-scene",
  "kerosene-ui",
  "kerosene-vfs",
+ "kerosene-world",
  "log",
  "naga",
  "png",
@@ -2201,12 +2184,10 @@ dependencies = [
  "anyhow",
  "clap",
  "kerosene-asset",
- "kerosene-bsp",
  "kerosene-cleave",
  "kerosene-kv",
  "kerosene-map",
  "kerosene-math",
- "kerosene-umbra",
  "kerosene-vfs",
  "kerosene-world",
  "log",
@@ -2245,8 +2226,8 @@ version = "1.0.0-a4"
 dependencies = [
  "bytemuck",
  "glam",
- "kerosene-bsp",
  "kerosene-math",
+ "kerosene-world",
  "log",
 ]
 
@@ -2288,7 +2269,6 @@ dependencies = [
  "env_logger",
  "image",
  "kerosene-alchemy",
- "kerosene-bsp",
  "kerosene-chisel",
  "kerosene-cleave",
  "kerosene-console",
@@ -2310,6 +2290,7 @@ dependencies = [
  "kerosene-umbra",
  "kerosene-vault",
  "kerosene-vfs",
+ "kerosene-world",
  "log",
  "pollster",
  "serde_json",
@@ -2354,7 +2335,6 @@ dependencies = [
  "anyhow",
  "clap",
  "glam",
- "kerosene-bsp",
  "kerosene-cleave",
  "kerosene-map",
  "kerosene-math",

@@ -14,15 +14,15 @@
 //!
 //! Probes go to the GPU as one 2D texture array, six layers a probe, rather
 //! than as a cube-map array. The shader picks the face itself (see
-//! [`kerosene_bsp::cubemaps::direction_to_face`]), which works on every
+//! [`kerosene_world::cubemaps::direction_to_face`]), which works on every
 //! backend wgpu has -- cube arrays are an optional feature the GL backend
 //! lacks -- at the cost of a seam where two faces meet on the blurriest
 //! levels, where there is no detail to see a seam in.
 
-use kerosene_bsp::cubemaps::FACES;
-pub use kerosene_bsp::cubemaps::MAX_PROBES;
-use kerosene_bsp::{Cubemaps, decode_rgb9e5, encode_rgb9e5};
 use kerosene_math::Vec3;
+use kerosene_world::cubemaps::FACES;
+pub use kerosene_world::cubemaps::MAX_PROBES;
+use kerosene_world::{Cubemaps, decode_rgb9e5, encode_rgb9e5};
 
 /// A probe set laid out for upload: one entry per mip level, each holding
 /// every layer's texels, layer after layer.
@@ -110,7 +110,7 @@ fn downsample(texels: &[u32], layers: u32, size: u32) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kerosene_bsp::Probe;
+    use kerosene_world::Probe;
 
     fn uniform(size: u32, probes: usize, value: Vec3) -> Cubemaps {
         Cubemaps {

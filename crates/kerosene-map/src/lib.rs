@@ -2,7 +2,7 @@
 //! `.kmap` -- Kerosene's editable map source format.
 //!
 //! This is the analogue of Source's `.vmf`: what Chisel saves, what version
-//! control tracks, and what Cleave compiles into a `.kbsp`. It is KeyValues
+//! control tracks, and what Cleave compiles into a `.kscene_c`. It is KeyValues
 //! text, deliberately, so that a map is reviewable in a diff and repairable in
 //! a text editor when a tool corrupts it.
 //!
@@ -101,7 +101,7 @@ pub struct Map {
     pub format_version: u32,
     pub editor_version: u32,
     /// The `worldspawn` entity. Its solids are the static world geometry that
-    /// Cleave feeds into the BSP tree; every other entity's solids become
+    /// Cleave compiles into one piece; every other entity's solids become
     /// separate models.
     pub world: Entity,
     pub entities: Vec<Entity>,

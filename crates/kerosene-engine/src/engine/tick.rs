@@ -41,7 +41,7 @@ impl Engine {
             // Rebuilt each tick: a door that moved since the last one has to
             // block where it is now, not where it was -- and so does a prop
             // the player just kicked.
-            let world = PlayerCollision::new(&level.bsp, &self.entities, &self.physics);
+            let world = PlayerCollision::new(&level.world, &self.entities, &self.physics);
             let mut params = self.movement_params();
             if input.walk {
                 params.max_speed = params
@@ -171,7 +171,7 @@ impl Engine {
                         (&self.level, self.physics.prop_half_extent(held.id))
                     {
                         let margin = half.x.max(half.y).max(half.z);
-                        let world = LevelCollision::new(&level.bsp, &self.entities);
+                        let world = LevelCollision::new(&level.world, &self.entities);
                         let trace = world.trace(
                             eye,
                             eye + forward * distance,
@@ -244,15 +244,15 @@ impl Engine {
         if level.streaming.is_static() {
             return;
         }
-        let cluster = level.bsp.point_cluster(self.player.movement.origin);
+        let cluster = level.world.cluster_at(self.player.movement.origin);
         let keep_alive = self.physics.awake_prop_positions();
         let enabled = self.console.bool("sv_stream");
         let linger = self.console.float("sv_stream_linger").max(0.0);
         if level
             .streaming
-            .update(&level.bsp, cluster, &keep_alive, dt, enabled, linger)
+            .update(&level.world, cluster, &keep_alive, dt, enabled, linger)
         {
-            self.physics.sync_sections(&level.bsp, &level.streaming);
+            self.physics.sync_sections(&level.world, &level.streaming);
         }
     }
 
@@ -266,7 +266,7 @@ impl Engine {
         if let Some(level) = self.level.as_mut()
             && level.streaming.mark_loaded(section)
         {
-            self.physics.sync_sections(&level.bsp, &level.streaming);
+            self.physics.sync_sections(&level.world, &level.streaming);
         }
     }
 
@@ -301,7 +301,7 @@ impl Engine {
                     match self
                         .level
                         .as_ref()
-                        .and_then(|level| acoustics::surroundings(&level.bsp, eye))
+                        .and_then(|level| acoustics::surroundings(&level.world, eye))
                     {
                         Some(here) => {
                             room = Some(here.room);
@@ -315,14 +315,14 @@ impl Engine {
         if debug >= 1 && room != self.audio.room {
             match (
                 room,
-                self.level.as_ref().and_then(|l| l.bsp.acoustics.as_ref()),
+                self.level.as_ref().and_then(|l| l.world.acoustics.as_ref()),
             ) {
                 (Some(index), Some(a)) => {
                     let r = &a.rooms[index as usize];
                     self.console.print(format!(
-                        "acoustics: room {index} ({} leaves) rt60 {:.2}/{:.2}/{:.2}/{:.2}s \
+                        "acoustics: room {index} ({} cells) rt60 {:.2}/{:.2}/{:.2}/{:.2}s \
                          pre {:.0}ms open {:.2} wet {:.2} path {:.0}",
-                        r.leaf_count,
+                        r.clusters,
                         r.rt60[0],
                         r.rt60[1],
                         r.rt60[2],
@@ -342,9 +342,10 @@ impl Engine {
         let wet = if params.enabled { params.wet } else { 0.0 };
         match &self.level {
             Some(level) if occlusion_on => {
-                let bsp = &level.bsp;
+                let world = &level.world;
+                let here = world.cluster_at(eye);
                 self.audio.update_voices(eye, wet, air_on, |source| {
-                    match acoustics::reach(bsp, eye, &basis, source) {
+                    match acoustics::reach(world, eye, here, &basis, source) {
                         acoustics::Reach::Clear => Some(0.0),
                         acoustics::Reach::Occluded(o) => Some(o),
                         acoustics::Reach::Unreachable => None,
@@ -378,13 +379,12 @@ impl Engine {
         // Asked for once, and only if some trigger wants them.
         let mut prop_boxes: Option<Vec<(EntityId, Aabb)>> = None;
         for (id, model_index, origin, angles) in triggers {
-            let Some(model) = level.bsp.models.get(model_index) else {
+            let Some(model) = level.world.models.get(model_index) else {
                 continue;
             };
             // Placed the way it is drawn and collided with, so a trigger
             // brush given `angles` fires where it appears to be.
-            let moved =
-                brush_pose(Some(&level.bsp), model_index, origin, angles).bounds_of(model.bounds());
+            let moved = Pose::new(origin, angles).bounds_of(model.bounds());
             // A box overlap is enough: trigger brushes are convex volumes and
             // the exact brush test costs more than it is worth here.
             let inside = moved.intersects(&player_box);

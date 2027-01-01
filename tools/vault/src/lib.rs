@@ -336,12 +336,12 @@ mod tests {
 
     #[test]
     fn a_list_takes_files_and_directories_and_ignores_comments() {
-        let list = parse_list("# base\nui/\n  maps/Start.kbsp  # the demo\n\n");
-        assert_eq!(list, ["ui/", "maps/start.kbsp"]);
+        let list = parse_list("# base\nui/\n  maps/Start.kscene_c  # the demo\n\n");
+        assert_eq!(list, ["ui/", "maps/start.kscene_c"]);
         assert!(listed("ui/", "ui/menus/pause.kui"));
         assert!(!listed("ui/", "uix/hud.kui"));
-        assert!(listed("maps/start.kbsp", "maps/start.kbsp"));
-        assert!(!listed("maps/start.kbsp", "maps/start.kbsp.bak"));
+        assert!(listed("maps/start.kscene_c", "maps/start.kscene_c"));
+        assert!(!listed("maps/start.kscene_c", "maps/start.kscene_c.bak"));
     }
 
     #[test]
@@ -356,9 +356,9 @@ mod tests {
         let archive = kerosene_vfs::Archive::open(&out).unwrap();
         assert_eq!(archive.len(), 1, "only what the list names");
 
-        let list = parse_list("ui/\nmaps/gone.kbsp\n");
+        let list = parse_list("ui/\nmaps/gone.kscene_c\n");
         let err = pack(&dir, &out, &[], &[], Some(&list)).unwrap_err();
-        assert!(err.to_string().contains("maps/gone.kbsp"), "{err}");
+        assert!(err.to_string().contains("maps/gone.kscene_c"), "{err}");
 
         // Named by the list and then excluded: nothing packed, so an error,
         // not a silent hole.

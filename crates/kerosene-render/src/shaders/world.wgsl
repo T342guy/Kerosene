@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 // World surface shading.
 //
-// Diffuse lighting is entirely baked: the lightmap atlas already holds the
+// Diffuse lighting is entirely baked: the lightmap already holds the
 // result of every light, bounce and shadow that Radiance computed. The
 // fragment shader's job is to combine it with the material, not to light
 // anything -- and not to tone-map either: it writes linear HDR, and the
-// tone-map pass folds the whole frame into display range at once. That is the whole bargain of a BSP engine -- expensive
-// lighting, computed once, at build time.
+// tone-map pass folds the whole frame into display range at once. That is the
+// whole bargain: expensive lighting, computed once, at build time.
 //
 // What the material still gets a say in is everything the bake could not know:
 // which way the surface actually faces at texel scale (the normal map), how
@@ -139,9 +139,8 @@ fn specular_strength() -> f32 {
     return material.specular_strength * camera.render.y;
 }
 
-// Where this brush model has got to since it was compiled. The identity for
-// the world; a door's displacement while it opens, or a rotating brush's turn.
-// Bound with a dynamic offset, so it changes between draws inside one pass.
+// Where this has got to: the identity for the world, and for a door wherever
+// it is as it opens. Bound with a dynamic offset, so it changes between draws inside one pass.
 struct Model {
     transform: mat4x4<f32>,
 };
@@ -203,7 +202,7 @@ const MIN_AMBIENT: f32 = 0.06;
 // is one.
 //
 // The basis comes from the texture projection rather than from the triangles
-// (see `face_tangent` in mesh.rs), so tangent space and the UVs a normal map
+// (see `tangent` in cleave's compile.rs), so tangent space and the UVs a normal map
 // is sampled with are the same space by construction. Re-orthogonalising here
 // is what makes that survive interpolation across a face: the rasteriser will
 // happily hand a fragment a tangent that has drifted off the plane.
@@ -311,7 +310,7 @@ fn env_brdf(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
 //
 // Six layers a probe in one 2D array, faces picked here rather than by the
 // hardware -- see `crates/kerosene-render/src/probes.rs` for why. The face
-// table is `kerosene_bsp::cubemaps::face_basis`; a test there checks the Rust
+// table is `kerosene_world::cubemaps::face_basis`; a test there checks the Rust
 // side round-trips, and this must stay a copy of it.
 
 const NO_PROBE: u32 = 0xffffffffu;

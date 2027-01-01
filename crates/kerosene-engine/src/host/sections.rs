@@ -1,79 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! What a loaded map keeps on the GPU, section by section, and its decals.
-use kerosene_rhi::wgpu;
-
 use super::*;
 
 /// Decals cut out of the loaded sections' geometry, by decal id: each is
-/// cut once, when it first appears, not every frame.
+/// cut once, when it first appears, not every frame. A piece is the section
+/// it lies on and what was cut of it.
 #[derive(Default)]
 pub(super) struct DecalCache {
     pub(super) generation: Option<u64>,
-    pub(super) cut: HashMap<u64, Vec<(usize, Vec<WorldVertex>)>>,
-}
-
-/// The GPU side of one section: its mesh, its buffers and materials, and
-/// the frame bind group that carries its lightmap atlas.
-pub(super) struct SectionGpu {
-    pub(super) mesh: WorldMesh,
-    pub(super) resources: MapResources,
-    pub(super) frame_bind_group: wgpu::BindGroup,
-}
-
-/// What a worker thread hands back: a section's CPU-side data, ready to
-/// upload, stamped with the load generation it was built for.
-pub(super) struct BuiltSection {
-    pub(super) generation: u64,
-    pub(super) section: usize,
-    pub(super) atlas: LightmapAtlas,
-    pub(super) mesh: WorldMesh,
+    pub(super) cut: HashMap<u64, Vec<(usize, Cut)>>,
 }
 
 /// Geometry for the currently loaded map.
 pub(super) struct LoadedMap {
     /// The engine's load generation these resources were built from.
     pub(super) generation: u64,
+    pub(super) world: Arc<World>,
     /// Per section; `None` while not resident. Section 0, the world, is
     /// built with the map and never dropped.
-    pub(super) sections: Vec<Option<SectionGpu>>,
-    /// Sections a worker is building right now.
-    pub(super) building: std::collections::HashSet<usize>,
-    pub(super) tx: std::sync::mpsc::Sender<BuiltSection>,
-    pub(super) rx: std::sync::mpsc::Receiver<BuiltSection>,
+    pub(super) sections: Vec<Option<MapResources>>,
     /// The map's cubemap probes. Map-wide rather than per section: a probe
     /// is reflected by whatever can see it, loaded or not.
     pub(super) probes: GpuProbes,
 }
 
 impl LoadedMap {
-    pub(super) fn world(&self) -> Option<&SectionGpu> {
+    /// The section that is always there.
+    pub(super) fn base(&self) -> Option<&MapResources> {
         self.sections.first().and_then(Option::as_ref)
     }
 
-    pub(super) fn loaded(&self) -> impl Iterator<Item = (usize, &SectionGpu)> {
+    pub(super) fn loaded(&self) -> impl Iterator<Item = (usize, &MapResources)> {
         self.sections
             .iter()
             .enumerate()
             .filter_map(|(i, s)| s.as_ref().map(|s| (i, s)))
-    }
-}
-
-/// Upload one section's mesh and atlas to the device.
-pub(super) fn upload_section(
-    gfx: &Gfx,
-    vfs: &kerosene_vfs::Vfs,
-    mesh: WorldMesh,
-    atlas: &LightmapAtlas,
-    probes: &GpuProbes,
-) -> SectionGpu {
-    let resources = MapResources::upload(&gfx.device, &gfx.queue, &gfx.renderer, &mesh, atlas, vfs);
-    let frame_bind_group =
-        gfx.renderer
-            .create_frame_bind_group(&gfx.device, &resources.lightmap_view, probes);
-    SectionGpu {
-        mesh,
-        resources,
-        frame_bind_group,
     }
 }
 
@@ -127,10 +88,9 @@ pub(super) fn cut_decals(cache: &mut DecalCache, map: &LoadedMap, decals: &crate
         spec.rotation = d.rotation;
         let pieces = map
             .loaded()
-            .filter_map(|(index, section)| {
-                let surfaces = section.mesh.model_surfaces.first().map(Vec::as_slice);
-                let cut = kerosene_render::decals::build(&section.mesh, &spec, surfaces);
-                (!cut.is_empty()).then_some((index, cut))
+            .flat_map(|(index, section)| {
+                let cuts = kerosene_render::decals::build(&map.world, &section.chunks, &spec);
+                cuts.into_iter().map(move |cut| (index, cut))
             })
             .collect();
         cache.cut.insert(d.id, pieces);

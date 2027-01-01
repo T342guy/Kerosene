@@ -9,9 +9,9 @@
 //! say which entity it was.
 
 use crate::engine::Engine;
-use kerosene_bsp::contents;
 use kerosene_entity::EntityId;
 use kerosene_math::Vec3;
+use kerosene_world::contents;
 
 /// What a trace met.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,7 +49,7 @@ impl Engine {
     ) -> Option<TraceHit> {
         let level = self.level.as_ref()?;
         let length = (end - start).length();
-        let world = crate::LevelCollision::new(&level.bsp, &self.entities);
+        let world = crate::LevelCollision::new(&level.world, &self.entities);
         let t = world.trace(start, end, mins, maxs, mask);
 
         let mut hit = (t.fraction < 1.0).then(|| TraceHit {

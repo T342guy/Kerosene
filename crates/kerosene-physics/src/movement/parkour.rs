@@ -13,8 +13,8 @@
 use super::{
     CollisionWorld, MoveInput, MoveParams, MoveResult, MoveState, air_accelerate, wish_direction,
 };
-use kerosene_bsp::contents;
 use kerosene_math::Vec3;
+use kerosene_world::contents;
 
 /// How near a wall has to be to start running along it, in units.
 const GRAB_REACH: f32 = 4.0;

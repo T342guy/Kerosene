@@ -17,17 +17,19 @@ use crate::game::Game;
 use kerosene_console::ConsoleUi;
 use kerosene_entity::ModelRole;
 use kerosene_math::Pose;
-use kerosene_render::decals::DecalSpec;
+use kerosene_render::decals::{Cut, DecalSpec};
 use kerosene_render::gpu::{
     CameraUniform, Display, GpuModel, GpuProbes, LineVertex, MapResources, ModelInstance,
     ModelUniform, Renderer, ToneMapOperator, load_model,
 };
 use kerosene_render::gpu::{DecalDraw, GpuDecals};
 use kerosene_render::lights::{DynamicLight, LightFrame};
+use kerosene_render::mesh::model_chunks;
 use kerosene_render::ui::{PanelQuad, UiRenderer};
-use kerosene_render::{Camera, FrameStats, Frustum, LightmapAtlas, WorldMesh, WorldVertex};
+use kerosene_render::{Camera, FrameStats, Frustum, View};
 use kerosene_rhi::wgpu::util::DeviceExt;
 use kerosene_ui::{UiInput, UiKey};
+use kerosene_world::World;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -604,123 +606,80 @@ impl App {
         // compiled, gets its retry on the next load rather than on restart.
         self.model_cache.clear();
         self.probes.clear();
-        let bsp = &level.bsp;
-        let probes = GpuProbes::upload(&gfx.device, &gfx.queue, bsp.cubemaps.as_ref());
-        // The world section, with the map. Baked at unit exposure:
-        // `mat_exposure` is applied by the tone-map pass, per frame, so it is
-        // live and is counted once. Folding it in here as well squared it,
-        // and froze half of it at load time.
-        let atlas = LightmapAtlas::build_for(bsp, 1.0, |f| bsp.face_section(f) == 0);
-        let mesh = WorldMesh::build_for(bsp, &atlas, |f| bsp.face_section(f) == 0);
-        let summary = format!(
-            "{} surfaces, {} triangles, {} materials, lightmap atlas {:.0}% full",
-            mesh.surfaces.len(),
-            mesh.triangle_count(),
-            mesh.materials.len(),
-            atlas.occupancy() * 100.0
-        );
-        let world = upload_section(gfx, &self.engine.vfs, mesh, &atlas, &probes);
+        let world = &level.world;
+        let probes = GpuProbes::upload(&gfx.device, &gfx.queue, world.cubemaps.as_ref());
+        let mut sections: Vec<Option<MapResources>> = Vec::new();
+        sections.resize_with(world.section_count(), || None);
+        self.map = Some(LoadedMap {
+            generation: self.engine.load_generation(),
+            world: world.clone(),
+            sections,
+            probes,
+        });
+        self.engine.console.print(format!(
+            "{} surfaces, {} triangles, {} materials, {} lightmaps",
+            world.chunks.len(),
+            world.indices.len() / 3,
+            world.materials.len(),
+            world.lightmaps.len(),
+        ));
+        self.upload_section(0);
+    }
 
-        for missing in &world.resources.missing_materials {
+    /// Put a section on the GPU.
+    fn upload_section(&mut self, section: usize) {
+        let (Some(gfx), Some(map)) = (&self.gfx, self.map.as_mut()) else {
+            return;
+        };
+        let loaded = MapResources::upload(
+            &gfx.device,
+            &gfx.queue,
+            &gfx.renderer,
+            &map.world,
+            section,
+            &map.probes,
+            &self.engine.vfs,
+        );
+        for missing in &loaded.missing_materials {
             self.engine
                 .console
                 .warn(format!("missing material: {missing}"));
         }
-        self.engine.console.print(summary);
-        if atlas.overflowed > 0 {
-            self.engine.console.warn(format!(
-                "{} faces did not fit the lightmap atlas and draw unlit; \
-                 raise their lightmap scale in Chisel or split the map",
-                atlas.overflowed
-            ));
-        }
-
-        let count = bsp.section_count();
-        let mut sections: Vec<Option<SectionGpu>> = (0..count).map(|_| None).collect();
-        sections[0] = Some(world);
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.map = Some(LoadedMap {
-            generation: self.engine.load_generation(),
-            sections,
-            building: std::collections::HashSet::new(),
-            tx,
-            rx,
-            probes,
-        });
+        map.sections[section] = Some(loaded);
     }
 
-    /// Build, upload and drop streamed sections as the engine's decision
-    /// changes. Building happens on a worker thread from the shared BSP;
-    /// uploading happens here, where the device is.
+    /// Upload and drop streamed sections as the engine's decision changes.
     fn stream_sections(&mut self) {
-        let (Some(gfx), Some(map), Some(level)) =
-            (&self.gfx, self.map.as_mut(), &self.engine.level)
-        else {
-            return;
-        };
-        let streaming = &level.streaming;
-        if streaming.is_static() {
-            return;
-        }
+        /// How long a frame may spend on it. At least one goes up, or a slow
+        /// disk would never get anywhere.
+        const BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
+        use crate::streaming::SectionState;
 
-        // Start what is wanted and not yet under way.
-        for section in 1..map.sections.len() {
-            let wanted = streaming.state(section) == crate::streaming::SectionState::Wanted;
-            if wanted && map.sections[section].is_none() && !map.building.contains(&section) {
-                map.building.insert(section);
-                let bsp = Arc::clone(&level.bsp);
-                let tx = map.tx.clone();
-                let generation = map.generation;
-                self.engine.spawn_job(move || {
-                    let keep = |f: usize| bsp.face_section(f) as usize == section;
-                    let atlas = LightmapAtlas::build_for(&bsp, 1.0, keep);
-                    let mesh = WorldMesh::build_for(&bsp, &atlas, keep);
-                    // The receiver is gone when the map has been replaced;
-                    // the work is simply discarded.
-                    let _ = tx.send(BuiltSection {
-                        generation,
-                        section,
-                        atlas,
-                        mesh,
-                    });
-                });
+        let started = Instant::now();
+        let count = self.map.as_ref().map_or(0, |map| map.sections.len());
+        for section in 1..count {
+            let (Some(map), Some(level)) = (self.map.as_mut(), &self.engine.level) else {
+                return;
+            };
+            let here = map.sections[section].is_some();
+            match level.streaming.state(section) {
+                SectionState::Unloaded if here => {
+                    map.sections[section] = None;
+                    self.engine
+                        .console
+                        .developer(format!("section {section} unloaded"));
+                }
+                SectionState::Wanted if !here && started.elapsed() < BUDGET => {
+                    self.upload_section(section);
+                    self.engine
+                        .console
+                        .developer(format!("section {section} loaded"));
+                    self.engine.section_loaded(section);
+                }
+                // It was let go and wanted again before anyone noticed.
+                SectionState::Wanted if here => self.engine.section_loaded(section),
+                _ => {}
             }
-        }
-
-        // Drop what is no longer resident.
-        for section in 1..map.sections.len() {
-            if streaming.state(section) == crate::streaming::SectionState::Unloaded
-                && map.sections[section].is_some()
-            {
-                map.sections[section] = None;
-                self.engine
-                    .console
-                    .developer(format!("section {section} unloaded"));
-            }
-        }
-
-        // Take delivery of what the workers finished.
-        let mut arrived = Vec::new();
-        while let Ok(built) = map.rx.try_recv() {
-            map.building.remove(&built.section);
-            if built.generation != map.generation {
-                continue;
-            }
-            if streaming.state(built.section) != crate::streaming::SectionState::Wanted {
-                continue;
-            }
-            self.engine.console.developer(format!(
-                "section {} loaded: {} surfaces, {} triangles",
-                built.section,
-                built.mesh.surfaces.len(),
-                built.mesh.triangle_count()
-            ));
-            let gpu = upload_section(gfx, &self.engine.vfs, built.mesh, &built.atlas, &map.probes);
-            map.sections[built.section] = Some(gpu);
-            arrived.push(built.section);
-        }
-        for section in arrived {
-            self.engine.section_loaded(section);
         }
     }
 }

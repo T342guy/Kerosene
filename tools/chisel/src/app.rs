@@ -89,8 +89,6 @@ const FALLBACK_MATERIALS: &[&str] = &[
     "tools/nodraw",
     "tools/clip",
     "tools/trigger",
-    "tools/hint",
-    "tools/skip",
     "tools/skybox",
 ];
 
@@ -294,8 +292,6 @@ pub struct ChiselApp {
     /// editor with no content is nearly useless, so how it decided is worth
     /// having in front of you rather than in a log nobody reads.
     pub content_note: String,
-    /// The route out of a leaking map, from the last compile.
-    pub leak: crate::leak::LeakTrace,
     /// What the last "Check for problems" found, shown in the output panel
     /// until the next check.
     pub problem_report: Option<Vec<String>>,
@@ -623,7 +619,6 @@ impl ChiselApp {
             saved_layout: String::new(),
             pointer_world: None,
             content_note: String::new(),
-            leak: crate::leak::LeakTrace::default(),
             problem_report: None,
             split: egui::vec2(0.5, 0.5),
             fly_speed: DEFAULT_FLY_SPEED,

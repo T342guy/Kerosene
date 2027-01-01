@@ -33,7 +33,7 @@ pub const SUBCOMMANDS: &[(&str, &str)] = &[
         "start a game: a Cargo package, its project and a map",
     ),
     ("init", "start a project: a .kproj and the tree beside it"),
-    ("cleave", "compile a .kmap into a .kbsp"),
+    ("cleave", "compile a .kmap into a .kscene_c"),
     ("umbra", "compute the PVS for a compiled map"),
     (
         "resonance",

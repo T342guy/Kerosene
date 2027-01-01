@@ -4,7 +4,7 @@
 
 mod common;
 
-use cleave::{CompileOptions, compile};
+use cleave::{Options, compile};
 use kerosene_engine::engine::{Engine, EngineConfig, report_unhandled, take_console_requests};
 use kerosene_engine::input::InputState;
 use kerosene_map::{Connection, Entity, Map, Solid};
@@ -97,9 +97,8 @@ fn setup(name: &str, script: &str) -> (Engine, PathBuf) {
     for sub in ["maps", "scripts", "ui"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    let out = compile(&room(), &CompileOptions::default()).expect("the test map compiles");
-    assert!(out.leak.is_none());
-    std::fs::write(dir.join("maps/uimap.kbsp"), out.bsp.to_bytes()).unwrap();
+    let out = compile(&room(), &Options::default()).expect("the test map compiles");
+    std::fs::write(dir.join("maps/uimap.kscene_c"), out.world.to_bytes()).unwrap();
     std::fs::write(dir.join("scripts/uimap.kscr"), script).unwrap();
     std::fs::write(dir.join("ui/keypad.kui"), KEYPAD).unwrap();
     std::fs::write(dir.join("ui/hud.kui"), HUD).unwrap();

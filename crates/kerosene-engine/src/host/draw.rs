@@ -287,9 +287,9 @@ impl App {
             // The probe it reflects is the nearest one its centre can see,
             // chosen the way a world face chooses: by line of sight first.
             let probe = match &engine.level {
-                Some(level) => self.probes.get(entity.id, pose.origin, |at| {
-                    kerosene_render::probe_for(&level.bsp, at)
-                }),
+                Some(level) => self
+                    .probes
+                    .get(entity.id, pose.origin, |at| level.world.probe_for(at)),
                 None => kerosene_render::NO_PROBE,
             };
             props.push(Prop {
@@ -305,9 +305,9 @@ impl App {
             let transform = held_transform(camera, held.offset, held.angles, fov);
             // It reflects what the player is standing in.
             let probe = match (&engine.level, engine.player.entity) {
-                (Some(level), Some(player)) => self.probes.get(player, camera.position, |at| {
-                    kerosene_render::probe_for(&level.bsp, at)
-                }),
+                (Some(level), Some(player)) => self
+                    .probes
+                    .get(player, camera.position, |at| level.world.probe_for(at)),
                 _ => kerosene_render::NO_PROBE,
             };
             poses.push(ModelUniform::with_transform(transform, probe));
@@ -344,9 +344,9 @@ impl App {
                 let Some(model) = self.model_cache.get(&*name).and_then(Option::as_ref) else {
                     continue;
                 };
-                let probe = self.probes.get(entity.id, entity.origin, |at| {
-                    kerosene_render::probe_for(&level.bsp, at)
-                });
+                let probe = self
+                    .probes
+                    .get(entity.id, entity.origin, |at| level.world.probe_for(at));
                 let copy = (Pose::new(entity.origin, entity.angles), probe);
                 match groups.iter_mut().find(|g| g.model == name) {
                     Some(group) => group.copies.push(copy),
@@ -411,7 +411,7 @@ impl App {
             && let Some(level) = &self.engine.level
         {
             debug_lines.extend(crate::acoustics::debug_lines(
-                &level.bsp,
+                &level.world,
                 self.engine.player.movement.eye_position(),
                 self.engine.audio.tracked_voices(),
             ));
@@ -501,12 +501,13 @@ impl App {
             cut_decals(&mut self.decal_cache, map, &ui.decals);
             let mut draws = Vec::new();
             for decal in &ui.decals.list {
-                for (section, vertices) in self.decal_cache.cut.get(&decal.id).into_iter().flatten()
-                {
+                let pieces = self.decal_cache.cut.get(&decal.id);
+                for (section, cut) in pieces.into_iter().flatten() {
                     draws.push(DecalDraw {
                         section: *section,
+                        page: cut.page,
                         material: &decal.material,
-                        vertices,
+                        vertices: &cut.vertices,
                     });
                 }
             }
@@ -528,8 +529,7 @@ impl App {
     }
 
     /// Shadow maps: each layer is the world from one light's point of view,
-    /// culled by that light's own PVS and frustum -- the same leaf walk the
-    /// camera uses, from somewhere else.
+    /// with what that light cannot see left out the way it is for the camera.
     fn shadow_passes(&self, gfx: &mut Gfx, encoder: &mut wgpu::CommandEncoder, scene: &FrameScene) {
         let FrameScene {
             brush_models,
@@ -539,40 +539,25 @@ impl App {
             light_frame,
             ..
         } = scene;
-        if let (Some(map), Some(level), Some(world)) = (
-            &self.map,
-            &self.engine.level,
-            self.map.as_ref().and_then(LoadedMap::world),
-        ) && self.engine.console.bool("r_drawworld")
+        if let Some(map) = &self.map
+            && let Some(base) = map.base()
+            && self.engine.console.bool("r_drawworld")
         {
+            let world = &*map.world;
             for (layer, (view, light)) in light_frame.shadow_views.iter().enumerate() {
                 let frustum = Frustum::from_view_projection(*view);
-                let origin = lights[*light].origin;
+                let view = View::new(world, lights[*light].origin, frustum);
                 let mut pass = gfx.renderer.begin_shadow_pass(encoder, layer);
                 for (_, section) in map.loaded() {
-                    let surfaces = section.mesh.visible_surfaces(&level.bsp, origin, &frustum);
-                    gfx.renderer.draw_world_shadow(
-                        &mut pass,
-                        layer,
-                        &section.resources,
-                        &section.mesh,
-                        &surfaces,
-                        0,
-                    );
+                    let seen = view.chunks(world, &section.chunks);
+                    gfx.renderer
+                        .draw_world_shadow(&mut pass, layer, world, section, &seen, 0);
                 }
                 for (model, pose) in brush_models {
-                    if !world.mesh.model_is_visible(*model, *pose, &frustum) {
-                        continue;
-                    }
-                    if let Some(surfaces) = world.mesh.model_surfaces.get(*model) {
-                        gfx.renderer.draw_world_shadow(
-                            &mut pass,
-                            layer,
-                            &world.resources,
-                            &world.mesh,
-                            surfaces,
-                            *model,
-                        );
+                    if view.sees_model(world, *model, *pose) {
+                        let chunks = model_chunks(world, *model);
+                        gfx.renderer
+                            .draw_world_shadow(&mut pass, layer, world, base, &chunks, *model);
                     }
                 }
                 for prop in props {
@@ -624,82 +609,56 @@ impl App {
                 },
             );
 
-            if let (Some(map), Some(level), Some(world)) = (
-                &self.map,
-                &self.engine.level,
-                self.map.as_ref().and_then(LoadedMap::world),
-            ) && self.engine.console.bool("r_drawworld")
+            if let Some(map) = &self.map
+                && let Some(base) = map.base()
+                && self.engine.console.bool("r_drawworld")
             {
+                let world = &*map.world;
                 let novis = self.engine.console.bool("r_novis");
                 let frustum = camera.frustum();
-                // Every resident section, each with its own lightmap atlas
-                // and so its own frame bind group.
-                self.stats = FrameStats::default();
+                let view = match novis {
+                    true => View::everything(),
+                    false => View::new(world, camera.position, frustum),
+                };
+                self.stats = FrameStats {
+                    cluster: world.cluster_at(camera.position),
+                    ..Default::default()
+                };
                 // Named groups so a RenderDoc capture reads as the frame's
                 // structure rather than a list of anonymous draws.
                 pass.push_debug_group("world");
                 // Kept for the translucent pass, after everything solid.
-                let mut section_visible = Vec::new();
+                let mut in_sight = Vec::new();
                 for (_, section) in map.loaded() {
-                    let visible = if novis {
-                        // Every surface, models included: `r_novis` means
-                        // "cull nothing", and the models are drawn below.
-                        section.mesh.world_surfaces()
-                    } else {
-                        section
-                            .mesh
-                            .visible_surfaces(&level.bsp, camera.position, &frustum)
-                    };
-                    let drawn = gfx.renderer.draw_world(
-                        &mut pass,
-                        &section.frame_bind_group,
-                        &section.resources,
-                        &section.mesh,
-                        &visible,
-                    );
-                    self.stats.draw_calls += drawn.draw_calls;
-                    self.stats.triangles += drawn.triangles;
-                    self.stats.surfaces_drawn += drawn.surfaces_drawn;
-                    self.stats.surfaces_total += drawn.surfaces_total;
-                    self.stats.cluster = drawn.cluster;
-                    section_visible.push(visible);
+                    let chunks = view.chunks(world, &section.chunks);
+                    self.stats.surfaces_total += section.chunks.len();
+                    self.stats += gfx
+                        .renderer
+                        .draw_world(&mut pass, world, section, &chunks, 0);
+                    in_sight.push((section, chunks));
                 }
                 pass.pop_debug_group();
 
-                // Decals, on the surfaces they were cut from, with each
-                // section's own lightmap.
+                // Decals, lit as what they were cut from is.
                 pass.push_debug_group("decals");
                 for (index, section) in map.loaded() {
-                    let drawn = gfx.decals.draw_section(
-                        &gfx.renderer,
-                        &mut pass,
-                        &section.frame_bind_group,
-                        index,
-                    );
-                    self.stats.draw_calls += drawn.draw_calls;
-                    self.stats.triangles += drawn.triangles;
+                    self.stats += gfx
+                        .decals
+                        .draw_section(&gfx.renderer, &mut pass, section, index);
                 }
                 pass.pop_debug_group();
 
                 // Then the brush entities, each where it has got to.
-                // They are not in the world's PVS -- their leaves are
-                // their own -- so a leaf walk cannot find them, which is
-                // why every door in every map used to be invisible.
                 pass.push_debug_group("brush models");
-                for (model, pose) in brush_models {
-                    if !novis && !world.mesh.model_is_visible(*model, *pose, &frustum) {
-                        continue;
-                    }
-                    let drawn = gfx.renderer.draw_model(
-                        &mut pass,
-                        &world.frame_bind_group,
-                        &world.resources,
-                        &world.mesh,
-                        *model,
-                    );
-                    self.stats.draw_calls += drawn.draw_calls;
-                    self.stats.triangles += drawn.triangles;
-                    self.stats.surfaces_drawn += drawn.surfaces_drawn;
+                let models: Vec<(usize, Pose, Vec<u32>)> = brush_models
+                    .iter()
+                    .filter(|(model, pose)| view.sees_model(world, *model, *pose))
+                    .map(|(model, pose)| (*model, *pose, model_chunks(world, *model)))
+                    .collect();
+                for (model, _, chunks) in &models {
+                    self.stats += gfx
+                        .renderer
+                        .draw_world(&mut pass, world, base, chunks, *model);
                 }
                 pass.pop_debug_group();
 
@@ -717,14 +676,13 @@ impl App {
                     }
                     let drawn = gfx.renderer.draw_studio_model(
                         &mut pass,
-                        &world.frame_bind_group,
+                        &base.unlit,
                         model,
                         prop.slot,
                         prop.bones,
                     );
                     self.stats.props_drawn += 1;
-                    self.stats.draw_calls += drawn.draw_calls;
-                    self.stats.triangles += drawn.triangles;
+                    self.stats += drawn;
                 }
                 pass.pop_debug_group();
 
@@ -734,14 +692,13 @@ impl App {
                     if let Some(model) = self.model_cache.get(&run.model).and_then(Option::as_ref) {
                         let drawn = gfx.renderer.draw_studio_instances(
                             &mut pass,
-                            &world.frame_bind_group,
+                            &base.unlit,
                             model,
                             run.first,
                             run.count,
                         );
                         self.stats.props_drawn += run.count as usize;
-                        self.stats.draw_calls += drawn.draw_calls;
-                        self.stats.triangles += drawn.triangles;
+                        self.stats += drawn;
                     }
                 }
                 pass.pop_debug_group();
@@ -751,46 +708,35 @@ impl App {
                     && let Some(model) = self.model_cache.get(name).and_then(Option::as_ref)
                 {
                     pass.push_debug_group("view model");
-                    let drawn = gfx.renderer.draw_view_model(
-                        &mut pass,
-                        &world.frame_bind_group,
-                        model,
-                        *slot,
-                    );
-                    self.stats.draw_calls += drawn.draw_calls;
-                    self.stats.triangles += drawn.triangles;
+                    let drawn = gfx
+                        .renderer
+                        .draw_view_model(&mut pass, &base.unlit, model, *slot);
+                    self.stats += drawn;
                     pass.pop_debug_group();
                 }
 
                 // Glass, water and the rest of `$translucent`, over everything
                 // solid and back to front, so what is behind it shows.
                 pass.push_debug_group("translucent");
-                for ((_, section), visible) in map.loaded().zip(&section_visible) {
-                    let drawn = gfx.renderer.draw_world_translucent(
+                for (section, chunks) in &in_sight {
+                    self.stats += gfx.renderer.draw_world_translucent(
                         &mut pass,
-                        &section.frame_bind_group,
-                        &section.resources,
-                        &section.mesh,
-                        visible,
+                        world,
+                        section,
+                        chunks,
+                        0,
                         camera.position,
                     );
-                    self.stats.draw_calls += drawn.draw_calls;
-                    self.stats.triangles += drawn.triangles;
                 }
-                for (model, pose) in brush_models {
-                    if !novis && !world.mesh.model_is_visible(*model, *pose, &frustum) {
-                        continue;
-                    }
-                    let drawn = gfx.renderer.draw_model_translucent(
+                for (model, pose, chunks) in &models {
+                    self.stats += gfx.renderer.draw_world_translucent(
                         &mut pass,
-                        &world.frame_bind_group,
-                        &world.resources,
-                        &world.mesh,
+                        world,
+                        base,
+                        chunks,
                         *model,
-                        camera.position,
+                        pose.to_local(camera.position),
                     );
-                    self.stats.draw_calls += drawn.draw_calls;
-                    self.stats.triangles += drawn.triangles;
                 }
                 pass.pop_debug_group();
 
@@ -802,11 +748,9 @@ impl App {
                 if let Some(buffer) = &line_buffer {
                     pass.push_debug_group("debug lines");
                     gfx.renderer
-                        .draw_lines(&mut pass, &world.frame_bind_group, buffer, line_count);
+                        .draw_lines(&mut pass, &base.unlit, buffer, line_count);
                     pass.pop_debug_group();
                 }
-
-                self.stats.cluster = level.bsp.point_cluster(camera.position);
             }
         }
     }
@@ -829,7 +773,7 @@ impl App {
 
         let s = self.stats;
         let message = format!(
-            "{:.0} fps | cpu {:.2} ms, gpu {:.2} ms | {}/{} surfaces ({:.0}% culled) | {}/{} props | {} tris | {} draws | {} lights, {} shadow views | cluster {}",
+            "{:.0} fps | cpu {:.2} ms, gpu {:.2} ms | {}/{} surfaces ({:.0}% culled) | {}/{} props | {} tris | {} draws | {} lights, {} shadow views | cell {}",
             1.0 / real_dt.max(1e-6),
             self.cost.cpu,
             self.cost.gpu,
@@ -842,7 +786,7 @@ impl App {
             s.draw_calls,
             s.lights,
             s.shadow_views,
-            s.cluster
+            s.cluster.map_or("none".to_string(), |c| c.to_string())
         );
         self.engine.console.print(message);
     }

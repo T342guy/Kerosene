@@ -21,7 +21,7 @@ pub struct Renderer {
     /// The layout and sampler every material binds through.
     pub materials: MaterialBindings,
     pub(super) camera_buffer: wgpu::Buffer,
-    /// One [`ModelUniform`] per thing posed: brush models, then props. Slot 0
+    /// One [`ModelUniform`] per thing posed: doors and their like, then props. Slot 0
     /// is the world, which never moves.
     pub(super) models: Slots,
     /// Bone palettes: slot 0 the identity, which every model that is not

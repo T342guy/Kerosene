@@ -33,7 +33,7 @@
 // stable API. See src/docs/versioning.md.
 #![warn(missing_docs)]
 
-mod brushes;
+mod level;
 mod movement;
 // Box3D props. Outside the SemVer promise, and undocumented item by item.
 #[allow(missing_docs)]
@@ -48,7 +48,7 @@ pub use movement::{
 pub use rigid::PhysicsWorld;
 #[cfg(any(test, feature = "test-world"))]
 pub use world::BoxWorld;
-pub use world::{BspWorld, CollisionWorld, sweep_point_vs_box};
+pub use world::{CollisionWorld, sweep_point_vs_box};
 
 use kerosene_math::Vec3;
 

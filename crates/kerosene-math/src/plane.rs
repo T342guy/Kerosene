@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 use crate::{NORMAL_EPSILON, ON_EPSILON, PLANE_DIST_EPSILON, major_axis, snap_normal};
 use glam::Vec3;
-use std::collections::HashMap;
 
 /// Which side of a plane something lies on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,8 +28,7 @@ pub enum PlaneKind {
     Y = 1,
     /// Facing along Z: `z = dist`.
     Z = 2,
-    /// Non-axial. The stored axis is the one the normal leans on most, which
-    /// the BSP builder uses to prefer axial splits.
+    /// Non-axial, leaning most on X.
     AnyX = 3,
     /// Non-axial, leaning most on Y.
     AnyY = 4,
@@ -214,142 +212,6 @@ impl Plane {
     }
 }
 
-/// Interning table that collapses duplicate planes and stores each one
-/// alongside its opposite.
-///
-/// Planes always live in pairs at indices `2k` and `2k + 1`, so flipping a
-/// plane reference is `index ^ 1`. The BSP format and every compiler stage
-/// rely on that identity: a node stores one plane index and its two children
-/// implicitly use the plane and its inverse.
-///
-/// Interning matters for more than file size. Two brush faces that were meant
-/// to be coplanar must end up sharing *one* plane index, or the tree splits
-/// along a hair's-width wedge between them and the compile explodes.
-#[derive(Default, Clone)]
-pub struct PlaneSet {
-    planes: Vec<Plane>,
-    /// Buckets keyed by truncated `|dist|`; each holds indices into `planes`.
-    buckets: HashMap<i64, Vec<u32>>,
-}
-
-impl PlaneSet {
-    /// An empty set.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// How many distinct planes it holds.
-    pub fn len(&self) -> usize {
-        self.planes.len()
-    }
-    /// Whether it holds none.
-    pub fn is_empty(&self) -> bool {
-        self.planes.is_empty()
-    }
-    /// Every plane, in the order they were first interned.
-    pub fn planes(&self) -> &[Plane] {
-        &self.planes
-    }
-
-    /// The plane at `index`, as [`insert`](PlaneSet::insert) returned it.
-    #[inline]
-    pub fn get(&self, index: u32) -> Plane {
-        self.planes[index as usize]
-    }
-
-    /// Intern a plane, returning its index.
-    ///
-    /// If the plane (or its inverse) is already present the existing index is
-    /// reused -- `index ^ 1` when the match was against the inverse.
-    pub fn insert(&mut self, plane: Plane) -> u32 {
-        let plane = Plane {
-            normal: snap_normal(plane.normal.normalize_or_zero()),
-            dist: snap_dist(plane.dist),
-        };
-
-        if let Some(i) = self.find(&plane) {
-            return i;
-        }
-        let flipped = plane.flipped();
-        if let Some(i) = self.find(&flipped) {
-            return i ^ 1;
-        }
-
-        // Store the canonical orientation first so that the pair ordering is
-        // reproducible between runs -- a compile that shuffles plane indices
-        // produces gratuitously different .kbsp files.
-        let base = self.planes.len() as u32;
-        let (a, b) = if is_canonical(plane.normal) {
-            (plane, flipped)
-        } else {
-            (flipped, plane)
-        };
-        self.push(a);
-        self.push(b);
-        if is_canonical(plane.normal) {
-            base
-        } else {
-            base + 1
-        }
-    }
-
-    fn push(&mut self, p: Plane) {
-        let idx = self.planes.len() as u32;
-        self.buckets.entry(bucket_of(p.dist)).or_default().push(idx);
-        self.planes.push(p);
-    }
-
-    fn find(&self, plane: &Plane) -> Option<u32> {
-        let k = bucket_of(plane.dist);
-        // A plane sitting near a bucket boundary can legitimately match an
-        // entry filed one bucket over, so sweep the neighbours too.
-        for key in [k - 1, k, k + 1] {
-            if let Some(list) = self.buckets.get(&key) {
-                for &i in list {
-                    if self.planes[i as usize].approx_eq(plane) {
-                        return Some(i);
-                    }
-                }
-            }
-        }
-        None
-    }
-}
-
-#[inline]
-fn bucket_of(dist: f32) -> i64 {
-    dist.floor() as i64
-}
-
-/// Round a plane distance to 1/8 unit when it is very close to it.
-///
-/// Brush vertices land on integers or simple fractions; letting accumulated
-/// float error keep a plane at 63.999996 instead of 64 defeats interning.
-#[inline]
-fn snap_dist(d: f32) -> f32 {
-    let r = (d * 8.0).round() / 8.0;
-    if (d - r).abs() < PLANE_DIST_EPSILON {
-        r
-    } else {
-        d
-    }
-}
-
-/// Whether a normal is in the orientation we store first in a plane pair.
-///
-/// The rule only has to be deterministic, not meaningful: positive along the
-/// dominant axis, matching Source's habit of filing axial planes normal-positive.
-fn is_canonical(n: Vec3) -> bool {
-    let ax = major_axis(n);
-    if n[ax] > 0.0 {
-        return true;
-    }
-    if n[ax] < 0.0 {
-        return false;
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,49 +247,6 @@ mod tests {
             .unwrap();
         // Exactly on the plane, not merely near it.
         assert_eq!(hit.z, 32.0);
-    }
-
-    #[test]
-    fn plane_pairs_are_index_xor_one() {
-        let mut set = PlaneSet::new();
-        let a = set.insert(Plane::new(Vec3::Z, 64.0));
-        let b = set.insert(Plane::new(-Vec3::Z, -64.0));
-        assert_eq!(a ^ 1, b);
-        assert_eq!(set.len(), 2, "the inverse must not allocate a new pair");
-        assert_eq!(set.get(a).normal, Vec3::Z);
-        assert_eq!(set.get(b).normal, -Vec3::Z);
-    }
-
-    #[test]
-    fn near_identical_planes_intern_together() {
-        let mut set = PlaneSet::new();
-        let a = set.insert(Plane::new(Vec3::new(0.0, 0.0, 1.0), 64.0));
-        let b = set.insert(Plane::new(
-            Vec3::new(1e-7, -1e-7, 1.0).normalize(),
-            64.000_01,
-        ));
-        assert_eq!(a, b);
-        assert_eq!(set.len(), 2);
-    }
-
-    #[test]
-    fn distinct_planes_stay_distinct() {
-        let mut set = PlaneSet::new();
-        let a = set.insert(Plane::new(Vec3::Z, 64.0));
-        let b = set.insert(Plane::new(Vec3::Z, 65.0));
-        assert_ne!(a, b);
-        assert_ne!(a ^ 1, b);
-        assert_eq!(set.len(), 4);
-    }
-
-    #[test]
-    fn interning_survives_bucket_boundaries() {
-        // dist just under and just over an integer boundary -- different
-        // buckets, same plane.
-        let mut set = PlaneSet::new();
-        let a = set.insert(Plane::new(Vec3::X, 63.999_9));
-        let b = set.insert(Plane::new(Vec3::X, 64.000_1));
-        assert_eq!(a, b, "bucket boundary must not split one plane in two");
     }
 
     #[test]

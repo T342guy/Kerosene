@@ -26,7 +26,7 @@ mod build;
 
 use crate::flags::contents as content_flags;
 use bytemuck::{Pod, Zeroable};
-use kerosene_math::{Aabb, DIST_EPSILON, Plane, Vec3};
+use kerosene_math::{Aabb, DIST_EPSILON, Plane, Vec3, Winding};
 
 /// A closed convex solid.
 #[repr(C)]
@@ -253,6 +253,51 @@ impl Collision {
         self.planes
             .get(first..first + hull.plane_count as usize)
             .unwrap_or_default()
+    }
+
+    /// The hulls and the triangles in the tree at `root`.
+    pub fn solids(&self, root: u32) -> (Vec<u32>, Vec<u32>) {
+        let (mut hulls, mut triangles) = (Vec::new(), Vec::new());
+        let mut stack = vec![root];
+        while let Some(index) = stack.pop() {
+            let Some(node) = self.nodes.get(index as usize) else {
+                continue;
+            };
+            if node.count == 0 {
+                stack.extend([node.first, index + 1]);
+                continue;
+            }
+            let first = node.first as usize;
+            for item in &self.items[first..first + node.count as usize] {
+                match item & TRIANGLE {
+                    0 => hulls.push(*item),
+                    _ => triangles.push(item & !TRIANGLE),
+                }
+            }
+        }
+        // As they were added, and not as they happen to hang.
+        hulls.sort_unstable();
+        triangles.sort_unstable();
+        (hulls, triangles)
+    }
+
+    /// Where a hull's corners are, worked back out of its planes.
+    pub fn hull_corners(&self, hull: &Hull) -> Vec<Vec3> {
+        let faces: Vec<Plane> = self
+            .hull_planes(hull)
+            .iter()
+            .filter(|p| p.material & BEVEL == 0)
+            .map(|p| Plane::new(Vec3::from_array(p.normal), p.dist))
+            .collect();
+        let mut out: Vec<Vec3> = Vec::new();
+        for face in Winding::faces_of(&faces).iter().flatten() {
+            for p in &face.points {
+                if out.iter().all(|q| q.distance_squared(*p) > 0.01) {
+                    out.push(*p);
+                }
+            }
+        }
+        out
     }
 
     /// A triangle's corners.

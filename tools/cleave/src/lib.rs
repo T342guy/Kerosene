@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Cleave -- the Kerosene BSP compiler, as a library.
+//! Cleave -- the Kerosene geometry compiler, as a library.
 //!
-//! The command-line tool is a thin wrapper over [`pipeline::compile`]. Exposing
-//! the compile as a library is what lets other crates -- Chisel, and the
-//! engine's own integration tests -- build a map without shelling out to a
-//! binary and without a temporary file in between.
+//! Turns the shapes of a level into what the engine draws and collides with.
+//! The command-line tool is a thin wrapper over [`compile()`]. Exposing the
+//! compile as a library is what lets other crates -- Chisel, and the engine's
+//! own integration tests -- build a level without shelling out to a binary and
+//! without a temporary file in between.
 
-pub mod brush;
+pub mod charts;
 mod cli;
-pub mod csg;
-pub mod emit;
+pub mod compile;
+pub mod faces;
+pub mod hidden;
 pub mod material;
-pub mod mesh;
-pub mod pipeline;
-pub mod portal;
-pub mod scene;
 pub mod sections;
-pub mod tree;
-pub mod walk;
+pub mod shape;
+pub mod space;
+pub mod textures;
 
 pub use cli::run;
-pub use pipeline::{CompileError, CompileOptions, CompileOutput, Stats, compile, lint_materials};
+pub use compile::{Error, Options, Output, Stats, Texture, compile};
+
+/// Something a designer should be told about, which does not stop a compile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    /// The shape it is about, or 0 for none in particular.
+    pub id: u32,
+    pub message: String,
+}

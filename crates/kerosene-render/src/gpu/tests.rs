@@ -157,15 +157,15 @@ fn bloom_halves_a_target_until_there_is_nothing_left_to_blur() {
 
 #[test]
 fn the_vertex_layout_matches_the_mesh_vertex() {
-    use crate::mesh::WorldVertex;
-    assert_eq!(std::mem::size_of::<WorldVertex>(), 60);
+    use crate::mesh::Vertex;
+    assert_eq!(std::mem::size_of::<Vertex>(), 60);
     // The attribute offsets in `Renderer::new` assume this layout.
-    assert_eq!(std::mem::offset_of!(WorldVertex, position), 0);
-    assert_eq!(std::mem::offset_of!(WorldVertex, normal), 12);
-    assert_eq!(std::mem::offset_of!(WorldVertex, uv), 24);
-    assert_eq!(std::mem::offset_of!(WorldVertex, lightmap_uv), 32);
-    assert_eq!(std::mem::offset_of!(WorldVertex, tangent), 40);
-    assert_eq!(std::mem::offset_of!(WorldVertex, probe), 56);
+    assert_eq!(std::mem::offset_of!(Vertex, position), 0);
+    assert_eq!(std::mem::offset_of!(Vertex, normal), 12);
+    assert_eq!(std::mem::offset_of!(Vertex, uv), 24);
+    assert_eq!(std::mem::offset_of!(Vertex, lightmap_uv), 32);
+    assert_eq!(std::mem::offset_of!(Vertex, tangent), 40);
+    assert_eq!(std::mem::offset_of!(Vertex, probe), 56);
 }
 
 #[test]

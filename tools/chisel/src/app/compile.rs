@@ -8,25 +8,9 @@ use kerosene_toolui::widgets;
 
 impl ChiselApp {
     /// Pick up whatever the compile left behind.
-    ///
-    /// Chiefly the leak trace: Cleave writes one beside the map when the world
-    /// is not sealed, and it is only worth writing if something draws it. A
-    /// clean compile clears the last one, so a fixed leak stops being shown.
     pub(super) fn after_compile(&mut self) {
         let Some(job) = &self.compile else { return };
         let failed = job.failed;
-        let map = job
-            .output()
-            .map(|p| p.to_path_buf())
-            .or_else(|| self.document.path.clone().map(|p| p.with_extension("kbsp")));
-
-        // Cleared first, and unconditionally. A trace is about one compile,
-        // and keeping the last one around because this compile wrote none is
-        // how a fixed map goes on reporting a leak.
-        self.leak = crate::leak::LeakTrace::default();
-        if let Some(trace) = map.as_deref().and_then(crate::leak::LeakTrace::beside) {
-            self.leak = trace;
-        }
 
         // Alchemy may have just produced textures that failed to load when
         // the editor started. Without this the pane keeps drawing the flat
@@ -40,13 +24,6 @@ impl ChiselApp {
 
         self.status = if failed {
             "compile failed".into()
-        } else if let Some(at) = self.leak.origin() {
-            format!(
-                "compiled, but the map LEAKS -- follow the red line from {} {} {}",
-                kerosene_math::format_float(at.x),
-                kerosene_math::format_float(at.y),
-                kerosene_math::format_float(at.z),
-            )
         } else {
             "compile finished".into()
         };
@@ -186,13 +163,6 @@ impl ChiselApp {
                              compiled. Without it, a material that has never been through \
                              Alchemy loads as the missing-material checkerboard.",
                         );
-                    ui.checkbox(&mut settings.ignore_leaks, "build even if the map leaks")
-                        .on_hover_text(
-                            "A map that leaks has no sealed inside, so visibility is near \
-                             useless and light bleeds through walls. Cleave normally \
-                             refuses to build one. With this it builds anyway and writes a \
-                             .kleak trace beside the map showing the way out.",
-                        );
                 });
                 if running {
                     ui.horizontal(|ui| {
@@ -217,14 +187,14 @@ impl ChiselApp {
                 }
                 if ui
                     .add_enabled(!running, egui::Button::new("full"))
-                    .on_hover_text("Full visibility and lighting, keeping every other choice.")
+                    .on_hover_text("Full acoustics and lighting, keeping every other choice.")
                     .clicked()
                 {
                     start = Some(Some(Quality::Full));
                 }
                 if ui
                     .add_enabled(!running, egui::Button::new("fast"))
-                    .on_hover_text("Quick visibility and lighting, keeping every other choice.")
+                    .on_hover_text("Quick acoustics and lighting, keeping every other choice.")
                     .clicked()
                 {
                     start = Some(Some(Quality::Fast));
@@ -251,8 +221,7 @@ impl ChiselApp {
     /// window is showing.
     ///
     /// The presets used to build a whole fresh `CompileSettings`, which threw
-    /// away the leak checkbox on the way to the compiler -- so ticking it did
-    /// nothing at all.
+    /// away whatever was ticked on the way to the compiler.
     pub(super) fn compile_now(&mut self, quality: Quality) {
         self.compile_settings.set_quality(quality);
         let settings = self.compile_settings.clone();
@@ -263,7 +232,7 @@ impl ChiselApp {
         self.commit_properties();
         self.commit_property_window();
         // One at a time: a second pipeline over the same files would race
-        // the first for the `.kbsp`, and the first's log would vanish
+        // the first for the `.kscene_c`, and the first's log would vanish
         // with its channel.
         if self.compile.as_ref().is_some_and(|job| !job.finished) {
             self.status = "already compiling; wait for it to finish".into();

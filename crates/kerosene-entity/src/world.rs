@@ -473,7 +473,7 @@ impl EntityWorld {
     /// the geometry rather than from a keyvalue.
     ///
     /// The lump and the bounds are handed in, rather than read out of a
-    /// `.kbsp` here, so that entities do not depend on the world format:
+    /// `.kscene_c` here, so that entities do not depend on the world format:
     /// the engine, which loads both, joins them.
     pub fn load_from_lump(
         &mut self,

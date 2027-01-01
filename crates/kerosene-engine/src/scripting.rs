@@ -352,9 +352,8 @@ impl Engine {
         };
         let world = &self.entities;
         let everywhere = entity.has_spawnflag(crate::audio::SF_EVERYWHERE);
-        // A brush entity's origin is how far it has moved from where it was
-        // compiled, not where it is: a door's sound comes from the middle of
-        // the door.
+        // What a door turns about can be out at its edge. Its sound comes from
+        // the middle of it.
         let origin = match entity.brush_model {
             Some(_) => {
                 let vec = |key| {

@@ -9,9 +9,10 @@
 use super::*;
 use crate::probe::SPEED_OF_SOUND;
 use kerosene_asset::{AcousticProfile, SurfaceProperty};
-use kerosene_bsp::acoustics::{NO_ROOM, room_flags};
 use kerosene_map::{Entity, Map, Solid};
 use kerosene_math::{Aabb, Vec3};
+use kerosene_world::cells::Link;
+use kerosene_world::{AcousticRoom, NO_ROOM};
 
 const WALL: f32 = 16.0;
 
@@ -67,16 +68,15 @@ fn cube_map(size: f32, material: &str) -> Map {
 
 /// Compile, and read the materials off their names: `concrete/x` absorbs
 /// like concrete. No content tree needed.
-fn compiled(map: &Map) -> (kerosene_bsp::Bsp, PortalGraph, Absorption) {
-    let out = cleave::compile(map, &cleave::CompileOptions::default()).expect("should compile");
-    assert!(out.leak.is_none(), "the test map leaks");
-    let bsp = kerosene_bsp::Bsp::from_bytes(&out.bsp.to_bytes(), "test.kbsp").unwrap();
-    let graph = PortalGraph::parse(&out.prt).expect("portal graph");
-    let absorption = Absorption::build(&bsp, |name| {
+fn compiled(map: &Map) -> (World, Absorption) {
+    let world = cleave::compile(map, &Default::default())
+        .expect("should compile")
+        .world;
+    let absorption = Absorption::build(&world, |name| {
         let family = name.split('/').next().unwrap_or(name);
         Some(AcousticProfile::of(&SurfaceProperty::parse(family)))
     });
-    (bsp, graph, absorption)
+    (world, absorption)
 }
 
 /// Eyring's decay for a box: mean free path `4V/S`, and 60 dB is `ln 10^-6`
@@ -99,8 +99,8 @@ fn within(actual: f32, expected: f32, fraction: f32, what: &str) {
 
 #[test]
 fn a_concrete_cube_rings_as_eyring_says() {
-    let (bsp, graph, absorption) = compiled(&cube_map(256.0, "concrete/wall"));
-    let (acoustics, report) = compute(&bsp, Some(&graph), &absorption, &Options::DEFAULT);
+    let (world, absorption) = compiled(&cube_map(256.0, "concrete/wall"));
+    let (acoustics, report) = compute(&world, &absorption, &Options::DEFAULT);
     assert!(report.probed > 0);
     assert_eq!(report.unplaced, 0, "{report:?}");
     assert_eq!(
@@ -134,18 +134,18 @@ fn a_concrete_cube_rings_as_eyring_says() {
         "a concrete cube should be wet: {}",
         room.wet
     );
-    assert_eq!(bsp.leaves.len(), acoustics.leaf_room.len());
-    let (index, _) = acoustics.room_of_leaf(bsp.point_leaf(Vec3::ZERO)).unwrap();
+    assert_eq!(world.cells.clusters.len(), acoustics.cluster_room.len());
+    let (index, _) = room_at(&acoustics, &world, Vec3::ZERO).unwrap();
     assert_eq!(index, 0);
 }
 
 #[test]
 fn a_carpeted_cube_is_deader() {
-    let (bsp, graph, absorption) = compiled(&cube_map(256.0, "carpet/floor"));
-    let (acoustics, _) = compute(&bsp, Some(&graph), &absorption, &Options::DEFAULT);
+    let (world, absorption) = compiled(&cube_map(256.0, "carpet/floor"));
+    let (acoustics, _) = compute(&world, &absorption, &Options::DEFAULT);
     let carpet = &acoustics.rooms[0];
-    let (bsp, graph, absorption) = compiled(&cube_map(256.0, "concrete/wall"));
-    let (acoustics, _) = compute(&bsp, Some(&graph), &absorption, &Options::DEFAULT);
+    let (world, absorption) = compiled(&cube_map(256.0, "concrete/wall"));
+    let (acoustics, _) = compute(&world, &absorption, &Options::DEFAULT);
     let concrete = &acoustics.rooms[0];
     for band in 1..4 {
         assert!(
@@ -180,10 +180,10 @@ fn a_box_open_to_the_sky_is_outdoors() {
         ],
     );
     spawn_at(&mut map, Vec3::new(0.0, 0.0, -96.0));
-    let (bsp, graph, absorption) = compiled(&map);
-    let (acoustics, report) = compute(&bsp, Some(&graph), &absorption, &Options::DEFAULT);
+    let (world, absorption) = compiled(&map);
+    let (acoustics, report) = compute(&world, &absorption, &Options::DEFAULT);
     assert!(!acoustics.rooms.is_empty(), "{report:?}");
-    let room = room_at_or_first(&acoustics, &bsp);
+    let room = room_at(&acoustics, &world, Vec3::ZERO).unwrap().1;
     assert!(room.has(room_flags::OUTDOOR), "openness {}", room.openness);
     assert!(room.openness > 0.5, "{}", room.openness);
     assert!(
@@ -261,14 +261,12 @@ fn hall_and_closet() -> (Map, Aabb, Aabb) {
 #[test]
 fn a_hall_and_a_closet_through_a_door_are_two_rooms() {
     let (map, hall, closet) = hall_and_closet();
-    let (bsp, graph, absorption) = compiled(&map);
-    let (acoustics, report) = compute(&bsp, Some(&graph), &absorption, &Options::DEFAULT);
+    let (world, absorption) = compiled(&map);
+    let (acoustics, report) = compute(&world, &absorption, &Options::DEFAULT);
     assert!(acoustics.rooms.len() >= 2, "{report:?}");
-    let (hall_room, hall_acoustics) = acoustics
-        .room_of_leaf(bsp.point_leaf(hall.center()))
-        .expect("the hall's centre should be in a room");
-    let (closet_room, closet_acoustics) = acoustics
-        .room_of_leaf(bsp.point_leaf(closet.center()))
+    let (hall_room, hall_acoustics) =
+        room_at(&acoustics, &world, hall.center()).expect("the hall's centre should be in a room");
+    let (closet_room, closet_acoustics) = room_at(&acoustics, &world, closet.center())
         .expect("the closet's centre should be in a room");
     assert_ne!(hall_room, closet_room, "the doorway should keep them apart");
     assert!(
@@ -278,12 +276,8 @@ fn a_hall_and_a_closet_through_a_door_are_two_rooms() {
         closet_acoustics.rt60[2]
     );
     assert!(hall_acoustics.mean_free_path > closet_acoustics.mean_free_path);
-    // Every non-solid leaf ended up somewhere.
-    for (i, leaf) in bsp.leaves.iter().enumerate() {
-        if !leaf.is_solid() && leaf.has_vis() {
-            assert_ne!(acoustics.leaf_room[i], NO_ROOM, "leaf {i} is in no room");
-        }
-    }
+    // Everywhere ended up in one or the other.
+    assert!(!acoustics.cluster_room.contains(&NO_ROOM));
 }
 
 #[test]
@@ -295,42 +289,59 @@ fn a_placed_override_has_the_last_word() {
     e.set("rt60", "0.4 0.3 0.2 0.1");
     e.set("wet", "0.1");
     map.entities.push(e);
-    let (bsp, graph, absorption) = compiled(&map);
-    let (acoustics, report) = compute(&bsp, Some(&graph), &absorption, &Options::FAST);
+    let (world, absorption) = compiled(&map);
+    let (acoustics, report) = compute(&world, &absorption, &Options::FAST);
     assert_eq!(report.overridden_rooms, 1);
     let room = &acoustics.rooms[0];
     assert_eq!(room.rt60, [0.4, 0.3, 0.2, 0.1]);
     assert_eq!(room.wet, 0.1);
     assert!(room.has(room_flags::OVERRIDE));
     // What was not set was measured, and measured the same as without.
-    let (plain, _, _) = compiled(&cube_map(256.0, "concrete/wall"));
-    let (plain_acoustics, _) = compute(&plain, Some(&graph), &absorption, &Options::FAST);
+    let (plain, _) = compiled(&cube_map(256.0, "concrete/wall"));
+    let (plain_acoustics, _) = compute(&plain, &absorption, &Options::FAST);
     assert_eq!(room.predelay, plain_acoustics.rooms[0].predelay);
     assert_eq!(room.mean_free_path, plain_acoustics.rooms[0].mean_free_path);
 }
 
 #[test]
 fn the_same_map_compiles_to_the_same_bytes() {
-    let (bsp, graph, absorption) = compiled(&cube_map(192.0, "wood/panel"));
-    let (a, _) = compute(&bsp, Some(&graph), &absorption, &Options::FAST);
-    let (b, _) = compute(&bsp, Some(&graph), &absorption, &Options::FAST);
+    let (world, absorption) = compiled(&cube_map(192.0, "wood/panel"));
+    let (a, _) = compute(&world, &absorption, &Options::FAST);
+    let (b, _) = compute(&world, &absorption, &Options::FAST);
     assert_eq!(a, b);
     assert_eq!(a.encode(), b.encode());
 }
 
 #[test]
-fn without_a_portal_file_bounds_join_the_leaves() {
-    let (bsp, graph, absorption) = compiled(&cube_map(256.0, "concrete/wall"));
-    let (with, _) = compute(&bsp, Some(&graph), &absorption, &Options::FAST);
-    let (without, _) = compute(&bsp, None, &absorption, &Options::FAST);
-    assert_eq!(with.rooms.len(), without.rooms.len());
-    assert_eq!(with.leaf_room, without.leaf_room);
+fn a_bigger_room_rings_as_eyring_says_too() {
+    let (world, absorption) = compiled(&cube_map(700.0, "wood/panel"));
+    let (acoustics, report) = compute(&world, &absorption, &Options::DEFAULT);
+    assert_eq!(acoustics.rooms.len(), 1, "one cube, one room: {report:?}");
+    acoustics.validate(world.cells.clusters.len()).unwrap();
+    let room = &acoustics.rooms[0];
+    let wood = AcousticProfile::of(&SurfaceProperty::parse("wood"));
+    for band in 0..4 {
+        let (expected, path) = eyring(Vec3::splat(700.0), wood.band(band), band);
+        within(room.rt60[band], expected, 0.2, &format!("band {band} rt60"));
+        within(room.mean_free_path, path, 0.2, "mean free path");
+    }
+    // The space inside the walls, near enough.
+    within(room.volume, 700f32.powi(3), 0.25, "volume");
+}
+
+/// The room a point is in.
+fn room_at<'a>(
+    acoustics: &'a Acoustics,
+    world: &World,
+    at: Vec3,
+) -> Option<(u16, &'a AcousticRoom)> {
+    acoustics.room_of_cluster(world.cluster_at(at)?.into())
 }
 
 // ---- the pieces on their own --------------------------------------------
 
-fn leaf(rt60: f32, path: f32, openness: f32) -> LeafAcoustics {
-    LeafAcoustics {
+fn heard(rt60: f32, path: f32, openness: f32) -> Heard {
+    Heard {
         rt60: [rt60; 4],
         absorption: [0.1; 4],
         mean_free_path: path,
@@ -356,63 +367,68 @@ fn volumes(bounds: &[Aabb]) -> Vec<f32> {
     bounds.iter().map(|b| b.size().element_product()).collect()
 }
 
-#[test]
-fn a_tiny_leaf_takes_its_widest_neighbours_figures() {
-    let mut leaves = vec![
-        Ok(leaf(2.0, 200.0, 0.0)),
-        Err(Skipped::Tiny),
-        Err(Skipped::NoPoint),
-        Ok(leaf(0.3, 50.0, 0.0)),
-        Err(Skipped::Solid),
-    ];
-    let adjacency = Adjacency {
-        edges: vec![(0, 1, 10.0), (1, 2, 5.0), (2, 3, 50.0), (3, 4, 1.0)],
-    };
-    assert_eq!(rooms::inherit(&mut leaves, &adjacency), 2);
-    let one = leaves[1].unwrap();
-    assert!(one.inherited);
-    assert_eq!(one.rt60, [2.0; 4], "leaf 1 borders only leaf 0 with data");
-    let two = leaves[2].unwrap();
-    assert_eq!(two.rt60, [0.3; 4], "leaf 2's widest join is to leaf 3");
-    assert_eq!(leaves[4], Err(Skipped::Solid), "solid stays solid");
+/// Clusters joined by openings this big.
+fn joined(bounds: &[Aabb], openings: &[(u32, u32, f32)]) -> Adjacency {
+    let link = |&(a, b, area)| Link { a, b, area };
+    Adjacency::from_links(&openings.iter().map(link).collect::<Vec<_>>(), bounds)
 }
 
 #[test]
-fn alike_leaves_merge_and_different_ones_do_not() {
-    let leaves: Vec<Result<LeafAcoustics, Skipped>> = vec![
-        Ok(leaf(2.0, 200.0, 0.0)),
-        Ok(leaf(2.1, 210.0, 0.0)),
-        Ok(leaf(1.9, 190.0, 0.0)),
-        Ok(leaf(0.4, 60.0, 0.0)),
-        Ok(leaf(0.42, 62.0, 0.0)),
-        Err(Skipped::Solid),
+fn a_tiny_place_takes_its_widest_neighbours_figures() {
+    let mut places = vec![
+        Ok(heard(2.0, 200.0, 0.0)),
+        Err(Skipped::Tiny),
+        Err(Skipped::NoPoint),
+        Ok(heard(0.3, 50.0, 0.0)),
+        Err(Skipped::NoPoint),
+    ];
+    let adjacency = joined(&unit_boxes(5), &[(0, 1, 10.0), (1, 2, 5.0), (2, 3, 50.0)]);
+    assert_eq!(rooms::inherit(&mut places, &adjacency), 2);
+    let one = places[1].unwrap();
+    assert!(one.inherited);
+    assert_eq!(one.rt60, [2.0; 4], "1 borders only 0 with figures");
+    let two = places[2].unwrap();
+    assert_eq!(two.rt60, [0.3; 4], "2 opens widest onto 3");
+    assert_eq!(places[4], Err(Skipped::NoPoint), "4 opens onto nothing");
+}
+
+#[test]
+fn alike_places_merge_and_different_ones_do_not() {
+    let places: Vec<Result<Heard, Skipped>> = vec![
+        Ok(heard(2.0, 200.0, 0.0)),
+        Ok(heard(2.1, 210.0, 0.0)),
+        Ok(heard(1.9, 190.0, 0.0)),
+        Ok(heard(0.4, 60.0, 0.0)),
+        Ok(heard(0.42, 62.0, 0.0)),
+        Err(Skipped::NoPoint),
     ];
     let bounds = unit_boxes(6);
-    let adjacency = Adjacency {
-        edges: vec![
+    let adjacency = joined(
+        &bounds,
+        &[
             (0, 1, 100.0),
             (1, 2, 100.0),
             (2, 3, 100.0),
             (3, 4, 100.0),
             (4, 5, 100.0),
         ],
-    };
+    );
     let acoustics = rooms::cluster(
-        &leaves,
+        &places,
         &bounds,
         &volumes(&bounds),
         &adjacency,
         Tolerance::DEFAULT,
     );
     assert_eq!(acoustics.rooms.len(), 2);
-    assert_eq!(acoustics.leaf_room[0], acoustics.leaf_room[1]);
-    assert_eq!(acoustics.leaf_room[1], acoustics.leaf_room[2]);
-    assert_eq!(acoustics.leaf_room[3], acoustics.leaf_room[4]);
-    assert_ne!(acoustics.leaf_room[2], acoustics.leaf_room[3]);
-    assert_eq!(acoustics.leaf_room[5], NO_ROOM);
-    // Largest room first, and the record is the mean of its leaves.
-    assert_eq!(acoustics.leaf_room[0], 0);
-    assert_eq!(acoustics.rooms[0].leaf_count, 3);
+    assert_eq!(acoustics.cluster_room[0], acoustics.cluster_room[1]);
+    assert_eq!(acoustics.cluster_room[1], acoustics.cluster_room[2]);
+    assert_eq!(acoustics.cluster_room[3], acoustics.cluster_room[4]);
+    assert_ne!(acoustics.cluster_room[2], acoustics.cluster_room[3]);
+    assert_eq!(acoustics.cluster_room[5], NO_ROOM);
+    // Largest room first, and the record is the mean of its clusters.
+    assert_eq!(acoustics.cluster_room[0], 0);
+    assert_eq!(acoustics.rooms[0].clusters, 3);
     within(acoustics.rooms[0].rt60[0], 2.0, 0.05, "merged rt60");
     within(
         acoustics.rooms[0].mean_free_path,
@@ -425,15 +441,31 @@ fn alike_leaves_merge_and_different_ones_do_not() {
 }
 
 #[test]
-fn water_never_merges_with_air() {
-    let mut wet = leaf(1.0, 100.0, 0.0);
-    wet.water = true;
-    let leaves = vec![Ok(leaf(1.0, 100.0, 0.0)), Ok(wet)];
-    let adjacency = Adjacency {
-        edges: vec![(0, 1, 100.0)],
+fn one_place_cut_in_two_is_one_room_and_a_doorway_still_is_not() {
+    // The near half of a carpeted cupboard hears more of the hall outside.
+    let places = vec![Ok(heard(0.26, 148.0, 0.0)), Ok(heard(0.34, 163.0, 0.0))];
+    let bounds = unit_boxes(2);
+    let rooms = |places: &[Result<Heard, Skipped>], area: f32| {
+        let adjacency = joined(&bounds, &[(0, 1, area)]);
+        let volumes = [1e6; 2];
+        let all = rooms::cluster(places, &bounds, &volumes, &adjacency, Tolerance::DEFAULT);
+        all.rooms.len()
     };
+    assert_eq!(rooms(&places, 64.0 * 64.0), 1, "nothing between them");
+    assert_eq!(rooms(&places, 32.0 * 48.0), 2, "a doorway");
+    // And a cave is not its mouth, however wide.
+    let cave = vec![Ok(heard(3.0, 300.0, 0.1)), Ok(heard(1.0, 300.0, 0.8))];
+    assert_eq!(rooms(&cave, 64.0 * 64.0), 2);
+}
+
+#[test]
+fn water_never_merges_with_air() {
+    let mut wet = heard(1.0, 100.0, 0.0);
+    wet.water = true;
+    let places = vec![Ok(heard(1.0, 100.0, 0.0)), Ok(wet)];
+    let adjacency = joined(&unit_boxes(2), &[(0, 1, 100.0)]);
     let acoustics = rooms::cluster(
-        &leaves,
+        &places,
         &unit_boxes(2),
         &volumes(&unit_boxes(2)),
         &adjacency,
@@ -445,133 +477,26 @@ fn water_never_merges_with_air() {
 
 #[test]
 fn a_niche_joins_the_room_it_opens_onto() {
-    // Two big leaves that disagree, and a niche between them that is
-    // closest to the second but shares more portal with the first.
-    let leaves = vec![
-        Ok(leaf(2.0, 200.0, 0.0)),
-        Ok(leaf(1.0, 200.0, 0.0)),
-        Ok(leaf(0.5, 100.0, 0.0)),
+    // Two big places that disagree, and a niche between them that is
+    // closest to the second but opens wider onto the first.
+    let places = vec![
+        Ok(heard(2.0, 200.0, 0.0)),
+        Ok(heard(1.0, 200.0, 0.0)),
+        Ok(heard(0.5, 100.0, 0.0)),
     ];
     let bounds = vec![
         Aabb::new(Vec3::ZERO, Vec3::splat(256.0)),
         Aabb::new(Vec3::new(256.0, 0.0, 0.0), Vec3::new(272.0, 16.0, 16.0)),
         Aabb::new(Vec3::new(272.0, 0.0, 0.0), Vec3::new(528.0, 256.0, 256.0)),
     ];
-    let adjacency = Adjacency {
-        edges: vec![(0, 1, 200.0), (1, 2, 50.0)],
-    };
+    let adjacency = joined(&bounds, &[(0, 1, 200.0), (1, 2, 50.0)]);
     let acoustics = rooms::cluster(
-        &leaves,
+        &places,
         &bounds,
         &volumes(&bounds),
         &adjacency,
         Tolerance::DEFAULT,
     );
     assert_eq!(acoustics.rooms.len(), 2);
-    assert_eq!(acoustics.leaf_room[1], acoustics.leaf_room[0]);
-}
-
-/// The room at the map's origin, or the first, for tests on a single space
-/// that may be split.
-fn room_at_or_first<'a>(
-    acoustics: &'a Acoustics,
-    bsp: &kerosene_bsp::Bsp,
-) -> &'a kerosene_bsp::AcousticRoom {
-    acoustics
-        .room_of_leaf(bsp.point_leaf(Vec3::ZERO))
-        .map(|(_, r)| r)
-        .unwrap_or(&acoustics.rooms[0])
-}
-
-// ---- compiled scenes ------------------------------------------------------
-
-fn scene(map: &Map) -> (kerosene_world::World, Absorption) {
-    let world = cleave::scene::compile(map, &Default::default())
-        .expect("should compile")
-        .world;
-    let absorption = Absorption::of_world(&world, |name| {
-        let family = name.split('/').next().unwrap_or(name);
-        Some(AcousticProfile::of(&SurfaceProperty::parse(family)))
-    });
-    (world, absorption)
-}
-
-/// The same bar as the BSP version is held to: the formula, not each other.
-#[test]
-fn a_scene_rings_as_eyring_says() {
-    for (size, material) in [(256.0, "concrete/wall"), (700.0, "wood/panel")] {
-        let (world, absorption) = scene(&cube_map(size, material));
-        let (acoustics, report) = listen::compute(&world, &absorption, &Options::DEFAULT);
-        assert_eq!(report.unplaced, 0, "{report:?}");
-        assert_eq!(acoustics.rooms.len(), 1, "one cube, one room: {report:?}");
-        acoustics.validate(world.cells.clusters.len()).unwrap();
-        let room = &acoustics.rooms[0];
-        let family = material.split('/').next().unwrap();
-        let profile = AcousticProfile::of(&SurfaceProperty::parse(family));
-        for band in 0..4 {
-            let (expected, path) = eyring(Vec3::splat(size), profile.band(band), band);
-            within(
-                room.rt60[band],
-                expected,
-                0.2,
-                &format!("{material} {band}"),
-            );
-            within(room.mean_free_path, path, 0.2, "mean free path");
-        }
-        assert_eq!(room.openness, 0.0);
-        // The space inside the walls, near enough.
-        within(room.volume, size.powi(3), 0.25, "volume");
-    }
-}
-
-#[test]
-fn a_scene_keeps_a_hall_and_its_closet_apart() {
-    let (map, hall, closet) = hall_and_closet();
-    let (mut world, absorption) = scene(&map);
-    let (acoustics, report) = listen::compute(&world, &absorption, &Options::DEFAULT);
-    world.acoustics = Some(acoustics);
-    let (hall_room, hall) = world.room_at(hall.center()).expect("the hall is a room");
-    let (closet_room, closet) = world.room_at(closet.center()).expect("so is the closet");
-    assert_ne!(hall_room, closet_room, "{report:?}");
-    assert!(
-        hall.rt60[2] > closet.rt60[2] * 1.5,
-        "hall {} vs closet {}",
-        hall.rt60[2],
-        closet.rt60[2]
-    );
-    let nowhere = world.acoustics.as_ref().unwrap().leaf_room.iter();
-    assert_eq!(nowhere.filter(|&&room| room == NO_ROOM).count(), 0);
-}
-
-#[test]
-fn a_scene_open_to_the_sky_is_outdoors_and_an_override_has_the_last_word() {
-    let mut map = Map::new();
-    let mut materials = ["concrete/a"; 6];
-    materials[1] = "tools/skybox";
-    shell(
-        &mut map,
-        Aabb::new(Vec3::splat(-128.0), Vec3::splat(128.0)),
-        materials,
-    );
-    spawn_at(&mut map, Vec3::new(0.0, 0.0, -96.0));
-    let (world, absorption) = scene(&map);
-    let (acoustics, _) = listen::compute(&world, &absorption, &Options::DEFAULT);
-    let room = acoustics.rooms[0];
-    assert!(room.has(room_flags::OUTDOOR), "openness {}", room.openness);
-    assert!(room.wet < 0.2, "wet {}", room.wet);
-
-    let id = map.next_id();
-    let mut e = Entity::new(id, overrides::CLASSNAME);
-    e.set_origin(Vec3::ZERO);
-    e.set("wet", "0.7");
-    map.entities.push(e);
-    let (world, absorption) = scene(&map);
-    let (acoustics, report) = listen::compute(&world, &absorption, &Options::DEFAULT);
-    assert!(report.overridden_rooms > 0);
-    assert!(
-        acoustics
-            .rooms
-            .iter()
-            .any(|r| r.wet == 0.7 && r.has(room_flags::OVERRIDE))
-    );
+    assert_eq!(acoustics.cluster_room[1], acoustics.cluster_room[0]);
 }

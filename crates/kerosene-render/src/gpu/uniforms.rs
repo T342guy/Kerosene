@@ -246,7 +246,7 @@ pub(super) enum Pass {
     Decal,
 }
 
-/// Where one brush model has got to since it was compiled.
+/// Where one thing that moves has got to.
 ///
 /// A full transform rather than a displacement. It was three floats while the
 /// only movers were doors that slide, and that was exactly enough until
@@ -262,8 +262,8 @@ pub(super) enum Pass {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct ModelUniform {
     pub transform: [[f32; 4]; 4],
-    /// `x`: the cubemap probe a studio model reflects, or [`NO_PROBE`]. Brush
-    /// models ignore it -- their vertices carry their own, like the world's.
+    /// `x`: the cubemap probe a studio model reflects, or [`NO_PROBE`]. What
+    /// is part of the level ignores it: its vertices carry their own.
     pub probe: [u32; 4],
 }
 

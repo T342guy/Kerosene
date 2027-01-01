@@ -897,7 +897,7 @@ fn saving_again_writes_the_same_file_without_asking() {
 fn renaming_moves_the_map_and_what_was_compiled_from_it() {
     let (mut app, root) = app_in("rename");
     app.save(Some(root.join("maps/old.kmap")));
-    std::fs::write(root.join("maps/old.kbsp"), b"compiled").unwrap();
+    std::fs::write(root.join("maps/old.kscene_c"), b"compiled").unwrap();
 
     app.begin_prompt(PromptKind::Rename);
     assert_eq!(
@@ -914,7 +914,7 @@ fn renaming_moves_the_map_and_what_was_compiled_from_it() {
     );
     assert!(!root.join("maps/old.kmap").exists());
     assert!(
-        root.join("maps/new.kbsp").is_file(),
+        root.join("maps/new.kscene_c").is_file(),
         "the compiled map came too"
     );
     assert!(app.status.contains("renamed"), "{}", app.status);

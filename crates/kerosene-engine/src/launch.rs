@@ -571,16 +571,15 @@ pub fn run_headless(config: EngineConfig, game: Box<dyn Game>, ticks: u64) -> Re
     );
     if let Some(level) = &engine.level {
         println!(
-            "  map: {} ({} faces, {} leaves, {} clusters)",
+            "  map: {} ({} surfaces, {} cells)",
             level.name,
-            level.bsp.faces.len(),
-            level.bsp.leaves.len(),
-            level.bsp.num_clusters()
+            level.world.chunks.len(),
+            level.world.cells.clusters.len()
         );
     }
     println!("  entities: {}", engine.entities.len());
     println!(
-        "  physics: {} props, {} static hulls, {} movers, {} bodies",
+        "  physics: {} props, {} static bodies, {} movers, {} bodies",
         engine.physics.prop_count(),
         engine.physics.static_body_count(),
         engine.physics.mover_count(),

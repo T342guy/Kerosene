@@ -5,10 +5,7 @@
 *.ktex
 *.kmat_c
 *.kaud
-*.kbsp
-*.kprt
-*.kwalk
-*.kleak
+*.kscene_c
 *.kbuild
 *.vault
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Listening to one leaf: rays out, a room's figures back.
+//! Listening in one place: rays out, a room's figures back.
 //!
 //! Sound in a room is energy bouncing between surfaces and losing a share at
 //! each. Rather than solve that, this throws a few hundred rays from inside
-//! the leaf and lets them do it: each hit records the distance travelled and
+//! and lets them do it: each hit records the distance travelled and
 //! how much the surface soaked up per band, and the averages are what
 //! Eyring's formula wants -- the mean free path and the mean absorption --
 //! measured rather than assumed, in a shape no formula assumes.
@@ -15,10 +15,9 @@
 //! and distance is time at the speed of sound. Air absorption is one more
 //! loss per unit distance on top.
 
-use crate::materials::Absorption;
 use crate::rng::Pcg32;
-use kerosene_bsp::{Bsp, contents, surf};
-use kerosene_math::{Aabb, Vec3};
+use kerosene_math::Vec3;
+use kerosene_world::contents;
 
 /// Speed of sound in kerosene units (inches) per second: 343 m/s.
 pub const SPEED_OF_SOUND: f32 = 13_504.0;
@@ -46,11 +45,11 @@ const NEGLIGIBLE: f32 = 1e-3;
 /// room.
 const SCATTER: f32 = 0.5;
 
-/// Leaves whose diagonal is under this are too small to probe and take a
+/// Places whose diagonal is under this are too small to probe and take a
 /// neighbour's figures instead.
 pub const TINY: f32 = 16.0;
 
-/// A leaf whose rays mostly escape is outdoors.
+/// Somewhere whose rays mostly escape is outdoors.
 pub const OUTDOOR_OPENNESS: f32 = 0.35;
 
 /// The loudest a room can be next to the dry sound.
@@ -94,9 +93,9 @@ impl Default for Options {
     }
 }
 
-/// What one leaf sounds like.
+/// What it sounds like in one place.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LeafAcoustics {
+pub struct Heard {
     pub rt60: [f32; 4],
     pub absorption: [f32; 4],
     pub mean_free_path: f32,
@@ -109,25 +108,23 @@ pub struct LeafAcoustics {
     pub inherited: bool,
 }
 
-impl LeafAcoustics {
+impl Heard {
     pub fn is_outdoor(&self) -> bool {
         self.openness > OUTDOOR_OPENNESS
     }
 }
 
-/// Why a leaf was not probed.
+/// Why somewhere was not probed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skipped {
-    /// Solid, or outside the map.
-    Solid,
     /// Under [`TINY`]: takes a neighbour's figures.
     Tiny,
-    /// No probe point inside it could be found: a sliver too thin for its
-    /// own centre to land in. Takes a neighbour's figures.
+    /// Every ray thrown from it started in a wall. Takes a neighbour's
+    /// figures.
     NoPoint,
 }
 
-/// The running totals over every ray from a leaf.
+/// The running totals over every ray from one place.
 #[derive(Default)]
 struct Tally {
     rays: usize,
@@ -154,7 +151,7 @@ impl Tally {
         }
     }
 
-    fn finish(&self, water: bool) -> Option<LeafAcoustics> {
+    fn finish(&self, water: bool) -> Option<Heard> {
         if self.hits == 0 || self.rays == 0 {
             return None;
         }
@@ -182,7 +179,7 @@ impl Tally {
         let predelay = (first as f32 / SPEED_OF_SOUND).clamp(MIN_PREDELAY, MAX_PREDELAY);
         let wet = WET_CEILING * (1.0 - openness).powf(1.5) * (rt60[1] / WET_RT60).clamp(0.15, 1.0);
 
-        Some(LeafAcoustics {
+        Some(Heard {
             rt60,
             absorption,
             mean_free_path: mean_free_path as f32,
@@ -194,81 +191,6 @@ impl Tally {
             inherited: false,
         })
     }
-}
-
-/// Where in a leaf to listen from. The centre when the centre is inside it,
-/// otherwise the first of a few jittered points that is; a sliver can have
-/// its centre in the next leaf over.
-pub fn probe_points(bsp: &Bsp, leaf: usize, rng: &mut Pcg32) -> Vec<Vec3> {
-    let bounds = bsp.leaves[leaf].bounds();
-    let diagonal = bounds.size().length();
-    let wanted = ((1.0 + diagonal / 512.0) as usize).clamp(1, 8);
-    let inside =
-        |p: Vec3| bsp.point_leaf(p) == leaf && bsp.point_contents(p) & contents::SOLID == 0;
-
-    let mut points = Vec::with_capacity(wanted);
-    let centre = bounds.center();
-    if inside(centre) {
-        points.push(centre);
-    }
-    // Stratified: the box in eight cells, a jittered point in each, twice
-    // over if the first pass found nothing.
-    let mut attempts = 0;
-    while points.len() < wanted && attempts < 32 {
-        let cell = attempts % 8;
-        let corner = Vec3::new(
-            (cell & 1) as f32,
-            ((cell >> 1) & 1) as f32,
-            ((cell >> 2) & 1) as f32,
-        );
-        let jitter = Vec3::new(rng.next_f32(), rng.next_f32(), rng.next_f32());
-        let t = (corner + jitter) * 0.5;
-        let p = bounds.min + (bounds.max - bounds.min) * t;
-        if inside(p) && !points.iter().any(|q| q.distance(p) < 1.0) {
-            points.push(p);
-        }
-        attempts += 1;
-    }
-    points
-}
-
-/// Probe one leaf.
-pub fn probe_leaf(
-    bsp: &Bsp,
-    leaf: usize,
-    absorption: &Absorption,
-    options: &Options,
-) -> Result<LeafAcoustics, Skipped> {
-    let record = &bsp.leaves[leaf];
-    if record.is_solid() || !record.has_vis() {
-        return Err(Skipped::Solid);
-    }
-    let bounds = record.bounds();
-    if bounds.size().length() < TINY {
-        return Err(Skipped::Tiny);
-    }
-    let mut rng = Pcg32::new(leaf as u64, 0x5eed);
-    let points = probe_points(bsp, leaf, &mut rng);
-    if points.is_empty() {
-        return Err(Skipped::NoPoint);
-    }
-
-    let meet = |from: Vec3, to: Vec3| {
-        let trace = bsp.trace_ray(from, to, MASK);
-        if trace.start_solid || trace.all_solid {
-            Met::Inside
-        } else if trace.fraction >= 1.0 || trace.surface_flags & surf::SKY != 0 {
-            Met::Sky(trace.endpos)
-        } else {
-            trace.plane.map_or(Met::Inside, |plane| Met::Wall {
-                at: trace.endpos,
-                normal: plane.normal,
-                absorption: absorption.of(usize::try_from(trace.texture_index).ok()),
-            })
-        }
-    };
-    let water = record.contents & contents::WATER != 0;
-    listen(&points, water, options, &mut rng, &meet)
 }
 
 /// What stops sound.
@@ -294,7 +216,7 @@ pub fn listen(
     options: &Options,
     rng: &mut Pcg32,
     meet: &impl Fn(Vec3, Vec3) -> Met,
-) -> Result<LeafAcoustics, Skipped> {
+) -> Result<Heard, Skipped> {
     let mut tally = Tally::default();
     for &origin in points {
         for _ in 0..options.rays {
@@ -356,9 +278,4 @@ fn follow(
         direction = next;
         position = at + normal * NUDGE;
     }
-}
-
-/// Every leaf's bounds as an [`Aabb`], for the clustering pass.
-pub fn leaf_bounds(bsp: &Bsp) -> Vec<Aabb> {
-    bsp.leaves.iter().map(|l| l.bounds()).collect()
 }

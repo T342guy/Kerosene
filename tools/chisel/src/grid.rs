@@ -3,9 +3,9 @@
 //!
 //! Everything in a brush-based editor snaps to a grid, and the grid is a power
 //! of two. That is not arbitrary aesthetics: brush vertices land on exact
-//! binary fractions, so the planes derived from them are exact, and coplanar
-//! faces in different brushes intern to the same plane instead of a hair's
-//! width apart. A level built off-grid produces a worse BSP, a slower compile,
+//! binary fractions, so the planes derived from them are exact, and faces of
+//! different brushes that should lie in one plane do, instead of a hair's
+//! width apart. A level built off-grid has faces that nearly hide each other
 //! and visible cracks.
 
 use kerosene_math::Vec3;

@@ -111,8 +111,7 @@ pub fn run(args: Vec<String>, runtime: Option<Runtime>) -> Result<()> {
             quiet: args.quiet,
             ..Default::default()
         };
-        let report = kiln::build(&settings)?;
-        warn_leaks(&report);
+        kiln::build(&settings)?;
         if args.watch {
             watching = Some(settings);
         }
@@ -155,9 +154,10 @@ pub fn run(args: Vec<String>, runtime: Option<Runtime>) -> Result<()> {
         kiln::watch::watch(
             settings,
             || matches!(child.try_wait(), Ok(None)),
-            |built| match built {
-                Ok(report) => warn_leaks(&report),
-                Err(e) => eprintln!("error: {e:#}"),
+            |built| {
+                if let Err(e) = built {
+                    eprintln!("error: {e:#}");
+                }
             },
         );
     }
@@ -168,14 +168,6 @@ pub fn run(args: Vec<String>, runtime: Option<Runtime>) -> Result<()> {
         bail!("the game exited with {status}");
     }
     Ok(())
-}
-
-/// A leaking map still has last build's BSP, or none; either way the game
-/// says what it could not load, and the leak is worth a line.
-fn warn_leaks(report: &kiln::Report) {
-    for map in &report.leaking {
-        println!("warning: {map} leaks and was not rebuilt; open it in Chisel to see where");
-    }
 }
 
 #[cfg(test)]

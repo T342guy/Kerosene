@@ -61,8 +61,8 @@ pub const SOUND: AssetType = AssetType {
 pub const MAP: AssetType = AssetType {
     name: "map",
     sources: &[ext::MAP],
-    compiled: ext::BSP,
-    kind: None,
+    compiled: ext::SCENE_COMPILED,
+    kind: Some(*b"KSCN"),
     compiler: "cleave",
 };
 

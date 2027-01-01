@@ -19,14 +19,12 @@ pub const MAP_EXTENSION: &str = kerosene_vfs::ext::MAP;
 
 /// Build artefacts that belong to a map and follow it when it moves.
 ///
-/// A `.kbsp` left behind under the old name is worse than clutter: the
+/// A `.kscene_c` left behind under the old name is worse than clutter: the
 /// game still loads it, so a renamed map appears to work under a name that no
 /// longer exists and to be missing under the one that does.
 pub const ARTEFACTS: &[&str] = &[
-    kerosene_vfs::ext::BSP,
-    kerosene_vfs::ext::PORTALS,
-    kerosene_vfs::ext::LEAK,
-    kerosene_vfs::ext::WALK,
+    kerosene_vfs::ext::SCENE_COMPILED,
+    kerosene_vfs::ext::BUILD_STAMP,
 ];
 
 /// Turn what someone typed into the path of a map.

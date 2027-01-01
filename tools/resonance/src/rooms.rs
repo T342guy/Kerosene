@@ -1,133 +1,96 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! From leaves to rooms.
+//! From clusters to rooms.
 //!
-//! A BSP carves a hall into dozens of leaves, and the ear hears one hall.
-//! Storing a record per leaf would be dozens of copies of the same numbers
-//! with a little noise in each, and walking across a leaf boundary would
-//! nudge the reverb for no reason a player could see. So leaves that touch
-//! and sound alike are gathered into rooms: union-find over the portal
-//! graph, widest portals first, merging only while the merged average still
-//! sounds like both halves. A doorway between a hall and a cupboard stays a
-//! boundary because the two sides disagree; a hall split by the tree into
-//! twenty leaves comes back together.
+//! Cleave divides a hall into a few clusters, and the ear hears one hall.
+//! Storing a record for each would be copies of the same numbers with a
+//! little noise in each, and walking across a boundary no player could see
+//! would nudge the reverb. So clusters that touch and sound alike are
+//! gathered into rooms: union-find over what opens onto what, widest opening
+//! first, merging only while the merged average still sounds like both
+//! halves. A doorway between a hall and a cupboard stays a boundary because
+//! the two sides disagree. Where there is nothing between two clusters at all
+//! they are one place that was cut up, and it takes much more to part them.
 //!
-//! Leaves too small to probe take the figures of the neighbour they share
-//! the most portal with, which is almost always the room they are a corner
-//! of.
+//! Clusters too small to probe take the figures of the neighbour they open
+//! onto the widest, which is almost always the room they are a corner of.
 
-use crate::probe::{LeafAcoustics, OUTDOOR_OPENNESS, Skipped};
-use kerosene_bsp::Bsp;
-use kerosene_math::Aabb;
+use crate::probe::{Heard, OUTDOOR_OPENNESS, Skipped};
+use kerosene_math::{Aabb, Vec3};
 use kerosene_world::acoustics::{AcousticRoom, Acoustics, MAX_ROOMS, NO_ROOM, room_flags};
 use kerosene_world::cells::Link;
-use umbra::prt::PortalGraph;
 
-/// Which leaves touch which, and how much.
+/// An opening between two clusters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edge {
+    pub a: usize,
+    pub b: usize,
+    /// How big it is, in square units.
+    pub area: f32,
+    /// How much of where the two meet it is: 1 with nothing between them.
+    pub open: f32,
+}
+
+/// Which clusters touch which, and how much.
 #[derive(Clone, Debug, Default)]
 pub struct Adjacency {
-    /// `(leaf a, leaf b, weight)`; weight is the portal's area, or a
-    /// nominal one when adjacency was guessed from bounds.
-    pub edges: Vec<(usize, usize, f32)>,
+    pub edges: Vec<Edge>,
 }
 
 impl Adjacency {
-    /// From the portal graph Cleave wrote. Portals join clusters; every
-    /// leaf with vis is in exactly one, and normally is one.
-    pub fn from_portals(bsp: &Bsp, graph: &PortalGraph) -> Adjacency {
-        let mut cluster_leaves: Vec<Vec<usize>> = vec![Vec::new(); graph.clusters];
-        for (i, leaf) in bsp.leaves.iter().enumerate() {
-            if leaf.cluster >= 0 && (leaf.cluster as usize) < graph.clusters {
-                cluster_leaves[leaf.cluster as usize].push(i);
+    /// From what Cleave found opens onto what.
+    pub fn from_links(links: &[Link], bounds: &[Aabb]) -> Adjacency {
+        let edge = |l: &Link| {
+            let (a, b) = (l.a as usize, l.b as usize);
+            // Two boxes side by side meet in a rectangle, as thin as nothing
+            // one way.
+            let (min, max) = (
+                bounds[a].min.max(bounds[b].min),
+                bounds[a].max.min(bounds[b].max),
+            );
+            let meet = (max - min).max(Vec3::ZERO);
+            let meet = (meet.x * meet.y).max(meet.y * meet.z).max(meet.z * meet.x);
+            Edge {
+                a,
+                b,
+                area: l.area.max(1.0),
+                open: (l.area / meet.max(1.0)).min(1.0),
             }
-        }
-        let mut edges = Vec::with_capacity(graph.portals.len() / 2);
-        // Directed portals come in pairs; one direction is enough.
-        for portal in graph.portals.iter().step_by(2) {
-            let area = portal.winding.area().max(1.0);
-            for &a in &cluster_leaves[portal.from_cluster] {
-                for &b in &cluster_leaves[portal.into_cluster] {
-                    if a != b {
-                        edges.push((a, b, area));
-                    }
-                }
-            }
-        }
-        Adjacency { edges }
-    }
-
-    /// From leaf bounds alone, for a map with no portal file: leaves whose
-    /// boxes touch are taken to be joined, weighted by the overlap of their
-    /// shared face.
-    pub fn from_bounds(bounds: &[Aabb], usable: &[bool]) -> Adjacency {
-        const EPSILON: f32 = 1.0;
-        let mut order: Vec<usize> = (0..bounds.len()).filter(|&i| usable[i]).collect();
-        order.sort_by(|&a, &b| bounds[a].min.x.total_cmp(&bounds[b].min.x));
-        let mut edges = Vec::new();
-        for (n, &a) in order.iter().enumerate() {
-            let box_a = bounds[a].expanded(EPSILON);
-            for &b in &order[n + 1..] {
-                if bounds[b].min.x > box_a.max.x {
-                    break;
-                }
-                let box_b = bounds[b];
-                if !box_a.intersects(&box_b) {
-                    continue;
-                }
-                // The face they share: the overlap in the two axes they do
-                // not meet along.
-                let overlap = |axis: usize| {
-                    (bounds[a].max[axis].min(box_b.max[axis])
-                        - bounds[a].min[axis].max(box_b.min[axis]))
-                    .max(0.0)
-                };
-                let o = [overlap(0), overlap(1), overlap(2)];
-                let mut sorted = o;
-                sorted.sort_by(f32::total_cmp);
-                let weight = (sorted[1] * sorted[2]).max(1.0);
-                edges.push((a, b, weight));
-            }
-        }
-        Adjacency { edges }
-    }
-
-    /// From a compiled scene, which knows what opens onto what.
-    pub fn from_links(links: &[Link]) -> Adjacency {
-        let edge = |l: &Link| (l.a as usize, l.b as usize, l.area.max(1.0));
+        };
         Adjacency {
             edges: links.iter().map(edge).collect(),
         }
     }
 
-    /// The neighbours of every leaf, with the weight of each join.
-    fn neighbours(&self, leaves: usize) -> Vec<Vec<(usize, f32)>> {
-        let mut out = vec![Vec::new(); leaves];
-        for &(a, b, w) in &self.edges {
-            out[a].push((b, w));
-            out[b].push((a, w));
+    /// The neighbours of every cluster, with the weight of each join.
+    fn neighbours(&self, count: usize) -> Vec<Vec<(usize, f32)>> {
+        let mut out = vec![Vec::new(); count];
+        for e in &self.edges {
+            out[e.a].push((e.b, e.area));
+            out[e.b].push((e.a, e.area));
         }
         out
     }
 }
 
-/// Give every unprobed but non-solid leaf the figures of the neighbour it
+/// Give every unprobed cluster the figures of the neighbour it
 /// shares the widest join with, repeating until nothing changes so a chain
 /// of slivers fills in from the far end.
-pub fn inherit(leaves: &mut [Result<LeafAcoustics, Skipped>], adjacency: &Adjacency) -> usize {
-    let neighbours = adjacency.neighbours(leaves.len());
+pub fn inherit(heard: &mut [Result<Heard, Skipped>], adjacency: &Adjacency) -> usize {
+    let neighbours = adjacency.neighbours(heard.len());
     let mut inherited = 0;
     loop {
         let mut changed = false;
-        for i in 0..leaves.len() {
-            if !matches!(leaves[i], Err(Skipped::Tiny) | Err(Skipped::NoPoint)) {
+        for i in 0..heard.len() {
+            if heard[i].is_ok() {
                 continue;
             }
             let best = neighbours[i]
                 .iter()
-                .filter_map(|&(n, w)| leaves[n].ok().map(|a| (w, a)))
+                .filter_map(|&(n, w)| heard[n].ok().map(|a| (w, a)))
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, mut acoustics)) = best {
                 acoustics.inherited = true;
-                leaves[i] = Ok(acoustics);
+                heard[i] = Ok(acoustics);
                 inherited += 1;
                 changed = true;
             }
@@ -138,7 +101,7 @@ pub fn inherit(leaves: &mut [Result<LeafAcoustics, Skipped>], adjacency: &Adjace
     }
 }
 
-/// How different two leaves may be and still be one room.
+/// How different two clusters may be and still be one room.
 #[derive(Clone, Copy, Debug)]
 pub struct Tolerance {
     /// Ratio of decay times, per band.
@@ -171,7 +134,7 @@ impl Tolerance {
 }
 
 /// The volume-weighted sum of a set's figures, so the mean of a merge is a
-/// sum and a division rather than a walk over its leaves.
+/// sum and a division rather than a walk over its clusters.
 #[derive(Clone, Copy, Debug, Default)]
 struct Sums {
     volume: f64,
@@ -184,11 +147,11 @@ struct Sums {
     wet: f64,
     water: bool,
     all_inherited: bool,
-    leaves: u32,
+    clusters: u32,
 }
 
 impl Sums {
-    fn of(a: &LeafAcoustics, volume: f32) -> Sums {
+    fn of(a: &Heard, volume: f32) -> Sums {
         let v = volume.max(1.0) as f64;
         let mut s = Sums {
             volume: v,
@@ -199,7 +162,7 @@ impl Sums {
             wet: a.wet as f64 * v,
             water: a.water,
             all_inherited: a.inherited,
-            leaves: 1,
+            clusters: 1,
             ..Default::default()
         };
         for b in 0..4 {
@@ -223,7 +186,7 @@ impl Sums {
         s.wet += other.wet;
         s.water |= other.water;
         s.all_inherited &= other.all_inherited;
-        s.leaves += other.leaves;
+        s.clusters += other.clusters;
         s
     }
 
@@ -287,7 +250,7 @@ impl Sums {
             radius: bounds.size().length() * 0.5,
             volume: self.volume as f32,
             flags,
-            leaf_count: self.leaves,
+            clusters: self.clusters,
         }
     }
 }
@@ -326,19 +289,25 @@ impl UnionFind {
 }
 
 /// Sets with less volume than this are absorbed into the neighbour they
-/// share the most portal with, whatever it sounds like: a 64-unit cube is a
+/// open onto the widest, whatever it sounds like: a 64-unit cube is a
 /// niche or a doorway, not a room, and it sounds like the room it opens
 /// onto. A doorway in particular measures as a blend of both sides and
 /// would otherwise be a third room a pace wide.
 const SMALL_ROOM: f64 = 64.0 * 64.0 * 64.0;
 
-/// Gather the leaves into rooms.
+/// How open the join between two clusters is for them to be one place that
+/// was cut up, and how many times looser they are then judged. A cave mouth
+/// can still be told from the back of the cave.
+const ONE_PLACE: f32 = 0.7;
+const ONE_PLACE_TOLERANCE: f32 = 3.0;
+
+/// Gather the clusters into rooms.
 ///
-/// `leaves` is one entry per BSP leaf, or per cluster of a compiled scene;
-/// `Err` leaves end up in [`NO_ROOM`]. `volumes` is how much space each
-/// really holds, which for a leaf is its box and for a cluster can be less.
+/// `heard` is one entry per cluster, and those that are `Err` end up in
+/// [`NO_ROOM`]. `volumes` is how much space each really holds, which can be
+/// less than its box does.
 pub fn cluster(
-    leaves: &[Result<LeafAcoustics, Skipped>],
+    heard: &[Result<Heard, Skipped>],
     bounds: &[Aabb],
     volumes: &[f32],
     adjacency: &Adjacency,
@@ -346,7 +315,7 @@ pub fn cluster(
 ) -> Acoustics {
     let mut tolerance = tolerance;
     loop {
-        let acoustics = cluster_once(leaves, bounds, volumes, adjacency, &tolerance);
+        let acoustics = cluster_once(heard, bounds, volumes, adjacency, &tolerance);
         if acoustics.rooms.len() <= MAX_ROOMS {
             return acoustics;
         }
@@ -359,27 +328,30 @@ pub fn cluster(
 }
 
 fn cluster_once(
-    leaves: &[Result<LeafAcoustics, Skipped>],
+    heard: &[Result<Heard, Skipped>],
     bounds: &[Aabb],
     volumes: &[f32],
     adjacency: &Adjacency,
     tolerance: &Tolerance,
 ) -> Acoustics {
-    let n = leaves.len();
-    let mut sums: Vec<Option<Sums>> = leaves
+    let n = heard.len();
+    let mut sums: Vec<Option<Sums>> = heard
         .iter()
         .enumerate()
         .map(|(i, l)| l.ok().map(|a| Sums::of(&a, volumes[i])))
         .collect();
     let mut sets = UnionFind::new(n);
 
-    let mut edges: Vec<(usize, usize, f32)> = adjacency
+    let mut edges: Vec<Edge> = adjacency
         .edges
         .iter()
         .copied()
-        .filter(|&(a, b, _)| sums[a].is_some() && sums[b].is_some())
+        .filter(|e| sums[e.a].is_some() && sums[e.b].is_some())
         .collect();
-    edges.sort_by(|x, y| y.2.total_cmp(&x.2).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1)));
+    edges.sort_by(|x, y| {
+        let widest = y.area.total_cmp(&x.area);
+        widest.then((x.a, x.b).cmp(&(y.a, y.b)))
+    });
 
     // Join two sets if they are alike within `tolerance`, or regardless
     // when no tolerance is given -- except that water and air never mix.
@@ -413,12 +385,18 @@ fn cluster_once(
         true
     };
 
-    for &(a, b, _) in &edges {
-        try_merge(&mut sets, &mut sums, a, b, Some(tolerance));
+    let loose = tolerance.scaled(ONE_PLACE_TOLERANCE);
+    for e in &edges {
+        let tolerance = if e.open > ONE_PLACE {
+            &loose
+        } else {
+            tolerance
+        };
+        try_merge(&mut sets, &mut sums, e.a, e.b, Some(tolerance));
     }
 
     // Niches: a set too small to be a room joins the neighbouring set it
-    // shares the most portal with.
+    // opens onto the widest.
     loop {
         let mut merged_any = false;
         let mut small: Vec<usize> = (0..n)
@@ -432,8 +410,8 @@ fn cluster_once(
             let mut best: Option<(f32, usize)> = None;
             let mut weight_to: std::collections::HashMap<usize, f32> =
                 std::collections::HashMap::new();
-            for &(a, b, w) in &edges {
-                let (ra, rb) = (sets.find(a), sets.find(b));
+            for e in &edges {
+                let (ra, rb) = (sets.find(e.a), sets.find(e.b));
                 let other = if ra == root && rb != root {
                     rb
                 } else if rb == root && ra != root {
@@ -441,7 +419,7 @@ fn cluster_once(
                 } else {
                     continue;
                 };
-                *weight_to.entry(other).or_insert(0.0) += w;
+                *weight_to.entry(other).or_insert(0.0) += e.area;
             }
             for (other, w) in weight_to {
                 if best.is_none_or(|(bw, bo)| w > bw || (w == bw && other < bo)) {
@@ -459,7 +437,7 @@ fn cluster_once(
         }
     }
 
-    // Number the rooms, largest first, and point every leaf at its own.
+    // Number the rooms, largest first, and point every cluster at its own.
     let mut roots: Vec<usize> = (0..n)
         .filter(|&i| sets.find(i) == i && sums[i].is_some())
         .collect();
@@ -474,14 +452,14 @@ fn cluster_once(
     for (index, &root) in roots.iter().enumerate() {
         room_of_root[root] = index as u16;
     }
-    let mut leaf_room = vec![NO_ROOM; n];
+    let mut cluster_room = vec![NO_ROOM; n];
     let mut room_bounds: Vec<Aabb> = vec![Aabb::EMPTY; roots.len()];
     for i in 0..n {
-        if leaves[i].is_err() {
+        if heard[i].is_err() {
             continue;
         }
         let room = room_of_root[sets.find(i)];
-        leaf_room[i] = room;
+        cluster_room[i] = room;
         if room != NO_ROOM {
             let rb = &mut room_bounds[room as usize];
             *rb = rb.union(&bounds[i]);
@@ -495,7 +473,7 @@ fn cluster_once(
 
     Acoustics {
         rooms,
-        leaf_room,
+        cluster_room,
         paths: Vec::new(),
     }
 }

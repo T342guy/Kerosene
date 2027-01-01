@@ -29,7 +29,7 @@ pub struct CompileSettings {
     /// Where the art lives, for that stage.
     pub content_root: PathBuf,
     pub run_vis: bool,
-    /// Skip the expensive visibility pass. Right while a layout is moving.
+    /// Skimp on acoustics and lighting. Right while a layout is moving.
     pub fast_vis: bool,
     /// Work out what each room sounds like. Needs the materials, so it is
     /// handed the content tree like Cleave is.
@@ -38,8 +38,6 @@ pub struct CompileSettings {
     /// Lightmap samples per luxel per axis.
     pub samples: u32,
     pub bounces: u32,
-    /// Build even if the map leaks.
-    pub ignore_leaks: bool,
     /// Launch the engine on the result.
     pub run_after: bool,
     /// Which engine: the stock runtime beside the tools, or the project's
@@ -58,7 +56,6 @@ impl Default for CompileSettings {
             run_lighting: true,
             samples: 2,
             bounces: 1,
-            ignore_leaks: false,
             run_after: true,
             runtime: Runtime::default(),
         }
@@ -92,9 +89,7 @@ impl CompileSettings {
     /// Apply a quality preset, leaving every other choice alone.
     ///
     /// The distinction matters: "compile fast" is a statement about how much
-    /// work to do, not a request to forget that this map is allowed to leak.
-    /// Replacing the whole settings struct is what made the leak checkbox do
-    /// nothing at all.
+    /// work to do, not a request to forget everything else in the window.
     pub fn set_quality(&mut self, quality: Quality) {
         match quality {
             Quality::Fast => {
@@ -210,7 +205,6 @@ impl CompileJob {
 fn map_stages(map: &Path, settings: &CompileSettings) -> kerosene_vfs::toolchain::MapStages {
     kerosene_vfs::toolchain::MapStages {
         fast: settings.fast_vis,
-        ignore_leaks: settings.ignore_leaks,
         vis: settings.run_vis,
         acoustics: settings.run_acoustics,
         lighting: settings.run_lighting,
@@ -225,7 +219,7 @@ fn run_compile(
     sender: &Sender<CompileMessage>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), ()> {
-    let compiled = map.with_extension(kerosene_vfs::ext::BSP);
+    let compiled = map.with_extension(kerosene_vfs::ext::SCENE_COMPILED);
     let cancelled = || cancel.load(std::sync::atomic::Ordering::Relaxed);
 
     // Alchemy first, and in-process rather than as a stage. The compilers run
@@ -421,10 +415,9 @@ mod tests {
     #[test]
     fn a_quality_preset_leaves_the_other_choices_alone() {
         // The bug: "compile (fast)" built a whole new settings struct, so the
-        // leak checkbox -- and every other choice in the compile window -- was
-        // silently discarded on the way to the compiler.
+        // every other choice in the compile window was silently discarded on
+        // the way to the compiler.
         let mut settings = CompileSettings {
-            ignore_leaks: true,
             run_after: false,
             run_vis: false,
             run_lighting: false,
@@ -432,10 +425,6 @@ mod tests {
             ..Default::default()
         };
         settings.set_quality(Quality::Fast);
-        assert!(
-            settings.ignore_leaks,
-            "a leaking map was told to build anyway"
-        );
         assert!(
             !settings.run_materials,
             "a preset overrode the material stage"
@@ -446,22 +435,8 @@ mod tests {
         assert!(settings.fast_vis, "and the preset still did its own job");
 
         settings.set_quality(Quality::Full);
-        assert!(settings.ignore_leaks);
         assert!(!settings.fast_vis);
         assert_eq!(settings.bounces, 2);
-    }
-
-    #[test]
-    fn ignoring_leaks_reaches_the_command_line() {
-        // The checkbox is only meaningful if the flag arrives at cleave.
-        let settings = CompileSettings {
-            ignore_leaks: true,
-            ..Default::default()
-        };
-        let commands = map_stages(Path::new("map.kmap"), &settings).commands();
-        let (tool, args) = &commands[0];
-        assert_eq!(*tool, "cleave");
-        assert!(args.iter().any(|a| a == "--ignore-leaks"));
     }
 
     #[test]
@@ -508,7 +483,7 @@ mod tests {
             log: vec![
                 CompileMessage::Stage("cleave".into()),
                 CompileMessage::Line("68 faces".into()),
-                CompileMessage::Finished(PathBuf::from("maps/x.kbsp")),
+                CompileMessage::Finished(PathBuf::from("maps/x.kscene_c")),
             ],
             finished: true,
             failed: false,
@@ -517,7 +492,7 @@ mod tests {
         let text = job.text();
         assert!(text.contains("--- cleave ---"), "{text}");
         assert!(text.contains("68 faces"));
-        assert_eq!(job.output(), Some(Path::new("maps/x.kbsp")));
+        assert_eq!(job.output(), Some(Path::new("maps/x.kscene_c")));
     }
 
     #[test]
@@ -530,7 +505,9 @@ mod tests {
             finished: false,
             failed: false,
         };
-        sender.send(CompileMessage::Failed("leak".into())).unwrap();
+        sender
+            .send(CompileMessage::Failed("no floor".into()))
+            .unwrap();
         job.poll();
         assert!(job.failed && job.finished);
         assert_eq!(job.output(), None);

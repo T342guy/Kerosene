@@ -64,7 +64,7 @@ kerosene-engine.workspace = true
 kerosene-game.workspace = true
 kerosene-entity.workspace = true
 kerosene-physics.workspace = true
-kerosene-bsp.workspace = true
+kerosene-world.workspace = true
 kerosene-math.workspace = true
 serde_json.workspace = true
 

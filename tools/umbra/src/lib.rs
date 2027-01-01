@@ -1,34 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Umbra -- the Kerosene visibility compiler.
 //!
-//! Reads a compiled `.kbsp` and the `.kprt` portal graph Cleave wrote beside
-//! it, works out which clusters can see which, and writes the result back into
-//! the map's visibility lump.
+//! Reads a compiled `.kscene_c`, works out which parts of its open space can
+//! see which, and writes that back into it.
 //!
-//! This is the second of the three compile stages, mirroring Source's `vvis`:
+//! This is the second of the four compile stages:
 //!
 //! ```text
-//! cleave   map.kmap   ->  map.kbsp + map.kprt
-//! umbra    map.kbsp   ->  map.kbsp with visibility     <- you are here
-//! radiance map.kbsp   ->  map.kbsp with lighting
+//! cleave     map.kmap      ->  map.kscene_c
+//! umbra      map.kscene_c  ->  with visibility   <- you are here
+//! resonance  map.kscene_c  ->  with acoustics
+//! radiance   map.kscene_c  ->  with lighting
 //! ```
 //!
-//! Vis is the slowest stage of any BSP compile and the one that matters most
-//! for framerate. `--fast` skips the expensive pass and leaves an
-//! over-estimate, which is what you want while a level's layout is still
-//! moving.
+//! A level runs without it, drawing whatever is in front of the camera and
+//! hearing everything in reach. With it, what is behind a wall costs nothing.
 //!
 //! This is a library that the unified toolset invokes as the `umbra`
 //! subcommand.
 
-pub mod bitset;
-pub mod flow;
-pub mod prt;
 pub mod sight;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use kerosene_bsp::{Bsp, VisBuilder};
+use kerosene_world::World;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -36,20 +31,11 @@ use std::time::Instant;
 #[command(
     name = "umbra",
     version,
-    about = "Compute the PVS for a compiled .kbsp"
+    about = "Work out what can be seen from where in a compiled .kscene_c"
 )]
 struct Args {
-    /// The .kbsp to add visibility to, modified in place.
+    /// The .kscene_c to add visibility to, modified in place.
     map: PathBuf,
-
-    /// The portal file. Defaults to the map path with a .kprt extension.
-    #[arg(long)]
-    portals: Option<PathBuf>,
-
-    /// Stop after the base estimate. Much faster, and leaves far too much
-    /// visible -- for iterating, not for shipping.
-    #[arg(long)]
-    fast: bool,
 
     /// Report what would happen without writing anything.
     #[arg(long)]
@@ -61,59 +47,25 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let args = Args::parse_from(std::iter::once("umbra".to_string()).chain(args));
     let started = Instant::now();
 
-    let mut bsp =
-        Bsp::load(&args.map).with_context(|| format!("loading {}", args.map.display()))?;
-
-    let prt_path = args
-        .portals
-        .unwrap_or_else(|| args.map.with_extension("kprt"));
-    let prt_text = std::fs::read_to_string(&prt_path).with_context(|| {
-        format!(
-            "reading {}. Umbra needs the portal file Cleave writes next to the map.",
-            prt_path.display()
-        )
-    })?;
-
-    let graph = prt::PortalGraph::parse(&prt_text)
-        .with_context(|| format!("parsing {}", prt_path.display()))?;
-
-    println!(
-        "umbra: {} ({} clusters, {} portals)",
-        args.map.display(),
-        graph.clusters,
-        graph.portal_count() / 2
-    );
-
-    if graph.clusters == 0 {
-        println!("  nothing to do: the map has no visibility clusters");
+    let mut world =
+        World::load(&args.map).with_context(|| format!("loading {}", args.map.display()))?;
+    let count = world.cells.clusters.len();
+    println!("umbra: {} ({count} areas)", args.map.display());
+    if count == 0 {
+        println!("  nothing to do: there is no open space to see across");
         return Ok(());
     }
 
-    let result = flow::compute(&graph, args.fast);
-
-    // The headline number: how much of the map an average room can see. Lower
-    // is better, and it is the single best predictor of framerate.
-    let average = result.final_visible as f64 / graph.clusters as f64;
-    let base_average = result.base_visible as f64 / graph.clusters as f64;
-    println!("  base  {base_average:.1} clusters visible per cluster");
-    if args.fast {
-        println!("  fast vis: keeping the base estimate");
-    } else {
-        let saved = 100.0 * (1.0 - result.final_visible as f64 / result.base_visible.max(1) as f64);
-        println!("  full  {average:.1} clusters visible per cluster ({saved:.0}% culled)");
-    }
-
-    let mut builder = VisBuilder::new(graph.clusters);
-    for (from, visible) in result.cluster_vis.iter().enumerate() {
-        for to in visible.iter_set() {
-            builder.set_visible(from, to);
-        }
-    }
-    // Sound carries one room further than sight does.
-    builder.derive_pas();
-    bsp.visibility = builder.build();
-
-    println!("  vis lump {} bytes", bsp.visibility.len());
+    let sight = sight::look(&world);
+    // The headline number: how much of the level an average place can see.
+    // Lower is better, and it is the single best predictor of framerate.
+    let average = sight.average();
+    println!(
+        "  {average:.1} areas seen from the average one ({:.0}% culled), by {} lines of sight",
+        100.0 * (1.0 - average / count as f64),
+        sight.lines
+    );
+    world.visibility = sight.encode();
 
     if args.dry_run {
         println!(
@@ -122,8 +74,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         );
         return Ok(());
     }
-
-    let size = bsp
+    let size = world
         .save(&args.map)
         .with_context(|| format!("writing {}", args.map.display()))?;
     println!(

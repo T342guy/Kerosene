@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Every file extension Kerosene reads or writes, in one table.
 //!
-//! They are short on purpose -- a `k` and what the file is -- so a directory
-//! listing reads as names rather than as a column of `.kero` prefixes. The
+//! They are short on purpose -- a `k` and what the file is, with `_c` when it
+//! is compiled from another file of that name -- so a directory listing reads
+//! as names rather than as a column of `.kero` prefixes. The
 //! crates below this one in the dependency graph (the asset, audio, script
 //! and map crates) keep their own copy of the one they own, and a test in
 //! the engine checks that every copy says what this table says.
@@ -13,8 +14,9 @@
 
 /// Map source, as the editor writes it. KeyValues text.
 pub const MAP: &str = "kmap";
-/// Compiled map. Binary.
-pub const BSP: &str = "kbsp";
+/// Compiled map: what it looks like, what it is solid to, what can be seen
+/// and heard from where, and how it is lit. Binary.
+pub const SCENE_COMPILED: &str = "kscene_c";
 /// Model. Binary.
 pub const MODEL: &str = "kmdl";
 /// Material source. KeyValues text.
@@ -39,12 +41,6 @@ pub const AUDIO: &str = "kaud";
 pub const SOUNDSCRIPT: &str = "ksnd";
 /// Saved game. JSON.
 pub const SAVE: &str = "ksav";
-/// Walkable-surface graph for navigation. Binary.
-pub const WALK: &str = "kwalk";
-/// Portal file a map compile leaves for the visibility pass. Text.
-pub const PORTALS: &str = "kprt";
-/// Leak trace a map compile leaves when the world is open. Text.
-pub const LEAK: &str = "kleak";
 /// Kiln's stamp saying how a map was last built. Text.
 pub const BUILD_STAMP: &str = "kbuild";
 /// Hand-written settings: the engine's, a texture set's, Timbre's.
@@ -54,18 +50,14 @@ pub const CONFIG: &str = "kcfg";
 pub const ARCHIVE: &str = "vault";
 
 /// The extensions of files the content build writes and can write again
-/// from sources beside them: textures, sounds, and everything a map compile
-/// leaves. What `kiln --clean` deletes, and what a project's `.gitignore`
+/// from sources beside them: textures, sounds and maps. What `kiln --clean` deletes, and what a project's `.gitignore`
 /// leaves out. Models are not here: a `.kmdl` may have come from
 /// somewhere with no source to rebuild it from.
 pub const COMPILED: &[&str] = &[
     TEXTURE,
     MATERIAL_COMPILED,
     AUDIO,
-    BSP,
-    PORTALS,
-    WALK,
-    LEAK,
+    SCENE_COMPILED,
     BUILD_STAMP,
 ];
 
@@ -77,8 +69,7 @@ pub const PACKED: &[&str] = &[
     TEXTURE,
     MATERIAL_COMPILED,
     MODEL,
-    BSP,
-    WALK,
+    SCENE_COMPILED,
     SCRIPT,
     SOUNDSCRIPT,
     AUDIO,
@@ -108,7 +99,7 @@ mod tests {
     fn every_extension_is_short_and_distinct() {
         let all = [
             MAP,
-            BSP,
+            SCENE_COMPILED,
             MODEL,
             MATERIAL,
             MATERIAL_COMPILED,
@@ -121,16 +112,13 @@ mod tests {
             AUDIO,
             SOUNDSCRIPT,
             SAVE,
-            WALK,
-            PORTALS,
-            LEAK,
             BUILD_STAMP,
             CONFIG,
             ARCHIVE,
         ];
         let unique: std::collections::BTreeSet<_> = all.iter().collect();
         assert_eq!(unique.len(), all.len());
-        assert!(all.iter().all(|e| e.len() <= 6), "{all:?}");
+        assert!(all.iter().all(|e| e.len() <= 8), "{all:?}");
     }
 
     #[test]

@@ -77,14 +77,14 @@ fn main() {
     );
 
     // Which maps exist, and which of them the game could actually load. A
-    // `.kmap` is a source file; only a `.kbsp` is a level.
+    // `.kmap` is a source file; only a `.kscene_c` is a level.
     let maps = chisel::files::maps_in(&root);
     println!("maps         : {}", maps.len());
     for map in &maps {
         println!(
             "  {}{}",
             chisel::files::label(map, &root),
-            if map.with_extension("kbsp").is_file() {
+            if map.with_extension("kscene_c").is_file() {
                 " -- compiled"
             } else {
                 " -- never compiled; the game cannot load this one"

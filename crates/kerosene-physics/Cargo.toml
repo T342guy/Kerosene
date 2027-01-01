@@ -14,7 +14,7 @@ categories.workspace = true
 
 [dependencies]
 kerosene-math.workspace = true
-kerosene-bsp.workspace = true
+kerosene-world.workspace = true
 glam.workspace = true
 log.workspace = true
 box3d-rust.workspace = true

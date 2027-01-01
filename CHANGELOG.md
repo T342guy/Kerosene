@@ -59,8 +59,48 @@ with what to do about them.
 - `$selfillumscale`, how many times brighter than its texture a
   `$selfillummask` glows, for bloom to spread.
 - `r_speeds` counts the props drawn, and the props there are.
+- `smoothing`, a key of a mesh in a `.kmap`: the angle, in degrees, under which
+  two of its faces that meet are shaded as one curve. Without it they are flat.
+- A mesh in a level is solid, lit and hides what is behind it, as it is. It
+  collided as a stack of 8-unit slabs, and hid nothing.
 
 ### Changed
+- **A level is no longer a BSP.** Cleave compiles a `.kmap` to a `.kscene_c`,
+  which holds its triangles in chunks, its collision as convex solids and
+  triangles in a bounding-box tree, and its open space as cells. The `.kbsp`,
+  `.kprt`, `.kwalk` and `.kleak` files are gone: delete them, and build a
+  project's maps again with `kerosene-tools kiln`. A level of 200 rooms builds
+  in 12 seconds and loads in 0.06, from 245 and 1.2.
+- A level does not have to be sealed. `--ignore-leaks`, `--no-fill`,
+  `--portals` and Umbra's `--fast` are gone with leaks, as are the editor's
+  leak line and its check box. `tools/hint`, `tools/skip` and `areaportal` do
+  nothing, and nothing needs them: take them out.
+- A level may reach 131072 units from its middle, up from 16384.
+- A door, platform or any other brush entity's `origin` is where it is: the
+  middle of its brushes, or where its `origin` key puts its hinge. It was how
+  far it had moved from where it was built, so a shut door was at `0 0 0`. Code
+  that compared one with zero asks `Mover::closed` instead. A turned one turns
+  about that place.
+- Light bounces off a surface by how bright its own texture is, tinted by
+  `$color`. Every surface bounced half before, so rooms are lighter or darker
+  than they were; change their lamps if it shows.
+- Glass lets light and sight through: any material that is `$translucent` or
+  `$alphatest`. So does a grate.
+- A cordon keeps every shape that reaches into it whole, where it cut them.
+- Props stop the player, and shots, with their real shape: a barrel is round,
+  and a crate on its corner leans. The box around them did.
+- `kerosene::internals::bsp` is `kerosene::internals::world`, and `Bsp` is
+  `World`. `Engine::level().bsp` is `.world`.
+- `kerosene::vfs::ext` loses `BSP`, `WALK`, `PORTALS` and `LEAK` and gains
+  `SCENE_COMPILED`. `toolchain::MapStages` loses `ignore_leaks`.
+- `FrameStats::cluster` is an `Option<u16>`, and so is every other cluster;
+  `None` is inside a wall. In `kerosene::internals::render`, `WorldMesh` and
+  `LightmapAtlas` are gone: the compiler does what they did.
+- `kerosene::math` loses what only the BSP compiler used: `PlaneSet`,
+  `Pose::about` and `Pose::pivot`, `Aabb::longest_axis` and `rounded_out`, and
+  `Winding::base_for_plane` and `is_huge`. `Winding::faces_of` takes the place
+  of the last two.
+- `snd_acoustics_debug` counts a room's cells, where it counted its leaves.
 - Radiance leaves out a lamp where it is too far off to light anything by half
   of one step of brightness. It was tracing shadow rays for a room's lamp a
   kilometre away. Levels look as they did and bake sooner.
@@ -70,8 +110,7 @@ with what to do about them.
   with the props that light can see. A map with 700 crates, seen side-on,
   went from 415 to 880 frames a second on an RTX 3060.
 - A physics prop is the shape of its model and no longer the box around it, so
-  a barrel rolls. Its mass is over that shape's volume. Static props likewise,
-  to other props; the player still walks into the box.
+  a barrel rolls. Its mass is over that shape's volume. Static props likewise.
 - Ducking brings the view down over a seventh of a second. It used to jump.
   `sv_duck_view_speed 0` has it jump.
 - Footsteps are 96 units apart, up from 32, which was ten a second at a run.
@@ -93,6 +132,8 @@ with what to do about them.
   0.2 to 0.5.
 
 ### Fixed
+- Loading a large level is quick. Working out where NPCs can walk compared
+  every piece of floor with every other.
 - A small mesh face a long way from the middle of the map faces the way it
   should. Its direction was rounded, by enough to shade it wrongly.
 - The sky is the one a map's `skyname` names. Nothing read it: every map had

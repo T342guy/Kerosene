@@ -126,7 +126,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         for file in [
             "maps/a.kmap",
-            "maps/a.kbsp",
+            "maps/a.kscene_c",
             "maps/a.kbuild",
             "art/wall.png",
             "materials/wall.kmat",

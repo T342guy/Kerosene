@@ -72,7 +72,6 @@ pub struct Settings {
     pub stages: [bool; 5],
     pub fast: bool,
     pub force: bool,
-    pub ignore_leaks: bool,
     pub dry_run: bool,
 }
 
@@ -82,7 +81,6 @@ impl Default for Settings {
             stages: [true; 5],
             fast: false,
             force: false,
-            ignore_leaks: false,
             dry_run: false,
         }
     }
@@ -95,7 +93,6 @@ impl Settings {
         for (flag, on) in [
             ("--fast", self.fast),
             ("--force", self.force),
-            ("--ignore-leaks", self.ignore_leaks),
             ("--dry-run", self.dry_run),
         ] {
             if on {
@@ -217,12 +214,6 @@ impl BuildPage {
                     &mut s.force,
                     "Rebuild everything",
                     "Compile even what is already newer than its source.",
-                );
-                option(
-                    ui,
-                    &mut s.ignore_leaks,
-                    "Ignore leaks",
-                    "Compile a map even if it is open to the void.",
                 );
                 option(
                     ui,
@@ -360,7 +351,7 @@ mod tests {
         let settings = Settings {
             stages: [false, false, false, true, true],
             fast: true,
-            ignore_leaks: true,
+            force: true,
             ..Default::default()
         };
         let args = settings.args(Path::new("/c"));
@@ -370,7 +361,7 @@ mod tests {
                 "--content",
                 "/c",
                 "--fast",
-                "--ignore-leaks",
+                "--force",
                 "--only",
                 "maps",
                 "--only",

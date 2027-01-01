@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Light entities, read out of the compiled entity lump.
+//! Light entities, read out of the compiled level.
 //!
 //! Lighting is authored as entities, the same as everything else -- a `light`
 //! is a point entity with a `_light` key, and the compiler picks it up from
 //! the map. That means a level designer changes the lighting by moving things
 //! in the editor, not by editing a separate file.
 
-use kerosene_bsp::Bsp;
 use kerosene_kv::{FromKvValue, KeyValues, Vec3Value};
 use kerosene_math::light::{Attenuation, spot_cone};
 use kerosene_math::{Angles, Vec3};
@@ -40,7 +39,7 @@ pub struct Light {
     pub range: f32,
 }
 
-/// Everything the lighting compile needs from the entity lump.
+/// Everything the lighting compile needs from the entities.
 pub struct LightSet {
     pub lights: Vec<Light>,
     /// Flat ambient added everywhere, from `light_environment`.
@@ -51,22 +50,6 @@ pub struct LightSet {
 }
 
 impl LightSet {
-    pub fn from_bsp(bsp: &Bsp) -> LightSet {
-        let kv = match bsp.entities_kv() {
-            Ok(kv) => kv,
-            Err(e) => {
-                log::warn!("entity lump did not parse ({e}); compiling with no lights");
-                return LightSet {
-                    lights: Vec::new(),
-                    ambient: Vec3::ZERO,
-                    sky_color: Vec3::ZERO,
-                    has_sun: false,
-                };
-            }
-        };
-        Self::from_kv(&kv)
-    }
-
     pub fn from_kv(kv: &KeyValues) -> LightSet {
         let mut lights = Vec::new();
         let mut ambient = Vec3::ZERO;

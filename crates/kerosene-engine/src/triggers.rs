@@ -3,7 +3,7 @@
 //!
 //! A trigger is a brush that is not solid but that the player can be inside
 //! of. Working out *whether* the player is inside is the engine's business
-//! -- it has the BSP, the player box and the brush models -- and so is what
+//! -- it has the level, the player box and the brush models -- and so is what
 //! happens then, because every consequence is to the player: a door's
 //! outputs fire, a hurt volume takes health, a push pad throws them, a
 //! teleporter moves them. None of that needs a game's opinion, so it is an

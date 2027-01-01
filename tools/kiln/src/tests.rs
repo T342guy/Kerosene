@@ -114,7 +114,7 @@ fn a_dry_run_touches_nothing_and_says_what_it_would_do() {
     assert_eq!(report.maps, 1);
     assert_eq!(report.textures, 0, "and compiled nothing");
     assert!(!dir.join("models").exists(), "a dry run writes nothing");
-    assert!(!dir.join("arena.kbsp").exists());
+    assert!(!dir.join("arena.kscene_c").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -178,10 +178,10 @@ fn the_texture_stage_builds_a_real_tree() {
 fn sources_are_never_packed() {
     // Shipping the .png next to the .ktex doubles the download to deliver
     // a file the engine cannot read.
-    for source in ["png", "obj", "kmap", "kmat", "kprt", "kleak"] {
+    for source in ["png", "obj", "kmap", "kmat", "kbuild"] {
         assert!(!PACKED.contains(&source), "{source} should not be packed");
     }
-    for compiled in ["ktex", "kmat_c", "kmdl", "kbsp"] {
+    for compiled in ["ktex", "kmat_c", "kmdl", "kscene_c"] {
         assert!(PACKED.contains(&compiled), "{compiled} should be packed");
     }
 }
@@ -218,7 +218,7 @@ fn a_fast_map_is_current_for_a_fast_build_and_never_for_a_full_one() {
     let map = dir.join("maps/a.kmap");
     touch(&map);
     age(&map, 60);
-    touch(&map.with_extension("kbsp"));
+    touch(&map.with_extension("kscene_c"));
     assert!(
         !map_is_current(&map, true, None),
         "no stamp, no telling how it was built"
@@ -244,7 +244,7 @@ fn a_fast_map_is_current_for_a_fast_build_and_never_for_a_full_one() {
         "a material changed since it was compiled"
     );
 
-    age(&map.with_extension("kbsp"), 120);
+    age(&map.with_extension("kscene_c"), 120);
     assert!(
         !map_is_current(&map, true, None),
         "edited since it was compiled"
@@ -316,8 +316,7 @@ fn clean_deletes_what_the_build_wrote_and_nothing_else() {
     let _ = std::fs::remove_dir_all(&dir);
     for (path, compiled) in [
         ("maps/a.kmap", false),
-        ("maps/a.kbsp", true),
-        ("maps/a.kwalk", true),
+        ("maps/a.kscene_c", true),
         ("maps/a.kbuild", true),
         ("art/dev/grid.png", false),
         ("materials/dev/grid.kmat", false),
@@ -326,7 +325,7 @@ fn clean_deletes_what_the_build_wrote_and_nothing_else() {
         ("models/props/cube.kmdl", false),
         ("sound/hum.wav", false),
         ("sound/hum.kaud", true),
-        ("maps/ARENA.KBSP", true),
+        ("maps/ARENA.KSCENE_C", true),
         ("content.vault", true),
     ] {
         let file = dir.join(path);
@@ -339,14 +338,14 @@ fn clean_deletes_what_the_build_wrote_and_nothing_else() {
     let shared = std::env::temp_dir().join(format!("kiln-clean-shared-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&shared);
     std::fs::create_dir_all(&shared).unwrap();
-    std::fs::write(shared.join("elsewhere.kbsp"), "built").unwrap();
+    std::fs::write(shared.join("elsewhere.kscene_c"), "built").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&shared, dir.join("linked")).unwrap();
 
     let dry = crate::clean(&dir, None, true).unwrap();
-    assert_eq!(dry.files, 8);
+    assert_eq!(dry.files, 7);
     assert!(
-        dir.join("maps/a.kbsp").exists(),
+        dir.join("maps/a.kscene_c").exists(),
         "a dry run deletes nothing"
     );
 
@@ -362,17 +361,17 @@ fn clean_deletes_what_the_build_wrote_and_nothing_else() {
         assert!(dir.join(source).exists(), "{source} is a source and stays");
     }
     for built in [
-        "maps/a.kbsp",
+        "maps/a.kscene_c",
         "materials/dev/grid.ktex",
         "materials/dev/grid.kmat_c",
         "sound/hum.kaud",
-        "maps/ARENA.KBSP",
+        "maps/ARENA.KSCENE_C",
         "content.vault",
     ] {
         assert!(!dir.join(built).exists(), "{built} was built and goes");
     }
     assert!(
-        shared.join("elsewhere.kbsp").exists(),
+        shared.join("elsewhere.kscene_c").exists(),
         "a linked tree is left alone"
     );
     let _ = std::fs::remove_dir_all(&dir);

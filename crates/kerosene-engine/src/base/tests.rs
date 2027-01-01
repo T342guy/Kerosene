@@ -26,7 +26,7 @@ fn the_base_content_mounts_and_holds_what_the_engine_asks_for_by_default() {
         "materials/dev/grid.kmat_c",
         "materials/dev/grid.ktex",
         "materials/tools/nodraw.kmat_c",
-        "maps/kerosene_room.kbsp",
+        "maps/kerosene_room.kscene_c",
         "models/props/cube.kmdl",
     ] {
         assert!(archive.contains(needed), "base content is missing {needed}");

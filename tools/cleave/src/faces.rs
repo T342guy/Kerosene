@@ -8,7 +8,7 @@
 //!   two edges that only nearly agree leave pinholes of sky between them.
 //! * Each corner gets the normal the curve it is on has there.
 
-use super::shape::Shape;
+use crate::shape::Shape;
 use kerosene_math::{Plane, Vec3, Winding};
 use rayon::prelude::*;
 use std::collections::HashMap;

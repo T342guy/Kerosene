@@ -14,8 +14,8 @@
 //! the floor of the next, and their centres run from edge to edge of the
 //! surface, so a chart needs no border to be safe to filter.
 
-use super::faces::{Fragment, TILE};
-use super::shape::Shape;
+use crate::faces::{Fragment, TILE};
+use crate::shape::Shape;
 use kerosene_math::{Aabb, Vec2, Vec3};
 use kerosene_world::surf;
 use std::collections::{HashMap, VecDeque};

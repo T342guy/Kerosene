@@ -8,7 +8,7 @@
 
 mod common;
 
-use cleave::{CompileOptions, compile};
+use cleave::{Options, compile};
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
 use kerosene_entity::{EntityId, InputEvent, Value};
@@ -69,9 +69,12 @@ fn play(name: &str, map: &Map) -> (Engine, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("kerosene-gameplay-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    let out = compile(map, &CompileOptions::default()).expect("the room compiles");
-    assert!(out.leak.is_none(), "the room leaks");
-    std::fs::write(dir.join(format!("maps/{name}.kbsp")), out.bsp.to_bytes()).unwrap();
+    let out = compile(map, &Options::default()).expect("the room compiles");
+    std::fs::write(
+        dir.join(format!("maps/{name}.kscene_c")),
+        out.world.to_bytes(),
+    )
+    .unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine.load_map(name).expect("the room loads");
     (engine, dir)
@@ -415,11 +418,11 @@ fn a_map_whose_entities_do_not_parse_leaves_the_running_level_alone() {
     let player = engine.player.entity.expect("a player");
     let count = engine.entities.iter().count();
 
-    let mut bad = compile(&room(), &CompileOptions::default())
+    let mut bad = compile(&room(), &Options::default())
         .expect("the room compiles")
-        .bsp;
+        .world;
     bad.entities = "entity { \"classname\" ".into();
-    std::fs::write(dir.join("maps/bad.kbsp"), bad.to_bytes()).unwrap();
+    std::fs::write(dir.join("maps/bad.kscene_c"), bad.to_bytes()).unwrap();
 
     assert!(engine.load_map("bad").is_err());
     assert_eq!(

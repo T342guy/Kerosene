@@ -37,7 +37,7 @@ pub use archive::{Archive, ArchiveBuilder, ArchiveError, crc32};
 ///
 /// The bytes go to a sibling temporary file, are flushed to disk, and are
 /// then renamed over the target -- an atomic replacement on every platform
-/// the engine runs on. For a map somebody spent a day on, or a compiled BSP
+/// the engine runs on. For a map somebody spent a day on, or a compiled one
 /// that a later tool is about to rewrite in place, a truncated file is the
 /// worst outcome a save can have, and this is the cheap way to rule it out.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -512,11 +512,11 @@ mod tests {
     fn falls_through_to_a_lower_layer_when_absent() {
         let base = TempDir::new("ft-base");
         let modd = TempDir::new("ft-mod");
-        base.file("maps/a.kbsp", b"only in base");
+        base.file("maps/a.kscene_c", b"only in base");
         let mut vfs = Vfs::new();
         vfs.add_directory(&modd.0, "MOD");
         vfs.add_directory(&base.0, "GAME");
-        assert_eq!(vfs.read("maps/a.kbsp").unwrap(), b"only in base");
+        assert_eq!(vfs.read("maps/a.kscene_c").unwrap(), b"only in base");
     }
 
     #[test]
@@ -590,8 +590,8 @@ mod tests {
         let dir = TempDir::new("write");
         let mut vfs = Vfs::new();
         vfs.add_directory(&dir.0, "GAME");
-        vfs.write("maps/generated.kbsp", b"data").unwrap();
-        assert_eq!(vfs.read("maps/generated.kbsp").unwrap(), b"data");
+        vfs.write("maps/generated.kscene_c", b"data").unwrap();
+        assert_eq!(vfs.read("maps/generated.kscene_c").unwrap(), b"data");
     }
 
     #[test]

@@ -12,7 +12,6 @@ members = [
     "crates/kerosene-asset",
     "crates/kerosene-material",
     "crates/kerosene-map",
-    "crates/kerosene-bsp",
     "crates/kerosene-world",
     "crates/kerosene-walk",
     "crates/kerosene-physics",
@@ -54,7 +53,7 @@ rust-version = "1.95"
 license = "GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0"
 authors = ["T342guy"]
 repository = "https://github.com/t342guy/kerosene"
-keywords = ["gamedev", "game-engine", "bsp", "level-editor", "3d"]
+keywords = ["gamedev", "game-engine", "fps", "level-editor", "3d"]
 categories = ["game-engines", "game-development"]
 
 [workspace.dependencies]
@@ -73,7 +72,6 @@ kerosene-resource = { version = "=1.0.0-a4", path = "crates/kerosene-resource" }
 kerosene-asset   = { version = "=1.0.0-a4", path = "crates/kerosene-asset" }
 kerosene-material = { version = "=1.0.0-a4", path = "crates/kerosene-material" }
 kerosene-map     = { version = "=1.0.0-a4", path = "crates/kerosene-map" }
-kerosene-bsp     = { version = "=1.0.0-a4", path = "crates/kerosene-bsp" }
 kerosene-world   = { version = "=1.0.0-a4", path = "crates/kerosene-world" }
 kerosene-walk    = { version = "=1.0.0-a4", path = "crates/kerosene-walk" }
 kerosene-physics = { version = "=1.0.0-a4", path = "crates/kerosene-physics" }

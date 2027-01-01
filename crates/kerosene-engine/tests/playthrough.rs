@@ -2,20 +2,20 @@
 //! End-to-end tests: build a map, compile it, load it, and play it.
 //!
 //! These go through the whole stack -- `.kmap` source, Cleave's compile, the
-//! `.kbsp` loader, entity spawning, movement and collision -- because that is
+//! `.kscene_c` loader, entity spawning, movement and collision -- because that is
 //! the only place the seams between them show. Every crate can pass its own
 //! tests and still not add up to a level you can walk around.
 
 mod common;
 
-use cleave::{CompileOptions, compile};
-use kerosene_bsp::Bsp;
+use cleave::{Options, compile};
 use kerosene_engine::collision::LevelCollision;
 use kerosene_engine::input::InputState;
 use kerosene_entity::{EntityWorld, InputEvent};
 use kerosene_map::{Connection, Entity, Map, Solid};
 use kerosene_math::{Aabb, Angles, Vec3};
 use kerosene_physics::{MoveInput, MoveParams, MoveState, player_move};
+use kerosene_world::World;
 
 const TICK: f32 = 1.0 / 64.0;
 
@@ -112,25 +112,24 @@ fn corridor_map(with_door: bool, with_trigger: bool) -> Map {
     map
 }
 
-fn build(map: &Map) -> Bsp {
-    let out = compile(map, &CompileOptions::default()).expect("the test map should compile");
-    assert!(out.leak.is_none(), "the test map leaks");
+fn build(map: &Map) -> World {
+    let out = compile(map, &Options::default()).expect("the test map should compile");
     // Round-tripping through bytes is what the engine actually does.
-    let bytes = out.bsp.to_bytes();
-    Bsp::from_bytes(&bytes, "test.kbsp").expect("the compiled map should reload")
+    let bytes = out.world.to_bytes();
+    World::from_bytes(&bytes).expect("the compiled map should reload")
 }
 
-fn spawned_world(bsp: &Bsp) -> EntityWorld {
+fn spawned_world(level: &World) -> EntityWorld {
     let mut world = EntityWorld::new(kerosene_game::registry());
-    let lump = bsp.entities_kv().expect("the entity lump should parse");
+    let lump = level.entities_kv().expect("the entity lump should parse");
     world
-        .load_from_lump(&lump, &bsp.model_bounds())
+        .load_from_lump(&lump, &level.model_bounds())
         .expect("entities should load");
     world
 }
 
 /// Walk forward for `seconds` and report where the player ends up.
-fn walk(bsp: &Bsp, entities: &mut EntityWorld, start: Vec3, seconds: f32) -> MoveState {
+fn walk(level: &World, entities: &mut EntityWorld, start: Vec3, seconds: f32) -> MoveState {
     let mut state = MoveState {
         origin: start,
         on_ground: true,
@@ -145,7 +144,7 @@ fn walk(bsp: &Bsp, entities: &mut EntityWorld, start: Vec3, seconds: f32) -> Mov
 
     let ticks = (seconds / TICK).ceil() as usize;
     for _ in 0..ticks {
-        let world = LevelCollision::new(bsp, entities);
+        let world = LevelCollision::new(level, entities);
         player_move(&mut state, &input, &params, &world, TICK);
         entities.run(TICK);
     }
@@ -154,19 +153,19 @@ fn walk(bsp: &Bsp, entities: &mut EntityWorld, start: Vec3, seconds: f32) -> Mov
 
 #[test]
 fn a_map_built_in_memory_compiles_and_loads() {
-    let bsp = build(&corridor_map(false, false));
-    assert!(!bsp.faces.is_empty());
-    assert!(bsp.num_clusters() > 0);
+    let level = build(&corridor_map(false, false));
+    assert!(!level.chunks.is_empty());
+    assert!(!level.cells.clusters.is_empty());
 
-    let world = spawned_world(&bsp);
+    let world = spawned_world(&level);
     assert!(world.first_of_class("info_player_start").is_some());
 }
 
 #[test]
 fn the_player_can_walk_down_an_open_corridor() {
-    let bsp = build(&corridor_map(false, false));
-    let mut entities = spawned_world(&bsp);
-    let end = walk(&bsp, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
+    let level = build(&corridor_map(false, false));
+    let mut entities = spawned_world(&level);
+    let end = walk(&level, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
 
     assert!(
         end.origin.x > 400.0,
@@ -178,9 +177,9 @@ fn the_player_can_walk_down_an_open_corridor() {
 
 #[test]
 fn the_player_is_stopped_by_the_far_wall() {
-    let bsp = build(&corridor_map(false, false));
-    let mut entities = spawned_world(&bsp);
-    let end = walk(&bsp, &mut entities, Vec3::new(32.0, 64.0, 1.0), 8.0);
+    let level = build(&corridor_map(false, false));
+    let mut entities = spawned_world(&level);
+    let end = walk(&level, &mut entities, Vec3::new(32.0, 64.0, 1.0), 8.0);
     // The wall's inner face is at x = 512, and the player's hull is 16 wide.
     assert!(
         end.origin.x <= 497.0,
@@ -199,14 +198,14 @@ fn a_closed_door_blocks_the_player() {
     // The gap this test was written to close: brush entities are separate
     // models, kept out of the world tree so they can move. Tracing only the
     // world model means walking straight through every door in the game.
-    let bsp = build(&corridor_map(true, false));
-    let mut entities = spawned_world(&bsp);
+    let level = build(&corridor_map(true, false));
+    let mut entities = spawned_world(&level);
     assert!(
         entities.first_of_class("door").is_some(),
         "the door should have loaded"
     );
 
-    let end = walk(&bsp, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
+    let end = walk(&level, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
     assert!(
         end.origin.x < 256.0,
         "the closed door should have stopped the player, but they reached {:?}",
@@ -216,8 +215,8 @@ fn a_closed_door_blocks_the_player() {
 
 #[test]
 fn an_open_door_lets_the_player_through() {
-    let bsp = build(&corridor_map(true, false));
-    let mut entities = spawned_world(&bsp);
+    let level = build(&corridor_map(true, false));
+    let mut entities = spawned_world(&level);
 
     // Open it and let it finish travelling.
     let gate = entities.find_by_name("gate")[0];
@@ -226,12 +225,12 @@ fn an_open_door_lets_the_player_through() {
         entities.run(TICK);
     }
     assert!(
-        entities.get(gate).unwrap().origin.z > 100.0,
+        entities.get(gate).unwrap().origin.z > 64.0 + 100.0,
         "the door should have risen, at {:?}",
         entities.get(gate).unwrap().origin
     );
 
-    let end = walk(&bsp, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
+    let end = walk(&level, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
     assert!(
         end.origin.x > 300.0,
         "should have walked through, got {:?}",
@@ -241,21 +240,23 @@ fn an_open_door_lets_the_player_through() {
 
 #[test]
 fn a_door_blocks_again_after_closing() {
-    let bsp = build(&corridor_map(true, false));
-    let mut entities = spawned_world(&bsp);
+    let level = build(&corridor_map(true, false));
+    let mut entities = spawned_world(&level);
     let gate = entities.find_by_name("gate")[0];
+    let shut = entities.get(gate).unwrap().origin;
 
     entities.accept_input(gate, &InputEvent::new("Open"));
     for _ in 0..128 {
         entities.run(TICK);
     }
+    assert_ne!(entities.get(gate).unwrap().origin, shut);
     entities.accept_input(gate, &InputEvent::new("Close"));
     for _ in 0..128 {
         entities.run(TICK);
     }
-    assert_eq!(entities.get(gate).unwrap().origin.z, 0.0);
+    assert_eq!(entities.get(gate).unwrap().origin, shut);
 
-    let end = walk(&bsp, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
+    let end = walk(&level, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
     assert!(
         end.origin.x < 256.0,
         "a closed door should block again, got {:?}",
@@ -267,11 +268,13 @@ fn a_door_blocks_again_after_closing() {
 fn walking_into_a_trigger_opens_the_door_in_front_of_it() {
     // The full loop: geometry, a trigger volume, entity I/O, a mover, and
     // collision against the mover -- which is most of what a level is.
-    let bsp = build(&corridor_map(true, true));
-    let mut entities = spawned_world(&bsp);
+    let level = build(&corridor_map(true, true));
+    let mut entities = spawned_world(&level);
     let gate = entities.find_by_name("gate")[0];
     let trigger = entities.find_by_name("gate_trigger")[0];
-    assert_eq!(entities.get(gate).unwrap().origin.z, 0.0, "starts closed");
+    // Where it really is: the middle of the doorway.
+    let shut = entities.get(gate).unwrap().origin;
+    assert_eq!(shut, Vec3::new(264.0, 64.0, 64.0), "starts closed");
 
     // Drive the trigger the way the engine does, from the player's box.
     let mut state = MoveState {
@@ -287,7 +290,7 @@ fn walking_into_a_trigger_opens_the_door_in_front_of_it() {
     };
 
     let trigger_model = entities.get(trigger).unwrap().brush_model.unwrap();
-    let trigger_bounds = bsp.models[trigger_model].bounds();
+    let trigger_bounds = level.models[trigger_model].bounds();
 
     for _ in 0..(4.0 / TICK) as usize {
         let hull = state.hull();
@@ -295,13 +298,13 @@ fn walking_into_a_trigger_opens_the_door_in_front_of_it() {
         let inside = trigger_bounds.intersects(&player_box);
         kerosene_engine::triggers::update_touch(&mut entities, trigger, inside, None);
 
-        let world = LevelCollision::new(&bsp, &entities);
+        let world = LevelCollision::new(&level, &entities);
         player_move(&mut state, &input, &params, &world, TICK);
         entities.run(TICK);
     }
 
     assert!(
-        entities.get(gate).unwrap().origin.z > 100.0,
+        entities.get(gate).unwrap().origin.z > shut.z + 100.0,
         "the trigger should have opened the door"
     );
     assert!(
@@ -315,9 +318,9 @@ fn walking_into_a_trigger_opens_the_door_in_front_of_it() {
 fn a_trigger_volume_does_not_block_the_player() {
     // Triggers are brush models too, and colliding with them would wall off
     // every trigger in the game.
-    let bsp = build(&corridor_map(false, true));
-    let mut entities = spawned_world(&bsp);
-    let end = walk(&bsp, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
+    let level = build(&corridor_map(false, true));
+    let mut entities = spawned_world(&level);
+    let end = walk(&level, &mut entities, Vec3::new(32.0, 64.0, 1.0), 4.0);
     assert!(
         end.origin.x > 400.0,
         "a trigger stopped the player at {:?}",
@@ -332,8 +335,8 @@ fn the_engine_loads_and_ticks_a_compiled_map() {
     // Write the compiled map somewhere the engine's VFS can find it.
     let dir = std::env::temp_dir().join(format!("kerosene-test-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    let bsp = build(&corridor_map(true, true));
-    std::fs::write(dir.join("maps/testmap.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&corridor_map(true, true));
+    std::fs::write(dir.join("maps/testmap.kscene_c"), level.to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
@@ -375,8 +378,8 @@ fn a_physics_prop_falls_and_comes_to_rest_on_the_floor() {
     let dir = std::env::temp_dir().join(format!("kerosene-phys-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
-    let bsp = build(&corridor_map(false, false));
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&corridor_map(false, false));
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -429,8 +432,8 @@ fn a_prop_rests_on_a_detail_pillar() {
         Aabb::new(Vec3::new(200.0, 32.0, 0.0), Vec3::new(232.0, 64.0, 64.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -472,8 +475,8 @@ fn a_prop_rests_on_a_closed_moving_brush() {
         Aabb::new(Vec3::new(300.0, 0.0, 0.0), Vec3::new(316.0, 128.0, 64.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -506,8 +509,8 @@ fn the_player_is_blocked_by_a_physics_prop() {
     let dir = std::env::temp_dir().join(format!("kerosene-propcol-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
-    let bsp = build(&corridor_map(false, false));
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&corridor_map(false, false));
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -565,8 +568,8 @@ fn the_player_can_pick_up_and_drop_a_prop() {
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -642,8 +645,8 @@ fn an_unpickable_prop_cannot_be_scooped_up() {
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -691,8 +694,8 @@ fn a_carried_prop_turns_to_face_the_player() {
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -759,8 +762,8 @@ fn a_carried_prop_cannot_be_pushed_through_a_wall() {
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -851,8 +854,8 @@ fn physics_engine(
             "dev/grid",
         );
     }
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
@@ -1076,8 +1079,8 @@ fn a_carried_prop_shoves_another_one_instead_of_passing_into_it() {
         Aabb::new(Vec3::new(120.0, 48.0, 0.0), Vec3::new(180.0, 80.0, 40.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -1178,8 +1181,8 @@ fn a_carried_prop_gives_way_when_it_meets_something_it_cannot_move() {
         Aabb::new(Vec3::new(112.0, 48.0, 0.0), Vec3::new(180.0, 80.0, 40.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -1338,8 +1341,8 @@ fn engine_with_a_carried_prop(
         Aabb::new(Vec3::new(300.0, 96.0, 0.0), Vec3::new(332.0, 128.0, 56.0)),
         "dev/grid",
     );
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/phystest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/phystest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -1856,8 +1859,8 @@ fn engine_with_script(script: &str) -> (kerosene_engine::engine::Engine, std::pa
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::create_dir_all(dir.join("scripts")).unwrap();
-    let bsp = build(&corridor_map(true, true));
-    std::fs::write(dir.join("maps/testmap.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&corridor_map(true, true));
+    std::fs::write(dir.join("maps/testmap.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("scripts/testmap.kscr"), script).unwrap();
 
     let engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -1881,8 +1884,8 @@ fn a_map_with_no_script_is_silent_rather_than_an_error() {
     use kerosene_engine::engine::EngineConfig;
     let dir = std::env::temp_dir().join(format!("kerosene-noscript-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    let bsp = build(&corridor_map(true, true));
-    std::fs::write(dir.join("maps/testmap.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&corridor_map(true, true));
+    std::fs::write(dir.join("maps/testmap.kscene_c"), level.to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine.load_map("testmap").unwrap();
@@ -2190,8 +2193,8 @@ fn engine_with_sound() -> (kerosene_engine::engine::Engine, std::path::PathBuf) 
     std::fs::create_dir_all(dir.join("sound/test")).unwrap();
     std::fs::create_dir_all(dir.join("scripts")).unwrap();
 
-    let bsp = build(&corridor_map(true, true));
-    std::fs::write(dir.join("maps/testmap.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&corridor_map(true, true));
+    std::fs::write(dir.join("maps/testmap.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("sound/test/beep.wav"), wav_bytes(4800)).unwrap();
     std::fs::write(
         dir.join("scripts/test.ksnd"),
@@ -2460,7 +2463,7 @@ fn engine_with(map: &Map, name: &str) -> (kerosene_engine::engine::Engine, std::
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    std::fs::write(dir.join("maps/testmap.kbsp"), build(map).to_bytes()).unwrap();
+    std::fs::write(dir.join("maps/testmap.kscene_c"), build(map).to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
@@ -2712,9 +2715,9 @@ fn a_turned_model_is_drawn_where_it_blocks() {
     use kerosene_engine::collision::LevelCollision;
 
     let (engine, dir) = engine_with(&corridor_with_bar(90.0), "bar-agree");
-    let bsp = &engine.level().unwrap().bsp;
+    let level = &engine.level().unwrap().world;
     let drawn: Vec<_> = engine.brush_model_poses();
-    let world = LevelCollision::new(bsp, &engine.entities);
+    let world = LevelCollision::new(level, &engine.entities);
 
     assert_eq!(drawn.len(), 1, "one brush entity in this map");
     let (_, pose) = drawn[0];
@@ -2733,7 +2736,7 @@ fn a_turned_model_is_drawn_where_it_blocks() {
                 at,
                 Vec3::ZERO,
                 Vec3::ZERO,
-                kerosene_bsp::contents::MASK_PLAYER_SOLID,
+                kerosene_world::contents::MASK_PLAYER_SOLID,
             )
             .start_solid
     };
@@ -2969,12 +2972,10 @@ fn the_sky_is_the_one_the_map_names() {
             None => map.world.set("skyname", ""),
         };
         let (engine, dir) = engine_with(&map, "skyname");
-        let bsp = engine.level().unwrap().bsp.clone();
-        let skies = bsp.texinfo.iter().enumerate();
-        let skies = skies.filter(|(_, t)| t.flags & kerosene_bsp::surf::SKY != 0);
-        let mut names: Vec<_> = skies
-            .map(|(i, _)| bsp.texinfo_name(i).to_string())
-            .collect();
+        let level = engine.level().unwrap().world.clone();
+        let skies = level.materials.iter();
+        let skies = skies.filter(|m| m.flags & kerosene_world::surf::SKY != 0);
+        let mut names: Vec<_> = skies.map(|m| m.name.clone()).collect();
         names.dedup();
         let _ = std::fs::remove_dir_all(&dir);
         names
@@ -3499,8 +3500,8 @@ fn ramp_map() -> Map {
 
 #[test]
 fn the_player_walks_up_a_mesh_ramp_onto_a_mesh_platform() {
-    let bsp = build(&ramp_map());
-    let mut entities = spawned_world(&bsp);
+    let level = build(&ramp_map());
+    let mut entities = spawned_world(&level);
 
     let mut state = MoveState {
         origin: Vec3::new(32.0, 64.0, 1.0),
@@ -3515,7 +3516,7 @@ fn the_player_walks_up_a_mesh_ramp_onto_a_mesh_platform() {
     };
     let mut on_platform = None;
     for _ in 0..(3.0 / TICK) as usize {
-        let world = LevelCollision::new(&bsp, &entities);
+        let world = LevelCollision::new(&level, &entities);
         player_move(&mut state, &input, &params, &world, TICK);
         entities.run(TICK);
         if (180.0..220.0).contains(&state.origin.x) && on_platform.is_none() {
@@ -3537,8 +3538,8 @@ fn a_prop_rests_on_a_mesh_platform() {
     let dir = std::env::temp_dir().join(format!("kerosene-mesh-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
-    let bsp = build(&ramp_map());
-    std::fs::write(dir.join("maps/meshtest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&ramp_map());
+    std::fs::write(dir.join("maps/meshtest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -3576,8 +3577,8 @@ fn a_static_prop_blocks_the_player_and_never_moves() {
     prop.set("targetname", "crate");
     prop.set_origin(Vec3::new(80.0, 64.0, 16.0));
     map.entities.push(prop);
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/statictest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/statictest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
@@ -3682,8 +3683,8 @@ fn a_prop_dynamic_plays_a_one_shot_reports_it_and_goes_back_to_its_default() {
     counter.set("max", "100");
     counter.set_origin(Vec3::new(64.0, 64.0, 64.0));
     map.entities.push(counter);
-    let bsp = build(&map);
-    std::fs::write(dir.join("maps/animtest.kbsp"), bsp.to_bytes()).unwrap();
+    let level = build(&map);
+    std::fs::write(dir.join("maps/animtest.kscene_c"), level.to_bytes()).unwrap();
     std::fs::write(
         dir.join("models/props/arm.kmdl"),
         animated_model().to_bytes(),

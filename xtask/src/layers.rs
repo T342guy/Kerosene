@@ -44,7 +44,6 @@ const LAYERS: &[(&str, u8)] = &[
     ("kerosene-platform", SERVICES),
     ("kerosene-resource", DATA),
     ("kerosene-asset", DATA),
-    ("kerosene-bsp", DATA),
     ("kerosene-world", DATA),
     ("kerosene-walk", DATA),
     ("kerosene-map", DATA),
@@ -244,15 +243,15 @@ mod tests {
     fn downward_edges_pass() {
         let g = graph(&[
             ("kerosene-math", &[]),
-            ("kerosene-bsp", &["kerosene-math"]),
-            ("kerosene-render", &["kerosene-bsp", "kerosene-math"]),
+            ("kerosene-world", &["kerosene-math"]),
+            ("kerosene-render", &["kerosene-world", "kerosene-math"]),
         ]);
         assert!(check(&g).is_empty(), "{:?}", check(&g));
     }
 
     #[test]
     fn an_upward_edge_is_reported() {
-        let g = graph(&[("kerosene-bsp", &["kerosene-render"])]);
+        let g = graph(&[("kerosene-world", &["kerosene-render"])]);
         let p = check(&g);
         assert_eq!(p.len(), 1, "{p:?}");
         assert!(p[0].contains("upward"), "{}", p[0]);

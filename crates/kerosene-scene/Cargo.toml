@@ -14,7 +14,7 @@ categories.workspace = true
 
 [dependencies]
 kerosene-math.workspace = true
-kerosene-bsp.workspace = true
+kerosene-world.workspace = true
 glam.workspace = true
 bytemuck = { workspace = true, features = ["min_const_generics"] }
 log.workspace = true

@@ -64,10 +64,8 @@ pub struct MapStages {
     pub map: PathBuf,
     /// The content tree its materials come from.
     pub content: PathBuf,
-    /// Skimp on visibility, acoustics and lighting.
+    /// Skimp on acoustics and lighting.
     pub fast: bool,
-    /// Build the map even if it leaks.
-    pub ignore_leaks: bool,
     /// Run Umbra.
     pub vis: bool,
     /// Run Resonance.
@@ -87,7 +85,6 @@ impl MapStages {
             map: map.into(),
             content: content.into(),
             fast: false,
-            ignore_leaks: false,
             vis: true,
             acoustics: true,
             lighting: true,
@@ -97,7 +94,7 @@ impl MapStages {
 
     /// The compiled map the stages after Cleave work on.
     pub fn compiled(&self) -> PathBuf {
-        self.map.with_extension(crate::ext::BSP)
+        self.map.with_extension(crate::ext::SCENE_COMPILED)
     }
 
     /// Each stage to run, in order: the subcommand and its arguments.
@@ -109,16 +106,10 @@ impl MapStages {
 
         // Cleave sizes every face by the compiled texture it wears, and
         // Resonance reads every material: both are told which tree.
-        let mut cleave = vec![map, "--content".into(), content.clone()];
-        if self.ignore_leaks {
-            cleave.push("--ignore-leaks".into());
-        }
+        let cleave = vec![map, "--content".into(), content.clone()];
         let mut stages = vec![("cleave", cleave)];
         if self.vis {
-            stages.push((
-                "umbra",
-                [compiled.clone()].into_iter().chain(fast()).collect(),
-            ));
+            stages.push(("umbra", vec![compiled.clone()]));
         }
         if self.acoustics {
             let args = [compiled.clone(), "--content".into(), content]
@@ -644,14 +635,12 @@ mod tests {
 
         let fast = MapStages {
             fast: true,
-            ignore_leaks: true,
             ..stages.clone()
         };
         for (name, args) in fast.commands() {
-            match name {
-                "cleave" => assert!(args.contains(&"--ignore-leaks".to_string())),
-                _ => assert!(args.contains(&"--fast".to_string()), "{name}: {args:?}"),
-            }
+            // The first two are quick whatever they are told.
+            let skimps = matches!(name, "resonance" | "radiance");
+            assert_eq!(args.contains(&"--fast".to_string()), skimps, "{name}");
         }
 
         let tuned = MapStages {
@@ -664,7 +653,7 @@ mod tests {
         assert_eq!(commands.len(), 2);
         assert_eq!(
             commands[1].1,
-            ["c/maps/a.kbsp", "--samples", "4", "--bounces", "2"]
+            ["c/maps/a.kscene_c", "--samples", "4", "--bounces", "2"]
         );
     }
 }

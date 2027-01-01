@@ -37,8 +37,7 @@ pub enum Kind {
     Ui,
     Config,
     Archive,
-    /// What a map compile leaves beside a map: portals, leak traces, walk
-    /// graphs, build stamps.
+    /// What a map compile leaves beside a map.
     Artefact,
     Other,
 }
@@ -53,7 +52,7 @@ impl Kind {
             .unwrap_or_default();
         match ext.as_str() {
             e if e == ext::MAP => Kind::Map,
-            e if e == ext::BSP => Kind::CompiledMap,
+            e if e == ext::SCENE_COMPILED => Kind::CompiledMap,
             e if e == ext::MATERIAL => Kind::Material,
             e if e == ext::MATERIAL_COMPILED => Kind::CompiledMaterial,
             e if e == ext::TEXTURE => Kind::Texture,
@@ -69,9 +68,7 @@ impl Kind {
                 Kind::Config
             }
             e if e == ext::ARCHIVE => Kind::Archive,
-            e if e == ext::PORTALS || e == ext::LEAK || e == ext::WALK || e == ext::BUILD_STAMP => {
-                Kind::Artefact
-            }
+            e if e == ext::BUILD_STAMP => Kind::Artefact,
             "rhai" => Kind::Script,
             "png" | "jpg" | "jpeg" | "tga" | "bmp" => Kind::Image,
             "obj" | "gltf" | "glb" => Kind::Mesh,
@@ -251,7 +248,7 @@ impl Entry {
 /// The compiled file a source becomes, when it becomes one.
 fn output_of(root: &Path, relative: &str, path: &Path, kind: Kind) -> Option<PathBuf> {
     match kind {
-        Kind::Map => Some(path.with_extension(ext::BSP)),
+        Kind::Map => Some(path.with_extension(ext::SCENE_COMPILED)),
         Kind::Material => Some(path.with_extension(ext::MATERIAL_COMPILED)),
         // Forge compiles `art/<name>.obj` to `models/<name>.kmdl`, as Kiln
         // runs it; a mesh anywhere else is not built by anything.
@@ -818,7 +815,7 @@ mod tests {
     #[test]
     fn files_are_known_by_their_extension() {
         assert_eq!(Kind::of("maps/arena.kmap"), Kind::Map);
-        assert_eq!(Kind::of("maps/arena.KBSP"), Kind::CompiledMap);
+        assert_eq!(Kind::of("maps/arena.KSCENE_C"), Kind::CompiledMap);
         assert_eq!(Kind::of("materials/dev/grid.kmat"), Kind::Material);
         assert_eq!(
             Kind::of("materials/dev/grid.kmat_c"),
@@ -829,7 +826,7 @@ mod tests {
         assert_eq!(Kind::of("sound/ui/click.wav"), Kind::AudioSource);
         assert_eq!(Kind::of("ui/hud.kui"), Kind::Ui);
         assert_eq!(Kind::of("engine.kcfg"), Kind::Config);
-        assert_eq!(Kind::of("maps/arena.kprt"), Kind::Artefact);
+        assert_eq!(Kind::of("maps/arena.kbuild"), Kind::Artefact);
         assert_eq!(Kind::of("README"), Kind::Other);
     }
 
@@ -838,9 +835,9 @@ mod tests {
         let root = scratch("status");
         let fresh = write(&root, "maps/fresh.kmap");
         age(&fresh);
-        write(&root, "maps/fresh.kbsp");
-        let stale_bsp = write(&root, "maps/stale.kbsp");
-        age(&stale_bsp);
+        write(&root, "maps/fresh.kscene_c");
+        let stale = write(&root, "maps/stale.kscene_c");
+        age(&stale);
         write(&root, "maps/stale.kmap");
         write(&root, "maps/never.kmap");
         write(&root, "sound/ui/click.wav");
@@ -858,7 +855,7 @@ mod tests {
         assert_eq!(status("maps/stale.kmap"), Some(Status::Stale));
         assert_eq!(status("maps/never.kmap"), Some(Status::Missing));
         assert_eq!(status("sound/ui/click.wav"), Some(Status::Missing));
-        assert_eq!(status("maps/fresh.kbsp"), Some(Status::NotApplicable));
+        assert_eq!(status("maps/fresh.kscene_c"), Some(Status::NotApplicable));
         assert_eq!(
             status(".git/config"),
             None,
@@ -873,7 +870,7 @@ mod tests {
     fn opening_follows_what_the_file_is() {
         let root = scratch("open");
         write(&root, "maps/a.kmap");
-        write(&root, "maps/a.kbsp");
+        write(&root, "maps/a.kscene_c");
         write(&root, "models/props/crate.kmdl");
         write(&root, "sound/door/move.wav");
         write(&root, "ui/hud.kui");
@@ -890,7 +887,7 @@ mod tests {
             Some(Action::OpenMap(root.join("maps/a.kmap")))
         );
         assert_eq!(
-            open("maps/a.kbsp"),
+            open("maps/a.kscene_c"),
             Some(Action::OpenMap(root.join("maps/a.kmap")))
         );
         assert_eq!(

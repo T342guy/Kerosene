@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 // Model shading.
 //
-// Brush geometry carries baked lightmaps; models do not. A prop has to look
+// The level carries baked lightmaps; models do not. A prop has to look
 // lit on its own, so it gets a fixed key light plus a little ambient -- enough
 // to read as a solid object sitting in the lit world, without pretending to
 // be a lightmapped surface. Output is linear HDR, like the world's.
@@ -129,7 +129,7 @@ fn specular_strength() -> f32 {
 
 // Where this model instance has got to. The identity for a model that has not
 // moved; a physics prop's pose every frame. Bound with a dynamic offset, the
-// same buffer the brush models use.
+// same buffer a door's is in.
 struct Model {
     transform: mat4x4<f32>,
     // x: the probe this model reflects, or NO_PROBE.
@@ -215,15 +215,14 @@ fn vs_model_instanced(input: VertexIn, instance: InstanceIn) -> VertexOut {
 
 // The shading normal for a prop.
 //
-// `.kmdl` carries no tangents -- brush faces get theirs from the texture
-// projection, and a mesh has no equivalent to read -- so the basis is
+// `.kmdl` carries no tangents, as the level's surfaces do, so the basis is
 // reconstructed from how world position and UV change across the triangle.
 // That is exactly the definition of a tangent, just measured per-fragment
 // instead of stored per-vertex: it costs four derivatives and needs no change
 // to the model format or to anything that writes one.
 //
 // The cost is that it is flat across a triangle and undefined where the UVs
-// are degenerate, which is why brush geometry does not use it. For a prop it
+// are degenerate, which is why the level does not use it. For a prop it
 // is the difference between a normal map working and there being nowhere to
 // put one.
 fn shading_normal(input: VertexOut) -> vec3<f32> {
@@ -311,7 +310,7 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: ve
 //
 // Six layers a probe in one 2D array, faces picked here rather than by the
 // hardware -- see `crates/kerosene-render/src/probes.rs` for why. The face
-// table is `kerosene_bsp::cubemaps::face_basis`; a test there checks the Rust
+// table is `kerosene_world::cubemaps::face_basis`; a test there checks the Rust
 // side round-trips, and this must stay a copy of it.
 
 const NO_PROBE: u32 = 0xffffffffu;

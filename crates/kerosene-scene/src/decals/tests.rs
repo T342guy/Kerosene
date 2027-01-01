@@ -1,9 +1,10 @@
 use super::*;
-use crate::mesh::Surface;
+use kerosene_world::{Chunk, Section};
 
-/// A 256-unit floor at z = 0, as two triangles, normal up.
-fn floor() -> WorldMesh {
-    let v = |x: f32, y: f32| WorldVertex {
+/// A 256-unit floor at z = 0, as two triangles, normal up, its halves on
+/// different pages of the lightmap.
+fn floor() -> World {
+    let v = |x: f32, y: f32| Vertex {
         position: [x, y, 0.0],
         normal: [0.0, 0.0, 1.0],
         uv: [0.0, 0.0],
@@ -11,35 +12,45 @@ fn floor() -> WorldMesh {
         tangent: [1.0, 0.0, 0.0, 1.0],
         probe: 0,
     };
-    WorldMesh {
+    let half = |page: u32| Chunk {
+        mins: [-128.0, -128.0, 0.0],
+        maxs: [128.0, 128.0, 0.0],
+        page,
+        first_index: page * 3,
+        index_count: 3,
+        ..Default::default()
+    };
+    World {
         vertices: vec![
+            // Another section's, which is not to be mixed up with this one's.
+            v(900.0, 900.0),
             v(-128.0, -128.0),
             v(128.0, -128.0),
             v(128.0, 128.0),
             v(-128.0, 128.0),
         ],
         indices: vec![0, 1, 2, 0, 2, 3],
-        surfaces: vec![Surface {
-            face: 0,
-            first_index: 0,
+        sections: vec![Section {
+            first_vertex: 1,
+            vertex_count: 4,
             index_count: 6,
-            material: 0,
-            bounds: Aabb::new(Vec3::new(-128.0, -128.0, 0.0), Vec3::new(128.0, 128.0, 0.0)),
-            flags: 0,
-            lit: true,
+            ..Default::default()
         }],
-        materials: vec!["dev/floor".into()],
-        leaf_surfaces: Vec::new(),
-        model_surfaces: Vec::new(),
-        model_bounds: Vec::new(),
-        batches: Vec::new(),
+        chunks: vec![half(0), half(1)],
+        ..Default::default()
     }
+}
+
+/// Everything that came of a decal, whatever it is lit by.
+fn cut(spec: &DecalSpec) -> Vec<Vertex> {
+    let cuts = build(&floor(), &[0, 1], spec);
+    cuts.into_iter().flat_map(|c| c.vertices).collect()
 }
 
 #[test]
 fn a_decal_is_clipped_to_its_square() {
     let spec = DecalSpec::new("decals/bullet", Vec3::new(10.0, 20.0, 0.0), Vec3::Z, 8.0);
-    let tris = build(&floor(), &spec, None);
+    let tris = cut(&spec);
     assert!(!tris.is_empty() && tris.len().is_multiple_of(3));
     for v in &tris {
         assert!((v.position[0] - 10.0).abs() <= 4.001, "{v:?}");
@@ -55,7 +66,7 @@ fn a_decal_is_clipped_to_its_square() {
 #[test]
 fn the_decal_covers_its_whole_area() {
     let spec = DecalSpec::new("d", Vec3::ZERO, Vec3::Z, 16.0);
-    let tris = build(&floor(), &spec, None);
+    let tris = cut(&spec);
     let area: f32 = tris
         .as_chunks::<3>()
         .0
@@ -72,28 +83,29 @@ fn the_decal_covers_its_whole_area() {
 }
 
 #[test]
+fn a_piece_is_lit_by_the_page_of_what_it_lies_on() {
+    // Across the diagonal, where the two halves meet.
+    let spec = DecalSpec::new("d", Vec3::ZERO, Vec3::Z, 16.0);
+    let cuts = build(&floor(), &[0, 1], &spec);
+    assert_eq!(cuts.iter().map(|c| c.page).collect::<Vec<_>>(), [0, 1]);
+    // Well inside one of them.
+    let spec = DecalSpec::new("d", Vec3::new(60.0, -60.0, 0.0), Vec3::Z, 16.0);
+    let cuts = build(&floor(), &[0, 1], &spec);
+    assert_eq!(cuts.iter().map(|c| c.page).collect::<Vec<_>>(), [0]);
+}
+
+#[test]
 fn surfaces_facing_away_or_out_of_reach_take_nothing() {
-    let mesh = floor();
-    // Projected upward from below: the floor faces away.
-    assert!(build(&mesh, &DecalSpec::new("d", Vec3::ZERO, -Vec3::Z, 8.0), None).is_empty());
-    // Far above the floor, beyond the decal's depth.
-    assert!(
-        build(
-            &mesh,
-            &DecalSpec::new("d", Vec3::new(0.0, 0.0, 64.0), Vec3::Z, 8.0),
-            None
-        )
-        .is_empty()
-    );
-    // Past the edge.
-    assert!(
-        build(
-            &mesh,
-            &DecalSpec::new("d", Vec3::new(500.0, 0.0, 0.0), Vec3::Z, 8.0),
-            None
-        )
-        .is_empty()
-    );
+    for (why, at, normal) in [
+        ("from below, the floor faces away", Vec3::ZERO, -Vec3::Z),
+        ("too high above it", Vec3::new(0.0, 0.0, 64.0), Vec3::Z),
+        ("past the edge", Vec3::new(500.0, 0.0, 0.0), Vec3::Z),
+    ] {
+        assert!(
+            cut(&DecalSpec::new("d", at, normal, 8.0)).is_empty(),
+            "{why}"
+        );
+    }
 }
 
 #[test]

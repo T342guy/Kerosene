@@ -5,13 +5,13 @@
 
 mod common;
 
-use cleave::{CompileOptions, compile};
-use kerosene_bsp::{Bsp, VisBuilder};
+use cleave::{Options, compile};
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
 use kerosene_engine::streaming::SectionState;
 use kerosene_map::{Entity, Map, Solid};
 use kerosene_math::{Aabb, Vec3};
+use kerosene_world::World;
 
 const TICK: f32 = 1.0 / 64.0;
 
@@ -72,27 +72,17 @@ fn hall() -> Map {
     map
 }
 
-fn compiled() -> Bsp {
-    let out = compile(&hall(), &CompileOptions::default()).expect("should compile");
-    assert!(out.leak.is_none(), "the test map leaks");
-    let mut bsp = Bsp::from_bytes(&out.bsp.to_bytes(), "test.kbsp").unwrap();
-    let graph = umbra::prt::PortalGraph::parse(&out.prt).unwrap();
-    let vis = umbra::flow::compute(&graph, false);
-    let mut builder = VisBuilder::new(graph.clusters);
-    for (from, visible) in vis.cluster_vis.iter().enumerate() {
-        for to in visible.iter_set() {
-            builder.set_visible(from, to);
-        }
-    }
-    builder.derive_pas();
-    bsp.visibility = builder.build();
-    Bsp::from_bytes(&bsp.to_bytes(), "test.kbsp").expect("round-trips")
+fn compiled() -> World {
+    let out = compile(&hall(), &Options::default()).expect("should compile");
+    let mut level = out.world;
+    level.visibility = umbra::sight::look(&level).encode();
+    World::from_bytes(&level.to_bytes()).expect("round-trips")
 }
 
-fn engine_on(bsp: &Bsp) -> Engine {
+fn engine_on(level: &World) -> Engine {
     let dir = std::env::temp_dir().join(format!("kerosene-stream-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    std::fs::write(dir.join("maps/hall.kbsp"), bsp.to_bytes()).unwrap();
+    std::fs::write(dir.join("maps/hall.kscene_c"), level.to_bytes()).unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir));
     engine.load_map("hall").expect("loads");
     engine
@@ -107,9 +97,9 @@ fn idle(engine: &mut Engine, seconds: f32) {
 
 #[test]
 fn the_far_section_loads_as_the_player_approaches_and_unloads_after_they_leave() {
-    let bsp = compiled();
-    assert_eq!(bsp.section_count(), 2, "the far crates are a section");
-    let mut engine = engine_on(&bsp);
+    let level = compiled();
+    assert_eq!(level.section_count(), 2, "the far crates are a section");
+    let mut engine = engine_on(&level);
     engine.console.set("sv_stream_linger", "0.5");
 
     idle(&mut engine, 0.5);
@@ -152,8 +142,8 @@ fn the_far_section_loads_as_the_player_approaches_and_unloads_after_they_leave()
 
 #[test]
 fn streaming_off_wants_every_section() {
-    let bsp = compiled();
-    let mut engine = engine_on(&bsp);
+    let level = compiled();
+    let mut engine = engine_on(&level);
     engine.console.set("sv_stream", "0");
     idle(&mut engine, 0.1);
     assert_eq!(engine.streaming().unwrap().state(1), SectionState::Wanted);

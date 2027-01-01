@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-use crate::{Aabb, MAX_MAP_COORD, Plane, PlaneSide, major_axis};
+use crate::{Aabb, MAX_MAP_COORD, ON_EPSILON, Plane, PlaneSide, major_axis};
 use glam::Vec3;
 
 /// A convex polygon in 3D, stored as an ordered ring of points.
 ///
 /// Windings are the working currency of the map compiler: every brush face
 /// starts as an infinite plane, gets cut down to a polygon by its sibling
-/// faces, and is then split repeatedly as it is filed into the BSP tree.
+/// faces, and may be cut again where something covers part of it.
 ///
 /// **Point order is clockwise when viewed from the front** (the side the
 /// normal points at), matching the `.map`/`.kmap` brush convention. Renderers
@@ -36,11 +36,46 @@ impl Winding {
         self.points.len() < 3
     }
 
-    /// The largest polygon that fits on `plane` inside the legal world.
+    /// The faces of the convex solid behind all of `planes`, in their order;
+    /// `None` for one that bounds nothing.
     ///
-    /// Face construction works subtractively: start with this, then clip it by
-    /// every other plane of the brush. What survives is the face.
-    pub fn base_for_plane(plane: &Plane) -> Self {
+    /// Each starts as a polygon bigger than the solid, and is cut by every
+    /// other plane. Cutting a polygon as big as the world down to a doorstep
+    /// costs most of a float's precision, so that is done only to find out
+    /// where the solid is, and then again from polygons its own size.
+    pub fn faces_of(planes: &[Plane]) -> Vec<Option<Winding>> {
+        let cut = |near: Vec3, reach: f32| -> Vec<Option<Winding>> {
+            let face = |(i, plane): (usize, &Plane)| {
+                let mut face = Winding::on_plane(plane, near, reach);
+                for (_, other) in planes.iter().enumerate().filter(|(j, _)| *j != i) {
+                    // The half inside: the other plane, turned to point in.
+                    face = face.clipped(&other.flipped(), ON_EPSILON)?;
+                }
+                face.remove_collinear();
+                (!face.is_tiny()).then_some(face)
+            };
+            planes.iter().enumerate().map(face).collect()
+        };
+        // Generous enough to cover the world cube from any orientation.
+        let rough = cut(Vec3::ZERO, MAX_MAP_COORD * 2.0);
+        let bounds = rough.iter().flatten();
+        let bounds = bounds.fold(Aabb::EMPTY, |b, w| b.union(&w.bounds()));
+        if bounds.is_empty() {
+            return rough;
+        }
+        let mut faces = cut(bounds.center(), bounds.size().length() + 16.0);
+        // Corners are drawn on a grid; where rounding left one beside it, it
+        // is put back, so that editing a corner does not creep.
+        for p in faces.iter_mut().flatten().flat_map(|f| &mut f.points) {
+            let on_grid = (*p * 64.0).round() / 64.0;
+            let close = (*p - on_grid).abs().cmplt(Vec3::splat(0.001));
+            *p = Vec3::select(close, on_grid, *p);
+        }
+        faces
+    }
+
+    /// A square on `plane`, `reach` to each side of the place nearest `near`.
+    fn on_plane(plane: &Plane, near: Vec3, reach: f32) -> Self {
         let n = plane.normal;
         // Pick any axis not parallel to the normal, then orthogonalise it.
         let mut up = match major_axis(n) {
@@ -51,10 +86,13 @@ impl Winding {
         let up = up.normalize();
         let right = up.cross(n);
 
-        let org = n * plane.dist;
-        // Generous enough to cover the world cube from any orientation.
-        let r = MAX_MAP_COORD * 2.0;
-        let (up, right) = (up * r, right * r);
+        let mut org = near + n * (plane.dist - n.dot(near));
+        if plane.kind().is_axial() {
+            // Exactly on it, not within rounding of it.
+            let axis = major_axis(n);
+            org[axis] = n[axis] * plane.dist;
+        }
+        let (up, right) = (up * reach, right * reach);
 
         Self::new(vec![
             org - right + up,
@@ -144,8 +182,8 @@ impl Winding {
     /// axial-snap in the interpolation: when the cutting plane is axis
     /// aligned, the generated point takes the plane's coordinate *exactly*
     /// rather than an interpolated approximation of it. Without that, a
-    /// polygon that gets split a dozen times drifts off its own plane and the
-    /// tree develops leaks.
+    /// polygon that gets split a dozen times drifts off its own plane and
+    /// gaps open between it and its neighbours.
     pub fn split(&self, plane: &Plane, epsilon: f32) -> (Option<Winding>, Option<Winding>) {
         let n = self.points.len();
         if n < 3 {
@@ -292,14 +330,6 @@ impl Winding {
         true
     }
 
-    /// Whether any vertex has escaped the legal world -- a sign the winding
-    /// was never properly bounded.
-    pub fn is_huge(&self) -> bool {
-        self.points.iter().any(|p| {
-            p.x.abs() > MAX_MAP_COORD || p.y.abs() > MAX_MAP_COORD || p.z.abs() > MAX_MAP_COORD
-        })
-    }
-
     /// Triangle indices into `points`, wound counter-clockwise from the front.
     ///
     /// Windings are stored clockwise (the brush-file convention) but GPUs
@@ -315,7 +345,6 @@ impl Winding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ON_EPSILON;
 
     fn unit_square() -> Winding {
         // Clockwise seen from +Z, i.e. facing up.
@@ -328,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn base_winding_faces_its_plane() {
+    fn a_square_on_a_plane_faces_as_it_does() {
         for n in [
             Vec3::Z,
             -Vec3::Z,
@@ -336,7 +365,7 @@ mod tests {
             Vec3::new(1.0, 1.0, 1.0).normalize(),
         ] {
             let plane = Plane::new(n, 32.0);
-            let w = Winding::base_for_plane(&plane);
+            let w = Winding::on_plane(&plane, Vec3::new(5.0, -3.0, 90.0), 64.0);
             assert_eq!(w.len(), 4);
             let derived = w.plane().unwrap();
             assert!(
@@ -399,7 +428,7 @@ mod tests {
     fn repeated_splits_stay_on_plane() {
         // The failure this guards: drift off the source plane after many cuts.
         let plane = Plane::new(Vec3::Z, 0.0);
-        let mut w = Winding::base_for_plane(&plane);
+        let mut w = Winding::on_plane(&plane, Vec3::ZERO, 32_768.0);
         for i in 1..40 {
             let cut = Plane::new(Vec3::new(1.0, (i as f32) * 0.05, 0.0).normalize(), i as f32);
             w = w.clipped(&cut, ON_EPSILON).expect("should still have area");
@@ -428,25 +457,51 @@ mod tests {
         assert!(!unit_square().is_tiny());
     }
 
+    /// Eight walls round `center`, 64 out, and a floor and a ceiling.
+    fn pillar(center: Vec3) -> Vec<Plane> {
+        let wall = |i: usize| {
+            let turn = i as f32 * std::f32::consts::FRAC_PI_4 + 0.3;
+            let out = Vec3::new(turn.cos(), turn.sin(), 0.0);
+            Plane::from_point_normal(center + out * 64.0, out)
+        };
+        let ends = [Vec3::Z, -Vec3::Z].map(|n| Plane::from_point_normal(center + n * 32.0, n));
+        (0..8).map(wall).chain(ends).collect()
+    }
+
     #[test]
-    fn clipping_by_six_planes_makes_a_box_face() {
-        // Build the +Z face of a 64-cube exactly the way Cleave does: start
-        // with the whole plane, then clip by every *other* face of the brush
-        // turned inward.
-        let top = Plane::new(Vec3::Z, 64.0);
-        let mut w = Winding::base_for_plane(&top);
-        let side_faces = [
-            Plane::new(-Vec3::X, 0.0), // outward normal of the -X face
-            Plane::new(Vec3::X, 64.0), // outward normal of the +X face
-            Plane::new(-Vec3::Y, 0.0),
-            Plane::new(Vec3::Y, 64.0),
-        ];
-        for face in side_faces {
-            w = w
-                .clipped(&face.flipped(), ON_EPSILON)
-                .expect("face survives");
+    fn a_box_has_six_square_faces() {
+        let out = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
+        let planes = out.map(|n| Plane::new(n, 32.0));
+        for (plane, face) in planes.iter().zip(Winding::faces_of(&planes)) {
+            let face = face.expect("every side is a face");
+            assert_eq!(face.len(), 4);
+            assert!((face.area() - 64.0 * 64.0).abs() < 1e-2, "{}", face.area());
+            assert_eq!(face.plane().unwrap().normal, plane.normal);
+            assert!(face.points.iter().all(|p| plane.distance_to(*p) == 0.0));
         }
-        assert_eq!(w.len(), 4);
-        assert!((w.area() - 64.0 * 64.0).abs() < 1e-2, "area {}", w.area());
+    }
+
+    #[test]
+    fn a_plane_that_bounds_nothing_has_no_face() {
+        let mut planes = pillar(Vec3::ZERO);
+        planes.push(Plane::new(Vec3::X, 500.0));
+        let faces = Winding::faces_of(&planes);
+        assert_eq!(faces.iter().flatten().count(), 10);
+        assert!(faces[10].is_none());
+    }
+
+    #[test]
+    fn a_solid_is_as_true_at_the_edge_of_the_world_as_in_the_middle() {
+        let far = Vec3::new(-MAX_MAP_COORD + 100.0, MAX_MAP_COORD - 100.0, 1000.0);
+        let (near, far_off) = (pillar(Vec3::ZERO), pillar(far));
+        let near = Winding::faces_of(&near);
+        for (a, b) in near.iter().zip(Winding::faces_of(&far_off)) {
+            let (a, b) = (a.as_ref().unwrap(), b.unwrap());
+            assert_eq!(a.len(), b.len());
+            for (p, q) in a.points.iter().zip(&b.points) {
+                // What is left is how finely a float measures out there.
+                assert!((*p + far).distance(*q) < 0.06, "{p:?} {q:?}");
+            }
+        }
     }
 }

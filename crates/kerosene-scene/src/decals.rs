@@ -11,12 +11,12 @@
 //! texture in place of the wall's.
 //!
 //! The work happens once, at placement. Drawing a hundred decals is a draw
-//! call per material and section; nothing is re-projected per frame.
+//! call per material and lightmap; nothing is re-projected per frame.
 //!
-//! What is not covered: decals on moving brush models and props, which would
+//! What is not covered: decals on doors and props, which would
 //! have to follow their pose. Only the static world takes them.
 
-use crate::mesh::{WorldMesh, WorldVertex};
+use crate::mesh::{self, Vertex, World};
 use kerosene_math::{Aabb, Vec3};
 
 /// How far a decal is lifted off the surface it lies on, in world units:
@@ -91,7 +91,7 @@ fn overlaps(a: &Aabb, b: &Aabb) -> bool {
         && a.max.z >= b.min.z
 }
 
-fn lerp_vertex(a: &WorldVertex, b: &WorldVertex, t: f32) -> WorldVertex {
+fn lerp_vertex(a: &Vertex, b: &Vertex, t: f32) -> Vertex {
     let mix3 = |x: [f32; 3], y: [f32; 3]| {
         [
             x[0] + (y[0] - x[0]) * t,
@@ -100,7 +100,7 @@ fn lerp_vertex(a: &WorldVertex, b: &WorldVertex, t: f32) -> WorldVertex {
         ]
     };
     let mix2 = |x: [f32; 2], y: [f32; 2]| [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t];
-    WorldVertex {
+    Vertex {
         position: mix3(a.position, b.position),
         normal: mix3(a.normal, b.normal),
         uv: mix2(a.uv, b.uv),
@@ -118,7 +118,7 @@ fn lerp_vertex(a: &WorldVertex, b: &WorldVertex, t: f32) -> WorldVertex {
 
 /// Sutherland-Hodgman against one plane: keep the part of a convex polygon
 /// where `distance` is not positive.
-fn clip(polygon: &[WorldVertex], distance: impl Fn(&WorldVertex) -> f32) -> Vec<WorldVertex> {
+fn clip(polygon: &[Vertex], distance: impl Fn(&Vertex) -> f32) -> Vec<Vertex> {
     let mut out = Vec::with_capacity(polygon.len() + 2);
     for i in 0..polygon.len() {
         let a = &polygon[i];
@@ -134,45 +134,43 @@ fn clip(polygon: &[WorldVertex], distance: impl Fn(&WorldVertex) -> f32) -> Vec<
     out
 }
 
-/// Cut a decal out of the world: triangles in the decal's texture space,
-/// ready to draw with the decal's material. Empty if it touches nothing.
+/// What a decal was cut into: triangles in its own texture space, ready to
+/// draw with its material.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cut {
+    /// The lightmap page they are lit by, or
+    /// [`NO_PAGE`](kerosene_world::NO_PAGE).
+    pub page: u32,
+    pub vertices: Vec<Vertex>,
+}
+
+/// Cut a decal out of `chunks` of the world, a piece for each lightmap page
+/// it lies on. None, if it touches nothing.
 ///
-/// `surfaces` limits which surfaces are considered -- the world model's, so
-/// doors do not take decals they would then carry away from.
-pub fn build(mesh: &WorldMesh, spec: &DecalSpec, surfaces: Option<&[u32]>) -> Vec<WorldVertex> {
+/// They should be the world's own chunks: a door would not take the decal
+/// with it when it moved.
+pub fn build(world: &World, chunks: &[u32], spec: &DecalSpec) -> Vec<Cut> {
     let (right, up, normal) = spec.basis();
     let bounds = spec.bounds();
     let (hw, hh, depth) = (spec.width * 0.5, spec.height * 0.5, spec.depth);
-    let local = |v: &WorldVertex| {
+    let local = |v: &Vertex| {
         let d = Vec3::from_array(v.position) - spec.origin;
         (d.dot(right), d.dot(up), d.dot(normal))
     };
 
-    let all: Vec<u32>;
-    let candidates = match surfaces {
-        Some(list) => list,
-        None => {
-            all = (0..mesh.surfaces.len() as u32).collect();
-            &all
-        }
-    };
-
-    let mut out = Vec::new();
-    for &s in candidates {
-        let Some(surface) = mesh.surfaces.get(s as usize) else {
+    let mut out: Vec<Cut> = Vec::new();
+    for &i in chunks {
+        let Some(chunk) = world.chunks.get(i as usize) else {
             continue;
         };
-        if surface.is_sky() || !overlaps(&surface.bounds, &bounds) {
+        if mesh::is_sky(world, chunk) || !overlaps(&chunk.bounds(), &bounds) {
             continue;
         }
-        let first = surface.first_index as usize;
-        let end = (first + surface.index_count as usize).min(mesh.indices.len());
-        for tri in mesh.indices[first..end].as_chunks::<3>().0 {
-            let v = [
-                mesh.vertices[tri[0] as usize],
-                mesh.vertices[tri[1] as usize],
-                mesh.vertices[tri[2] as usize],
-            ];
+        let base = world.sections[chunk.section as usize].first_vertex;
+        let first = chunk.first_index as usize;
+        let indices = &world.indices[first..first + chunk.index_count as usize];
+        for tri in indices.as_chunks::<3>().0 {
+            let v = tri.map(|i| world.vertices[(base + i) as usize]);
             // Faces turned away from the projection would take a smeared,
             // stretched copy; faces nearly edge-on, likewise. The stored
             // normals say which way a face points whatever its winding.
@@ -184,8 +182,8 @@ pub fn build(mesh: &WorldMesh, spec: &DecalSpec, surfaces: Option<&[u32]>) -> Ve
             if face_normal.dot(normal) < 0.25 {
                 continue;
             }
-            let mut poly: Vec<WorldVertex> = v.to_vec();
-            let planes: [&dyn Fn(&WorldVertex) -> f32; 6] = [
+            let mut poly: Vec<Vertex> = v.to_vec();
+            let planes: [&dyn Fn(&Vertex) -> f32; 6] = [
                 &|v| local(v).0 - hw,
                 &|v| -local(v).0 - hw,
                 &|v| local(v).1 - hh,
@@ -209,8 +207,20 @@ pub fn build(mesh: &WorldMesh, spec: &DecalSpec, surfaces: Option<&[u32]>) -> Ve
                 let lifted = Vec3::from_array(v.position) + face_normal * LIFT;
                 v.position = lifted.to_array();
             }
+            let at = match out.iter().position(|c| c.page == chunk.page) {
+                Some(at) => at,
+                None => {
+                    out.push(Cut {
+                        page: chunk.page,
+                        vertices: Vec::new(),
+                    });
+                    out.len() - 1
+                }
+            };
             for i in 1..poly.len() - 1 {
-                out.extend_from_slice(&[poly[0], poly[i], poly[i + 1]]);
+                out[at]
+                    .vertices
+                    .extend_from_slice(&[poly[0], poly[i], poly[i + 1]]);
             }
         }
     }

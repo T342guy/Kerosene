@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Resonance -- the Kerosene acoustics compiler.
 //!
-//! Reads a compiled `.kbsp`, listens to every leaf by throwing rays at
-//! its walls, and writes back what each part of the map sounds like: how
+//! Reads a compiled `.kscene_c`, listens in every part of its open space by
+//! throwing rays at the walls, and writes back what each part of the map sounds like: how
 //! long sound lingers in each band, how soon the first echo returns, how
 //! open to the sky it is. The engine's reverb reads those numbers straight
 //! off the map, so an empty concrete hall rings and a carpeted office does
 //! not, without a designer placing anything.
 //!
 //! ```text
-//! cleave     map.kmap   ->  map.kbsp + map.kprt
-//! umbra      map.kbsp   ->  map.kbsp with visibility
-//! resonance  map.kbsp   ->  map.kbsp with acoustics   <- you are here
-//! radiance   map.kbsp   ->  map.kbsp with lighting
+//! cleave     map.kmap      ->  map.kscene_c
+//! umbra      map.kscene_c  ->  with visibility
+//! resonance  map.kscene_c  ->  with acoustics   <- you are here
+//! radiance   map.kscene_c  ->  with lighting
 //! ```
 //!
-//! It runs after Umbra because it reads the portal file to know which leaves
-//! touch, and independently of Radiance: light and sound share nothing but
-//! the walls. It reads the map's materials the way the engine does, so a
+//! Its place among the last three makes no difference: light and sound share
+//! nothing but the walls. It reads the map's materials the way the engine does, so a
 //! `$surfaceprop` of carpet deadens a room and `$acoustics` on a material
 //! overrides that outright.
 //!
@@ -33,39 +32,31 @@ pub mod rooms;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use kerosene_bsp::Bsp;
-use kerosene_bsp::acoustics::{Acoustics, room_flags};
-use kerosene_math::{Aabb, Vec3};
-use rayon::prelude::*;
+use kerosene_world::{Acoustics, World, room_flags};
 use std::path::PathBuf;
 use std::time::Instant;
-use umbra::prt::PortalGraph;
 
+pub use listen::compute;
 pub use materials::Absorption;
-pub use probe::{LeafAcoustics, Options, Skipped};
+pub use probe::{Heard, Options, Skipped};
 pub use rooms::{Adjacency, Tolerance};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "resonance",
     version,
-    about = "Work out what each part of a compiled .kbsp sounds like"
+    about = "Work out what each part of a compiled .kscene_c sounds like"
 )]
 struct Args {
-    /// The .kbsp to add acoustics to, modified in place.
+    /// The .kscene_c to add acoustics to, modified in place.
     map: PathBuf,
-
-    /// The portal file. Defaults to the map path with a .kprt extension;
-    /// without one, leaves are joined by touching bounds instead.
-    #[arg(long)]
-    portals: Option<PathBuf>,
 
     /// The content tree holding the map's materials. Found from the map's
     /// project when not given.
     #[arg(long)]
     content: Option<PathBuf>,
 
-    /// Fewer rays per leaf. Rougher, several times faster; for iterating.
+    /// Fewer rays per place. Rougher, several times faster; for iterating.
     #[arg(long, conflicts_with = "extra")]
     fast: bool,
 
@@ -85,10 +76,10 @@ struct Args {
 /// What a run found, for the report.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-    pub leaves: usize,
+    /// How many clusters of open space there are.
+    pub clusters: usize,
     pub probed: usize,
     pub inherited: usize,
-    pub solid: usize,
     pub unplaced: usize,
     pub rooms: usize,
     pub outdoor_rooms: usize,
@@ -101,128 +92,24 @@ pub struct Report {
     pub rt60_max: f32,
 }
 
-/// Run the whole thing on a map in memory: probe, inherit, cluster.
-pub fn compute(
-    bsp: &Bsp,
-    graph: Option<&PortalGraph>,
-    absorption: &Absorption,
-    options: &Options,
-) -> (Acoustics, Report) {
-    let bounds = probe::leaf_bounds(bsp);
-    let progress = Progress::new("probing", bsp.leaves.len());
-    let mut leaves: Vec<Result<LeafAcoustics, Skipped>> = (0..bsp.leaves.len())
-        .into_par_iter()
-        .map(|leaf| {
-            let result = probe::probe_leaf(bsp, leaf, absorption, options);
-            progress.tick();
-            result
-        })
-        .collect();
-
-    let usable: Vec<bool> = leaves.iter().map(|l| *l != Err(Skipped::Solid)).collect();
-    let adjacency = match graph {
-        Some(graph) => Adjacency::from_portals(bsp, graph),
-        None => Adjacency::from_bounds(&bounds, &usable),
-    };
-    let volumes: Vec<f32> = bounds.iter().map(|b| b.size().element_product()).collect();
-    let overrides = overrides::Override::all(bsp.entities_kv());
-    gather(
-        &mut leaves,
-        &bounds,
-        &volumes,
-        &adjacency,
-        &overrides,
-        |p| Some(bsp.point_leaf(p)),
-    )
-}
-
-/// Turn what was heard in each place into rooms, and say how it went.
-fn gather(
-    leaves: &mut [Result<LeafAcoustics, Skipped>],
-    bounds: &[Aabb],
-    volumes: &[f32],
-    adjacency: &Adjacency,
-    overrides: &[overrides::Override],
-    place: impl Fn(Vec3) -> Option<usize>,
-) -> (Acoustics, Report) {
-    let inherited = rooms::inherit(leaves, adjacency);
-    let mut acoustics = rooms::cluster(leaves, bounds, volumes, adjacency, Tolerance::DEFAULT);
-    let overridden = overrides::apply(&mut acoustics, bounds, overrides, place);
-
-    let mut report = Report {
-        leaves: leaves.len(),
-        probed: leaves
-            .iter()
-            .filter(|l| l.is_ok_and(|a| !a.inherited))
-            .count(),
-        inherited,
-        solid: leaves.iter().filter(|l| **l == Err(Skipped::Solid)).count(),
-        unplaced: leaves
-            .iter()
-            .filter(|l| matches!(l, Err(Skipped::Tiny) | Err(Skipped::NoPoint)))
-            .count(),
-        rooms: acoustics.rooms.len(),
-        outdoor_rooms: acoustics
-            .rooms
-            .iter()
-            .filter(|r| r.has(room_flags::OUTDOOR))
-            .count(),
-        water_rooms: acoustics
-            .rooms
-            .iter()
-            .filter(|r| r.has(room_flags::WATER))
-            .count(),
-        overridden_rooms: overridden,
-        ..Default::default()
-    };
-    let mut mids: Vec<f32> = acoustics.rooms.iter().map(|r| r.rt60[1]).collect();
-    mids.sort_by(f32::total_cmp);
-    if !mids.is_empty() {
-        report.rt60_min = mids[0];
-        report.rt60_median = mids[mids.len() / 2];
-        report.rt60_max = mids[mids.len() - 1];
-    }
-    (acoustics, report)
-}
-
 /// Entry point for the `resonance` subcommand of the unified toolset.
 pub fn run(args: Vec<String>) -> Result<()> {
     let args = Args::parse_from(std::iter::once("resonance".to_string()).chain(args));
     let started = Instant::now();
 
-    let mut bsp =
-        Bsp::load(&args.map).with_context(|| format!("loading {}", args.map.display()))?;
+    let mut world =
+        World::load(&args.map).with_context(|| format!("loading {}", args.map.display()))?;
     println!(
-        "resonance: {} ({} leaves)",
+        "resonance: {} ({} areas)",
         args.map.display(),
-        bsp.leaves.len()
+        world.cells.clusters.len()
     );
-    if bsp.visibility.is_empty() {
-        println!("  warning: the map has no visibility; run umbra first so sound can be occluded");
-    }
-
-    let prt_path = args
-        .portals
-        .clone()
-        .unwrap_or_else(|| args.map.with_extension("kprt"));
-    let graph = match std::fs::read_to_string(&prt_path) {
-        Ok(text) => Some(
-            PortalGraph::parse(&text).with_context(|| format!("parsing {}", prt_path.display()))?,
-        ),
-        Err(_) => {
-            println!(
-                "  warning: no portal file at {}; joining leaves by their bounds instead",
-                prt_path.display()
-            );
-            None
-        }
-    };
 
     let content = kerosene_vfs::root::find(args.content.as_deref(), Some(&args.map));
     let absorption = match &content {
         Some(found) => {
             println!("  materials from {} ({})", found.root.display(), found.why);
-            Absorption::from_content(&bsp, &found.root)
+            Absorption::from_content(&world, &found.root)
         }
         None => {
             println!(
@@ -231,7 +118,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 args.map.display()
             );
             Absorption::uniform(
-                &bsp,
+                &world,
                 kerosene_asset::AcousticProfile::of(&kerosene_asset::SurfaceProperty::Default),
             )
         }
@@ -267,10 +154,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         options.rays, options.max_bounces
     );
 
-    let (acoustics, report) = compute(&bsp, graph.as_ref(), &absorption, &options);
+    let (acoustics, report) = compute(&world, &absorption, &options);
     println!(
-        "  {} leaves: {} probed, {} inherited, {} solid, {} unplaced",
-        report.leaves, report.probed, report.inherited, report.solid, report.unplaced
+        "  {} areas: {} probed, {} inherited, {} unplaced",
+        report.clusters, report.probed, report.inherited, report.unplaced
     );
     println!(
         "  {} rooms ({} outdoor, {} under water, {} overridden); 500 Hz decay {:.2}s / {:.2}s / {:.2}s min/median/max",
@@ -286,7 +173,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         print_rooms(&acoustics);
     }
 
-    bsp.acoustics = Some(acoustics);
+    world.acoustics = Some(acoustics);
     if args.dry_run {
         println!(
             "  dry run: nothing written ({:.2}s)",
@@ -294,7 +181,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         );
         return Ok(());
     }
-    let size = bsp
+    let size = world
         .save(&args.map)
         .with_context(|| format!("writing {}", args.map.display()))?;
     println!(
@@ -309,7 +196,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
 fn print_rooms(acoustics: &Acoustics) {
     println!(
         "  {:>5} {:>6} {:>7} {:>7} {:>7} {:>7} {:>6} {:>5} {:>5} {:>6}  flags",
-        "room", "leaves", "rt125", "rt500", "rt2k", "rt8k", "path", "pre", "open", "wet"
+        "room", "areas", "rt125", "rt500", "rt2k", "rt8k", "path", "pre", "open", "wet"
     );
     for (i, r) in acoustics.rooms.iter().enumerate() {
         let mut flags = String::new();
@@ -328,7 +215,7 @@ fn print_rooms(acoustics: &Acoustics) {
         }
         println!(
             "  {i:>5} {:>6} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>6.0} {:>5.0} {:>5.2} {:>6.2}  {flags}",
-            r.leaf_count,
+            r.clusters,
             r.rt60[0],
             r.rt60[1],
             r.rt60[2],
@@ -365,7 +252,7 @@ impl Progress {
         let step = (self.total / 10).max(1);
         if self.total >= 500 && done.is_multiple_of(step) && done < self.total {
             println!(
-                "  {:<10} {}% ({done}/{} leaves, {:.0}s)",
+                "  {:<10} {}% ({done}/{} areas, {:.0}s)",
                 self.label,
                 done * 100 / self.total,
                 self.total,

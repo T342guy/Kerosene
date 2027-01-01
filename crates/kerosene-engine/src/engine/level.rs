@@ -5,14 +5,13 @@
 use super::*;
 
 impl Engine {
-    /// Where each brush entity's model has moved to, as `(model, offset)`.
+    /// Where each brush entity's model is, as `(model, pose)`.
     ///
     /// The renderer and the collision system both need this, and they must
     /// agree: a door drawn where it is not is worse than a door that does not
     /// move at all, because the second is obvious. Model 0 is the static
     /// world and never appears here.
     pub fn brush_model_poses(&self) -> Vec<(usize, Pose)> {
-        let level = self.level.as_ref();
         self.entities
             .iter()
             .filter_map(|e| {
@@ -22,10 +21,7 @@ impl Engine {
                 if model == 0 || self.entities.is_disabled(e.id) {
                     return None;
                 }
-                Some((
-                    model,
-                    brush_pose(level.map(|l| &*l.bsp), model, e.origin, e.angles),
-                ))
+                Some((model, Pose::new(e.origin, e.angles)))
             })
             .collect()
     }
@@ -39,7 +35,6 @@ impl Engine {
     /// they think. This mirrors [`Self::interpolated_eye`]'s treatment of the
     /// camera, extended to brush geometry.
     pub fn interpolated_brush_model_poses(&self, alpha: f32) -> Vec<(usize, Pose)> {
-        let level = self.level.as_ref();
         let alpha = alpha.clamp(0.0, 1.0);
         self.entities
             .iter()
@@ -55,10 +50,7 @@ impl Engine {
                     .unwrap_or((e.origin, e.angles));
                 let origin = prev_origin.lerp(e.origin, alpha);
                 let angles = prev_angles.slerp(e.angles, alpha);
-                Some((
-                    model,
-                    brush_pose(level.map(|l| &*l.bsp), model, origin, angles),
-                ))
+                Some((model, Pose::new(origin, angles)))
             })
             .collect()
     }
@@ -106,26 +98,27 @@ impl Engine {
         name: &str,
         save: Option<&crate::save::SaveGame>,
     ) -> anyhow::Result<()> {
-        let path = format!("maps/{name}.kbsp");
+        let path = map_path(name);
         let bytes = match self.vfs.read(&path) {
             Ok(bytes) => bytes,
             Err(e) => anyhow::bail!("{}", explain_missing_map(&self.vfs, name, &e)),
         };
-        let mut bsp = Bsp::from_bytes(&bytes, &path)?;
+        let mut level =
+            World::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("{path} would not load: {e}"))?;
 
         self.console.print(format!("loading {path}"));
-        for (name, count) in bsp.stats() {
+        for (name, count) in level.stats() {
             self.console.developer(format!("  {name}: {count}"));
         }
-        if bsp.visibility.is_empty() {
+        if level.visibility.is_empty() {
             self.console
                 .warn("this map has no visibility data; run Umbra on it");
         }
-        if bsp.lighting.is_empty() {
+        if level.lightmaps.iter().all(|page| page.texels.is_empty()) {
             self.console
                 .warn("this map has no lighting; run Radiance on it");
         }
-        if bsp.acoustics.is_none() {
+        if level.acoustics.is_none() {
             self.console
                 .warn("this map has no acoustics; run Resonance on it");
         }
@@ -139,8 +132,8 @@ impl Engine {
         world.set_trace(self.console.int("developer") >= 2);
         let loaded = match save {
             None => {
-                let lump = bsp.entities_kv().map_err(SpawnError::from)?;
-                let count = world.load_from_lump(&lump, &bsp.model_bounds())?;
+                let lump = level.entities_kv().map_err(SpawnError::from)?;
+                let count = world.load_from_lump(&lump, &level.model_bounds())?;
                 format!("{count} entities")
             }
             Some(save) => {
@@ -159,10 +152,10 @@ impl Engine {
         }
         self.entities = world;
         self.console.print(loaded);
-        self.hang_sky(&mut bsp);
+        self.hang_sky(&mut level);
 
         // Static world geometry, so rigid-body props have something to land
-        // on. Built before `bsp` moves into `level`.
+        // on. Built before `level` moves into the engine.
         self.physics = PhysicsProps::new(); // t3; this wipes the phys entity data. But brushes were not wiped
         // Models may have been recompiled since the last map.
         self.animations = crate::animation::Animations::new();
@@ -173,23 +166,24 @@ impl Engine {
         self.view = Default::default();
         self.entity_voices.clear();
 
-        // Only the world section's hulls now; the streamed sections' come
+        // Only the world section's solids now; the streamed sections' come
         // and go with them.
-        self.physics.build_static_world(&bsp, &self.entities);
+        self.physics.build_static_world(&level, &self.entities);
         self.console.developer(format!(
-            "  physics: {} static hulls, {} movers",
+            "  physics: {} static bodies, {} movers",
             self.physics.static_body_count(),
             self.physics.mover_count()
         ));
 
         let sky_color = self.sky_color_from_map();
         let fog = self.fog_from_map();
-        let streaming = crate::streaming::Streaming::new(&bsp);
+        let streaming = crate::streaming::Streaming::new(&level);
         if !streaming.is_static() {
             self.console.print(format!(
                 "{} streamed sections: {}",
-                bsp.section_count() - 1,
-                bsp.sections
+                level.section_count() - 1,
+                level
+                    .sections
                     .iter()
                     .skip(1)
                     .map(|s| s.name.as_str())
@@ -197,10 +191,10 @@ impl Engine {
                     .join(", ")
             ));
         }
-        let nav = self.load_nav(name);
+        let nav = crate::nav::Nav::of(&level);
         self.level = Some(Level {
             name: name.to_string(),
-            bsp: std::sync::Arc::new(bsp),
+            world: Arc::new(level),
             streaming,
             sky_color,
             fog,
@@ -245,9 +239,9 @@ impl Engine {
 
     /// Put the sky the map names, `worldspawn`'s `skyname`, on the faces that
     /// have `tools/skybox` to say where it shows.
-    fn hang_sky(&mut self, bsp: &mut Bsp) {
-        const SKY: u32 = kerosene_bsp::surf::SKY;
-        if !bsp.texinfo.iter().any(|t| t.flags & SKY != 0) {
+    fn hang_sky(&mut self, level: &mut World) {
+        const SKY: u32 = kerosene_world::surf::SKY;
+        if !level.materials.iter().any(|m| m.flags & SKY != 0) {
             return;
         }
         let world = self.entities.first_of_class("worldspawn");
@@ -255,7 +249,7 @@ impl Engine {
         let name = name.filter(|name| !name.is_empty());
         let name = name.as_deref().unwrap_or("dev/sky_kero");
         match kerosene_asset::Material::load(self.vfs.as_ref(), name) {
-            Ok(_) => bsp.replace_material(&["tools/skybox", "tools/sky"], name),
+            Ok(_) => level.replace_material(&["tools/skybox", "tools/sky"], name),
             Err(e) => self
                 .console
                 .warn(format!("the map's sky, `{name}`, would not load: {e}")),

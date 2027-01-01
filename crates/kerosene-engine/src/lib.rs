@@ -3,7 +3,7 @@
 //!
 //! ```text
 //!   kerosene-vfs  ->  content            kerosene-console -> convars and commands
-//!   kerosene-bsp  ->  the compiled map   kerosene-entity  -> entities and their I/O
+//!   kerosene-world -> the compiled map   kerosene-entity  -> entities and their I/O
 //!   kerosene-physics -> how you move     kerosene-render  -> what you see
 //!   your [`Game`]    -> what things do
 //! ```

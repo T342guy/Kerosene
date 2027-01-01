@@ -86,9 +86,7 @@ impl ChiselApp {
         self.status = if n == 0 {
             "select world brushes to turn into meshes".into()
         } else {
-            format!(
-                "{n} brushes are now meshes: detail, so they no longer seal the map or block visibility"
-            )
+            format!("{n} brushes are now meshes")
         };
     }
 

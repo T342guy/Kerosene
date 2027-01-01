@@ -155,7 +155,7 @@ impl EngineConfig {
 ///
 /// "not found in any search path" is true and useless. The overwhelmingly
 /// common reason a map is missing is that it has never been compiled -- the
-/// `.kmap` is right there, and nothing turned it into a `.kbsp`. The
+/// `.kmap` is right there, and nothing turned it into a `.kscene_c`. The
 /// next most common is that the content tree being searched is not the one
 /// the map lives in. Both are worth saying outright, along with what was
 /// searched, because the alternative is reading the source to find out.
@@ -179,11 +179,11 @@ pub fn explain_missing_map(vfs: &Vfs, name: &str, why: &VfsError) -> String {
         ));
     } else {
         let mut maps: Vec<String> = vfs
-            .list("maps", Some("kbsp"))
+            .list("maps", Some("kscene_c"))
             .iter()
             .filter_map(|p| {
                 p.strip_prefix("maps/")
-                    .map(|n| n.trim_end_matches(".kbsp").to_string())
+                    .map(|n| n.trim_end_matches(".kscene_c").to_string())
             })
             .collect();
         maps.sort();
