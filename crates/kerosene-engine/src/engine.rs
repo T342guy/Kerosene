@@ -35,7 +35,7 @@ mod level;
 mod lifecycle;
 mod player;
 mod tick;
-pub use commands::{SCREENSHOT, report_unhandled, take_console_requests};
+pub use commands::{BENCH, SCREENSHOT, report_unhandled, take_console_requests};
 use commands::{register_commands, register_cvars};
 pub use config::{EngineConfig, explain_missing_map};
 /// Server tick rate. 64 is Source's modern default: fine enough that

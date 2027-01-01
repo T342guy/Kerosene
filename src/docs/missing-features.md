@@ -430,8 +430,9 @@ The compilers and Kiln:
 
 The engine as a tool:
 
-- **No profiler.** Nothing is instrumented. `r_speeds` reports counts; a
-  frame timeline is what finds the hitch. `puffin` draws in egui and drops
+- **No profiler.** `r_speeds` reports counts and the CPU's and GPU's share of
+  a frame, and `bench` times a run of them, but nothing inside a frame is
+  instrumented; a frame timeline is what finds the hitch. `puffin` draws in egui and drops
   straight into the console overlay; `tracy-client` is the other answer.
 - **`stat`-style overlays.** `r_speeds` and `phys_stats` exist; fps, memory,
   audio voices and physics bodies should be the same kind of thing.

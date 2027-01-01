@@ -58,3 +58,13 @@ pub use engine::{Engine, EngineConfig, Level, PlayerState};
 pub use game::Game;
 pub use input::{HeldActions, InputState, InputSystem};
 pub use trace::TraceHit;
+
+/// Megabytes of memory the process is holding, where the system says: Linux,
+/// so far. For measuring, never for deciding anything.
+#[doc(hidden)]
+pub fn memory_mb() -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
+    let kib: f64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kib * 1024.0 / 1e6)
+}

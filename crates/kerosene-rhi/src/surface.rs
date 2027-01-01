@@ -2,14 +2,15 @@
 //! The logical device, and the swap chain it draws to.
 
 /// Ask the adapter for a device and its queue, with the defaults Kerosene
-/// draws with: no optional features, the default limits.
+/// draws with: the default limits, and no optional features but the GPU's own
+/// clock, which only measuring uses ([`crate::FrameTimer`]).
 pub async fn request_device(
     adapter: &wgpu::Adapter,
 ) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
     adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("kerosene"),
-            required_features: wgpu::Features::empty(),
+            required_features: adapter.features() & crate::timing::FEATURES,
             required_limits: wgpu::Limits::default(),
             memory_hints: wgpu::MemoryHints::Performance,
             ..Default::default()

@@ -23,6 +23,8 @@ pub(super) struct Gfx {
     /// The `r_fullscreen` mode the window is in; `None` before the first
     /// frame sets it.
     pub(super) fullscreen: Option<i32>,
+    /// The GPU's own clock, where it has one to read.
+    pub(super) timer: Option<kerosene_rhi::FrameTimer>,
 }
 
 /// The window mode for an `r_fullscreen` value: 0 a window, 1 borderless
@@ -158,6 +160,8 @@ pub(super) async fn create_gfx(
     let ui_renderer = UiRenderer::new(&device, &queue);
     let decals = GpuDecals::new(&device, &queue);
 
+    let timer = kerosene_rhi::FrameTimer::new(&device, &queue);
+
     Ok(Gfx {
         window,
         surface,
@@ -171,5 +175,6 @@ pub(super) async fn create_gfx(
         ui_renderer,
         decals,
         fullscreen: None,
+        timer,
     })
 }

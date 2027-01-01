@@ -542,6 +542,8 @@ pub(super) fn register_cvars(console: &mut Console) {
 const PAUSE: &str = "pause";
 /// The host's: it has the frame.
 pub const SCREENSHOT: &str = "screenshot";
+/// The host's as well: only it has frames to time.
+pub const BENCH: &str = "bench";
 /// Written through the VFS, not to whatever path was typed: scripts can run
 /// console commands, and a map's must not be able to overwrite a file of the
 /// player's.
@@ -725,6 +727,16 @@ pub(super) fn register_commands(console: &mut Console) {
         ConVarFlags::NONE,
         "Save the next frame as a PNG under screenshots/ in the player's directory.",
         |con, _| con.request(SCREENSHOT, ""),
+    );
+
+    console.register_command(
+        "bench",
+        ConVarFlags::NONE,
+        "bench <seconds> [name] [quit]: turn once round while timing every frame, and write bench/<name>.json in the player's directory. During a demo the demo drives. With `quit`, leave when done.",
+        |con, args| {
+            let payload = args.rest.clone();
+            con.request(BENCH, &payload);
+        },
     );
 
     console.register_command(

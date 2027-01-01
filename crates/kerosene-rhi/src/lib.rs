@@ -7,16 +7,19 @@
 //! one crate's business. Today that is wgpu, and this holds what the engine
 //! and the tools share: opening a device for the configured [`Renderer`].
 //! It also configures the surface, and reads a finished frame back
-//! ([`Capture`]). The renderer's own pipelines move here as it is split up.
+//! ([`Capture`]), and times one ([`FrameTimer`]). The renderer's own pipelines
+//! move here as it is split up.
 
 pub use wgpu;
 
 pub mod capture;
 pub mod gpu;
 pub mod surface;
+pub mod timing;
 
 pub use capture::{Capture, Pixels};
 pub use surface::{acquire, present_mode, request_device, surface_config};
+pub use timing::FrameTimer;
 
 use kerosene_config::Renderer;
 

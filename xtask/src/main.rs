@@ -7,6 +7,7 @@
 //! cargo xtask publish --dry-run   # check, bundle, and publish -- without the upload
 //! cargo xtask publish             # check, bundle, and publish
 //! cargo xtask layers              # every crate depends only on the layers below it
+//! cargo xtask bench               # build, play and draw two levels, and time it all
 //! ```
 
 mod bundle;
@@ -29,6 +30,7 @@ fn main() -> anyhow::Result<()> {
         Some("bundle") => bundle::run(&args[1..]),
         Some("publish") => publish::run(&args[1..]),
         Some("layers") => layers::run(&args[1..]),
+        Some("bench") => bench(&args[1..]),
         // Asking is not a mistake: the usage, on stdout, and success.
         Some("help" | "--help" | "-h") => {
             println!("{USAGE}");
@@ -45,10 +47,52 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Build what is measured, optimised, and hand over to the program that
+/// measures it: `tools/kerosene-tools/examples/bench.rs`.
+fn bench(args: &[String]) -> anyhow::Result<()> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let run = |words: &[&str], rest: &[String]| -> anyhow::Result<()> {
+        let status = std::process::Command::new(&cargo)
+            .args(words)
+            .args(rest)
+            .current_dir(repo_root()?)
+            .status()?;
+        anyhow::ensure!(status.success(), "cargo {} failed", words.join(" "));
+        Ok(())
+    };
+    run(
+        &[
+            "build",
+            "--release",
+            "-p",
+            "kerosene-runtime",
+            "-p",
+            "kerosene-tools",
+        ],
+        &[],
+    )?;
+    run(
+        &[
+            "run",
+            "--release",
+            "-p",
+            "kerosene-tools",
+            "--example",
+            "bench",
+            "--",
+        ],
+        args,
+    )
+}
+
 const USAGE: &str = "usage: cargo xtask bundle [--out <dir>]
        cargo xtask publish [--dry-run] [--yes]
        cargo xtask layers
+       cargo xtask bench [--out FILE] [--compare FILE] [--no-build]
+                         [--no-frames] [--content DIR --map NAME]
+                         [--exe FILE]
 
 bundle   assemble the one `kerosene` crate crates.io gets, from the workspace
 publish  check the release, bundle it and publish it to crates.io
-layers   check that every crate depends only on the layers below it";
+layers   check that every crate depends only on the layers below it
+bench    build, play and draw some levels, and report how long it all took";

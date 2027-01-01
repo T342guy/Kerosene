@@ -12,6 +12,12 @@ with what to do about them.
 ## [Unreleased]
 
 ### Added
+- `bench <seconds> [name] [quit]`, a console command that turns once round
+  while timing every frame and writes the frame, CPU and GPU times under
+  `bench/` in the player's directory. `r_speeds` shows CPU and GPU time too.
+- `cargo xtask bench`, in the repository: builds, plays and draws two levels
+  and reports how long all of it took, beside an earlier run's numbers if
+  there are any.
 - `kerosene::lifecycle`, the start/stop manager. Anything that runs its own
   threads is a `Module`; the manager starts modules in phases (the engine's,
   then module crates', then the game's), preloading all of them before

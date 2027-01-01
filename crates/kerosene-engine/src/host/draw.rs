@@ -19,21 +19,25 @@ struct FrameScene {
 }
 
 impl App {
-    pub(super) fn draw(&mut self, real_dt: f32) {
+    /// Draw a frame that began at `started`.
+    pub(super) fn draw(&mut self, started: Instant) {
         // Taken out for the frame, so the passes below can borrow the rest of
         // the app while they use the GPU.
         let Some(mut gfx) = self.gfx.take() else {
             return;
         };
-        self.render_frame(&mut gfx, real_dt);
+        self.render_frame(&mut gfx, started);
         self.gfx = Some(gfx);
     }
 
-    fn render_frame(&mut self, gfx: &mut Gfx, real_dt: f32) {
+    fn render_frame(&mut self, gfx: &mut Gfx, started: Instant) {
         self.apply_display_settings(gfx);
+        // Where a frame waits for the display, and so not work.
+        let waiting = Instant::now();
         let Some(frame) = kerosene_rhi::acquire(&gfx.surface, &gfx.device, &gfx.config) else {
             return;
         };
+        let waited = waiting.elapsed();
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -106,6 +110,9 @@ impl App {
                 label: Some("frame"),
             });
 
+        if let Some(timer) = &mut gfx.timer {
+            timer.begin(&mut encoder);
+        }
         self.prepare_ui(gfx, &mut encoder, &uniform);
         self.shadow_passes(gfx, &mut encoder, &scene);
         self.scene_pass(gfx, &mut encoder, &scene, &line_buffer, line_count);
@@ -146,7 +153,14 @@ impl App {
         let shot = std::mem::take(&mut self.screenshot)
             .then(|| Screenshot::copy(gfx, &mut encoder, &frame.texture))
             .flatten();
+        if let Some(timer) = &mut gfx.timer {
+            timer.end(&mut encoder);
+        }
         gfx.queue.submit(std::iter::once(encoder.finish()));
+        if let Some(timer) = &mut gfx.timer {
+            timer.submitted();
+        }
+        self.cost.cpu = bench::ms(started.elapsed().saturating_sub(waited));
         if let Some(shot) = shot {
             match shot.save(gfx, &self.engine) {
                 Ok(path) => self
@@ -157,8 +171,6 @@ impl App {
             }
         }
         gfx.queue.present(frame);
-
-        self.report_speeds(real_dt);
     }
 
     /// `r_fullscreen` and `r_vsync`, applied the frame they change.
@@ -817,8 +829,10 @@ impl App {
 
         let s = self.stats;
         let message = format!(
-            "{:.0} fps | {}/{} surfaces ({:.0}% culled) | {}/{} props | {} tris | {} draws | {} lights, {} shadow views | cluster {}",
+            "{:.0} fps | cpu {:.2} ms, gpu {:.2} ms | {}/{} surfaces ({:.0}% culled) | {}/{} props | {} tris | {} draws | {} lights, {} shadow views | cluster {}",
             1.0 / real_dt.max(1e-6),
+            self.cost.cpu,
+            self.cost.gpu,
             s.surfaces_drawn,
             s.surfaces_total,
             s.culled_fraction() * 100.0,

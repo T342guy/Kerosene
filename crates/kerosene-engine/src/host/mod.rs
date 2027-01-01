@@ -31,6 +31,7 @@ use kerosene_ui::{UiInput, UiKey};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
+mod bench;
 mod draw;
 mod gfx;
 mod keys;
@@ -77,6 +78,8 @@ struct App {
     shift_held: bool,
     /// `screenshot` asked for the next frame.
     screenshot: bool,
+    cost: bench::FrameCost,
+    bench: Option<bench::Bench>,
 }
 
 /// Start the engine with a window and no game.
@@ -109,6 +112,8 @@ pub fn run_with(config: EngineConfig, game: Box<dyn Game>) -> anyhow::Result<()>
         occluded: false,
         shift_held: false,
         screenshot: false,
+        cost: Default::default(),
+        bench: None,
     };
     // A window has a frame to draw while a map loads; say which.
     app.engine.set_loading_screen(true);
@@ -466,6 +471,9 @@ impl App {
         self.last_frame = now;
 
         self.engine.input.update_view(&self.engine.console);
+        if let Some(bench) = &self.bench {
+            bench.steer(&mut self.engine);
+        }
         let input_state = self.engine.input.state();
 
         // The world stops while something else has the player: the console,
@@ -486,6 +494,12 @@ impl App {
             match kind.as_str() {
                 kerosene_console::requests::TOGGLE_CONSOLE => self.toggle_console(),
                 crate::engine::SCREENSHOT => self.screenshot = true,
+                crate::engine::BENCH => {
+                    self.bench = bench::Bench::start(&payload, &self.engine);
+                    if self.bench.is_none() {
+                        self.engine.console.print("bench <seconds> [name] [quit]");
+                    }
+                }
                 _ => leftover.push((kind, payload)),
             }
         }
@@ -531,7 +545,8 @@ impl App {
             // a minimised game is not a spinning core.
             std::thread::sleep(std::time::Duration::from_millis(20));
         } else {
-            self.draw(real_dt);
+            self.draw(now);
+            self.measure(real_dt);
         }
 
         // `fps_max`: the loop polls, so without this a display without
@@ -544,6 +559,37 @@ impl App {
             let spent = now.elapsed();
             if spent < budget {
                 std::thread::sleep(budget - spent);
+            }
+        }
+    }
+
+    /// Take the GPU's times as they arrive, and give the frame to a `bench`.
+    fn measure(&mut self, real_dt: f32) {
+        let gpu = match &mut self.gfx {
+            Some(Gfx {
+                timer: Some(timer),
+                device,
+                ..
+            }) => timer.collect(device),
+            _ => Vec::new(),
+        };
+        if let Some(&newest) = gpu.last() {
+            self.cost.gpu = newest;
+        }
+        self.report_speeds(real_dt);
+
+        let Some(bench) = &mut self.bench else { return };
+        let device = self.gfx.as_ref().map(|gfx| &gfx.device);
+        if let Some(result) = bench.record(real_dt, self.cost, &gpu, &self.stats, device) {
+            let path = bench.path();
+            self.engine.should_quit |= bench.quit;
+            self.bench = None;
+            match self.engine.vfs().write(&path, result.as_bytes()) {
+                Ok(at) => self
+                    .engine
+                    .console
+                    .print(format!("{result}\nwrote {}", at.display())),
+                Err(e) => self.engine.console.error(format!("bench: {e}")),
             }
         }
     }

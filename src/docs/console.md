@@ -45,6 +45,7 @@ and `revert` respect the flag like typing does.
 | `map <name>` | Load a map | |
 | `save <name>`, `load <name>` | Save and load a game | |
 | `screenshot` | Save the next frame under `screenshots/` in the player's directory | |
+| `bench <seconds> [name] [quit]` | Turn once round while timing every frame, and write `bench/<name>.json` in the player's directory. During a demo the demo drives. `quit` leaves when done | |
 | `condump [name]` | Write the scrollback to a file in the player's directory | |
 | `revert <convar>` | Put a convar back to its default | |
 | `host_writeconfig` | Write `config.cfg` now rather than on exit | |

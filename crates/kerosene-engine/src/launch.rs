@@ -467,7 +467,12 @@ pub fn platform_config(project: &kerosene_vfs::Project) -> kerosene_platform::Pl
 /// bindings; saying so for each would bury every warning that matters.
 pub(crate) fn host_only(kind: &str) -> bool {
     use kerosene_console::requests::*;
-    [TOGGLE_CONSOLE, crate::engine::SCREENSHOT].contains(&kind)
+    [
+        TOGGLE_CONSOLE,
+        crate::engine::SCREENSHOT,
+        crate::engine::BENCH,
+    ]
+    .contains(&kind)
 }
 
 /// What a host with no window does in place of a frame: run what the console
