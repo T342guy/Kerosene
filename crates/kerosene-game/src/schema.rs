@@ -54,9 +54,15 @@ base
     "name" "Entity"
     key {
         "name" "targetname" "label" "Name" "type" "target_source"
-        "help" "What other entities call this one when wiring an output to it."
+        "help" "What other entities call this one when wiring an output to it. In a prefab, each copy puts its own name and a dash in front; a name that starts with @ is left alone."
     }
-    input  { "name" "Kill" "help" "Remove this entity from the map." }
+    key {
+        "name" "parent" "label" "Parent" "type" "target_destination"
+        "help" "What this hangs from, and moves with. It stays as far from it as it is placed here."
+    }
+    input  { "name" "Kill" "help" "Remove this entity from the map, and whatever hangs from it." }
+    input  { "name" "SetParent" "parameter" "<name>" "help" "Hang this from another entity, as far from it as it is now." }
+    input  { "name" "ClearParent" "help" "Let go of it, where it is." }
     input  {
         "name" "AddOutput" "parameter" "<output> <target>,<input>,<param>,<delay>,<times>"
         "help" "Wire up a new output at runtime."
@@ -592,6 +598,25 @@ class
     "base" "Entity" "base" "Point"
     "help" "Fires once when the map starts, then removes itself. How a level does anything before the player touches something."
     output { "name" "OnMapSpawn" }
+}
+
+class
+{
+    "name" "instance"
+    "base" "Entity" "base" "Point" "base" "Angles"
+    "help" "Another scene placed in this one: a prefab. To set a key of something in it, add the key as name.key: door.speed sets the speed of what the prefab calls door. Something in the prefab reaches out by firing FireUser1 at !parent, which fires OnUser1 here."
+    key { "name" "scene" "label" "Scene" "type" "string"
+          "help" "The scene to place, by its path under maps, without the extension: prefabs/gate." }
+    key { "name" "mode" "label" "How" "type" "choices" "default" "baked"
+          "help" "Baked costs nothing to draw and is lit with the level. Streamed is the same, loaded only when the player could come across it. Live is put there while the game runs, and can be moved, cleared and spawned again."
+          choice { "value" "baked" "label" "Baked into this scene" }
+          choice { "value" "streamed" "label" "Baked, and streamed" }
+          choice { "value" "live" "label" "Live" } }
+    key { "name" "startdisabled" "label" "Wait for Spawn" "type" "bool" "default" "0"
+          "help" "Live only: nothing is there until the Spawn input." }
+    input  { "name" "Spawn" "help" "Live only: put it there, if it is not." }
+    input  { "name" "Clear" "help" "Live only: take it away again." }
+    output { "name" "OnSpawned" "help" "Live only: it is there." }
 }
 
 class

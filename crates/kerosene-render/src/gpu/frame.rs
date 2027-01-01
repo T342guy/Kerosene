@@ -86,12 +86,9 @@ impl Renderer {
         let mut current_material = u32::MAX;
         for &(index_first, index_count, material) in &gpu_model.meshes {
             if material != current_material
-                && let Some(group) = gpu_model
-                    .material_bind_groups
-                    .get(material as usize)
-                    .and_then(|g| g.as_ref())
+                && let Some(m) = gpu_model.materials.get(material as usize)
             {
-                pass.set_bind_group(1, group, &[]);
+                pass.set_bind_group(1, &m.group, &[]);
                 current_material = material;
             }
             pass.draw_indexed(
@@ -234,8 +231,9 @@ impl Renderer {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &targets.depth,
+                // Nothing is as far away: see `Camera::projection_matrix`.
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: wgpu::LoadOp::Clear(0.0),
                     store: wgpu::StoreOp::Discard,
                 }),
                 stencil_ops: None,

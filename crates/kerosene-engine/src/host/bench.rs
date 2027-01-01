@@ -47,7 +47,7 @@ impl Bench {
         if seconds.is_nan() || seconds <= 0.0 {
             return None;
         }
-        let name = words.next().or(engine.map_name()).unwrap_or("bench");
+        let name = words.next().or(engine.scene_name()).unwrap_or("bench");
         Some(Bench {
             name: name.to_string(),
             quit: words.next() == Some("quit"),

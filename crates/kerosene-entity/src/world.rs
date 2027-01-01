@@ -6,12 +6,10 @@ use crate::io::{Connection, InputEvent, PendingEvent, Target};
 use crate::registry::{ClassComponent, ClassRegistry, ComponentDecl};
 use crate::value::{Fields, Value};
 use kerosene_ecs::{Component, Entity as Handle, World};
-use kerosene_kv::KeyValues;
-use kerosene_math::{Aabb, Angles, Vec3};
+use kerosene_math::{Angles, Pose, Vec3};
 use kerosene_reflect::Struct;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
-use thiserror::Error;
 
 /// A handle to an entity.
 ///
@@ -27,11 +25,31 @@ pub struct EntityId {
     pub generation: u32,
 }
 
-#[derive(Debug, Error)]
-#[non_exhaustive]
-pub enum SpawnError {
-    #[error("the map's entity lump did not parse: {0}")]
-    BadEntityLump(#[from] kerosene_kv::ParseError),
+/// Which of the loaded scenes something belongs to.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+pub struct SceneId(pub u32);
+
+impl SceneId {
+    /// The scene the game is in, which the rest are added to.
+    pub const MAIN: SceneId = SceneId(0);
+}
+
+impl std::fmt::Display for SceneId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 /// One entity.
@@ -43,13 +61,27 @@ pub struct Entity {
     /// engine's for classes not yet described by components. See
     /// [`EntityWorld::keyvalue`], which looks in both.
     pub fields: Fields,
+    /// Where it is, in the world. True of one with a parent too: see
+    /// [`EntityWorld::local_pose`] for where it is from there.
     pub origin: Vec3,
+    /// Which way it faces, in the world.
     pub angles: Angles,
     pub connections: Vec<Connection>,
     /// Game time of the next think, if scheduled.
     pub next_think: Option<f32>,
-    /// Index of the brush model this entity is, from a `model` key of `"*N"`.
-    pub brush_model: Option<usize>,
+    /// The scene it came with, and goes with.
+    pub scene: SceneId,
+    /// Which of that scene's models it is made of, from a `model` key of
+    /// `"*N"`.
+    pub scene_model: Option<usize>,
+    /// Whether it stays when another scene is loaded in place of its own.
+    pub persistent: bool,
+    /// What it hangs from, and moves with. Set by
+    /// [`EntityWorld::set_parent`].
+    pub(crate) parent: Option<EntityId>,
+    pub(crate) hold: parents::Hold,
+    /// Where it was when the tick began. `None` until it has seen one begin.
+    pub(crate) previous: Option<Pose>,
     /// Set by [`EntityWorld::remove`]; the slot is reclaimed at end of tick.
     pub pending_removal: bool,
     /// Where its components live in [`EntityWorld`]'s ECS world.
@@ -57,6 +89,21 @@ pub struct Entity {
 }
 
 impl Entity {
+    /// Where it is and which way it faces.
+    pub fn pose(&self) -> Pose {
+        Pose::new(self.origin, self.angles)
+    }
+
+    /// Where it was when this tick began, or is, if it has only just come.
+    pub fn previous_pose(&self) -> Pose {
+        self.previous.unwrap_or(self.pose())
+    }
+
+    /// What it hangs from.
+    pub fn parent(&self) -> Option<EntityId> {
+        self.parent
+    }
+
     pub fn targetname(&self) -> Option<&str> {
         // Always stored as text -- `set_targetname` sees to that -- so this
         // can hand out a borrow.
@@ -105,6 +152,9 @@ pub struct EntityWorld {
     /// leaves a request here and the engine picks it up at the end of the
     /// tick, in order.
     requests: Vec<HostRequest>,
+    /// Everything with a parent, each after its own; empty when that has to
+    /// be worked out again.
+    pub(crate) family: Option<Vec<EntityId>>,
 }
 
 /// Something an entity asked the engine to do.
@@ -155,6 +205,13 @@ pub mod host_requests {
     /// Move to another map, carrying the player across. The payload is
     /// `map [landmark]`.
     pub const CHANGE_LEVEL: &str = "changelevel";
+    /// Put a scene where the caller, an `instance`, is. The payload is the
+    /// scene's name. The engine fires `OnSpawned` on the caller when it is
+    /// there.
+    pub const ADD_SCENE: &str = "add_scene";
+    /// Take away the scene that was put where the caller is. The payload is
+    /// ignored.
+    pub const CLEAR_SCENE: &str = "clear_scene";
     /// Save the game. The payload is the save's name.
     pub const SAVE: &str = "save";
     /// Move the player to the caller, facing the way it faces.
@@ -187,6 +244,7 @@ impl EntityWorld {
             trace: Vec::new(),
             trace_enabled: false,
             requests: Vec::new(),
+            family: None,
         }
     }
 
@@ -214,7 +272,12 @@ impl EntityWorld {
             angles: Angles::ZERO,
             connections: Vec::new(),
             next_think: None,
-            brush_model: None,
+            scene: SceneId::MAIN,
+            scene_model: None,
+            persistent: false,
+            parent: None,
+            hold: Default::default(),
+            previous: None,
             pending_removal: false,
             handle,
         });
@@ -396,11 +459,14 @@ impl EntityWorld {
         self.get(id).is_some()
     }
 
-    /// Mark an entity for removal. The slot is reclaimed after the tick, so
-    /// handlers mid-dispatch never find it vanished underneath them.
+    /// Mark an entity for removal, and everything that hangs from it. The
+    /// slot is reclaimed after the tick, so handlers mid-dispatch never find
+    /// it vanished underneath them.
     pub fn remove(&mut self, id: EntityId) {
-        if let Some(e) = self.get_mut(id) {
-            e.pending_removal = true;
+        for id in self.branch(id) {
+            if let Some(e) = self.get_mut(id) {
+                e.pending_removal = true;
+            }
         }
     }
 
@@ -459,176 +525,6 @@ impl EntityWorld {
             .entry(name.to_lowercase())
             .or_default()
             .push(id);
-    }
-
-    // ---- loading ---------------------------------------------------------
-
-    /// Create every entity in a compiled map's entity lump and run its spawn
-    /// handler.
-    ///
-    /// `brush_bounds` is the map's brush models' bounds, indexed the way an
-    /// entity's `model` key (`*1`, `*2`...) indexes them. Brush entities are
-    /// given theirs as fields *before* spawn handlers run, because a class
-    /// like `door` needs to know how far it travels, and that comes from
-    /// the geometry rather than from a keyvalue.
-    ///
-    /// The lump and the bounds are handed in, rather than read out of a
-    /// `.kscene_c` here, so that entities do not depend on the world format:
-    /// the engine, which loads both, joins them.
-    pub fn load_from_lump(
-        &mut self,
-        entities: &KeyValues,
-        brush_bounds: &[Aabb],
-    ) -> Result<usize, SpawnError> {
-        let created = self.create_entities(entities);
-
-        for &id in &created {
-            let Some(index) = self.get(id).and_then(|e| e.brush_model) else {
-                continue;
-            };
-            let Some(bounds) = brush_bounds.get(index) else {
-                continue;
-            };
-            if let Some(e) = self.get_mut(id) {
-                e.fields.set("model_mins", Value::Vector(bounds.min));
-                e.fields.set("model_maxs", Value::Vector(bounds.max));
-            }
-        }
-
-        self.run_spawn_handlers(&created);
-        Ok(created.len())
-    }
-
-    /// Create entities from KeyValues and run their spawn handlers.
-    pub fn load_from_kv(&mut self, kv: &KeyValues) -> Result<usize, SpawnError> {
-        let created = self.create_entities(kv);
-        self.run_spawn_handlers(&created);
-        Ok(created.len())
-    }
-
-    /// Set one key on an entity the way a map sets it: `origin`, `angles`,
-    /// `model` and `targetname` go where the engine reads them, and anything
-    /// else becomes a field.
-    pub fn apply_keyvalue(&mut self, id: EntityId, key: &str, value: &str) {
-        match key.to_lowercase().as_str() {
-            "classname" => {}
-            "origin" => {
-                if let Some(v) = Value::from_keyvalue(value).as_vec3()
-                    && let Some(e) = self.get_mut(id)
-                {
-                    e.origin = v;
-                }
-            }
-            "angles" => {
-                if let Some(v) = Value::from_keyvalue(value).as_vec3()
-                    && let Some(e) = self.get_mut(id)
-                {
-                    e.angles = Angles::new(v.x, v.y, v.z);
-                }
-            }
-            "model" => {
-                // `"*3"` names brush model 3; anything else is a
-                // studio model path, which stays a plain field.
-                if let Some(rest) = value.strip_prefix('*')
-                    && let Ok(index) = rest.parse::<usize>()
-                    && let Some(e) = self.get_mut(id)
-                {
-                    e.brush_model = Some(index);
-                }
-                if let Some(e) = self.get_mut(id) {
-                    e.fields.set("model", Value::Text(value.to_string()));
-                }
-            }
-            "targetname" => self.set_targetname(id, value),
-            other => {
-                if let Some((decl, field)) = self.claiming(id, other) {
-                    let Some(handle) = self.get(id).map(|e| e.handle) else {
-                        return;
-                    };
-                    if let Some(target) = (decl.reflect_mut)(&mut self.ecs, handle)
-                        && let Err(e) = kerosene_reflect::set_from_text(target, field, value)
-                    {
-                        let classname = self.get(id).map_or("", |e| e.classname.as_str());
-                        log::warn!("{classname}: keyvalue `{other}`: {e}");
-                    }
-                } else if let Some(e) = self.get_mut(id) {
-                    e.fields.set(other, Value::from_keyvalue(value));
-                }
-            }
-        }
-    }
-
-    /// Create one entity from keyvalues, as if it had been in the map, and
-    /// run its spawn handler: what a game spawns at run time.
-    ///
-    /// An unregistered class still makes an entity -- the map loader does
-    /// the same -- and says so, since it will do nothing.
-    pub fn spawn_with(&mut self, classname: &str, keys: &[(&str, &str)]) -> EntityId {
-        if !self.registry.is_registered(classname) {
-            log::warn!("spawning `{classname}`, which no class is registered for");
-        }
-        let id = self.spawn(classname);
-        for (key, value) in keys {
-            if !key.eq_ignore_ascii_case("classname") {
-                self.apply_keyvalue(id, key, value);
-            }
-        }
-        self.run_spawn_handlers(&[id]);
-        id
-    }
-
-    /// Create entities without spawning them, so callers can fill in anything
-    /// a spawn handler will need first.
-    fn create_entities(&mut self, kv: &KeyValues) -> Vec<EntityId> {
-        let mut created = Vec::new();
-
-        for block in kv.blocks("entity") {
-            let classname = block.get("classname").unwrap_or("").to_string();
-            if classname.is_empty() {
-                log::warn!("skipping an entity with no classname");
-                continue;
-            }
-            let id = self.spawn(&classname);
-
-            for (key, value) in block.pairs() {
-                self.apply_keyvalue(id, key, value);
-            }
-
-            if let Some(conn) = block.block("connections") {
-                for (output, raw) in conn.pairs() {
-                    match kerosene_kv::Connection::parse(output, raw) {
-                        Ok(c) => {
-                            if let Some(e) = self.get_mut(id) {
-                                e.connections.push(c.into());
-                            }
-                        }
-                        Err(err) => log::warn!("{classname}: {err}"),
-                    }
-                }
-            }
-
-            created.push(id);
-        }
-
-        created
-    }
-
-    /// Run spawn handlers, once every entity exists.
-    ///
-    /// Deferred so that one entity can look another up by name during its own
-    /// spawn -- a door finding the button that opens it, for instance.
-    fn run_spawn_handlers(&mut self, created: &[EntityId]) {
-        let registry = self.registry.clone();
-        for id in created {
-            let Some(classname) = self.get(*id).map(|e| e.classname.clone()) else {
-                continue;
-            };
-            if let Some(spawn) = registry.spawn_handler(&classname) {
-                spawn(self, *id);
-            } else if !registry.is_registered(&classname) {
-                log::debug!("no class registered for '{classname}'; it will be inert");
-            }
-        }
     }
 
     // ---- entity I/O ------------------------------------------------------
@@ -757,7 +653,7 @@ impl EntityWorld {
     }
 
     /// Work out which entities an output is addressed to.
-    fn resolve(
+    pub fn resolve(
         &self,
         target: &Target,
         activator: Option<EntityId>,
@@ -778,13 +674,27 @@ impl EntityWorld {
                 .into_iter()
                 .filter(|&id| self.exists(id))
                 .collect(),
+            Target::Parent => caller
+                .and_then(|id| self.get(id)?.parent)
+                .into_iter()
+                .filter(|&id| self.exists(id))
+                .collect(),
             Target::Handle(id) => std::iter::once(*id).filter(|&id| self.exists(id)).collect(),
         }
     }
 
     // ---- the tick --------------------------------------------------------
 
-    /// Advance time, deliver every event that has come due, and run thinks.
+    /// Note where everything is, before a tick moves it: what is drawn is
+    /// somewhere between there and where the tick leaves it.
+    pub fn begin_tick(&mut self) {
+        for e in self.slots.iter_mut().flatten() {
+            e.previous = Some(e.pose());
+        }
+    }
+
+    /// Advance time, deliver every event that has come due, run thinks, and
+    /// move whatever hangs from something that moved.
     ///
     /// Returns how many inputs were delivered.
     pub fn run(&mut self, dt: f32) -> usize {
@@ -792,6 +702,7 @@ impl EntityWorld {
         let delivered = self.dispatch_due();
         self.run_thinks();
         self.reclaim_removed();
+        self.follow_parents();
         delivered
     }
 
@@ -861,7 +772,7 @@ impl EntityWorld {
         }
     }
 
-    fn reclaim_removed(&mut self) {
+    pub(crate) fn reclaim_removed(&mut self) {
         let doomed: Vec<EntityId> = self
             .iter()
             .filter(|e| e.pending_removal)
@@ -888,6 +799,7 @@ impl EntityWorld {
             if self.player == Some(id) {
                 self.player = None;
             }
+            self.family = None;
         }
     }
 
@@ -951,8 +863,17 @@ impl EntityWorld {
     }
 }
 
+mod load;
+mod parents;
+
+pub use load::{Placing, scoped_name};
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "world/load_tests.rs"]
+mod load_tests;
 
 #[cfg(test)]
 #[path = "world/components_tests.rs"]

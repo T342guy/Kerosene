@@ -104,6 +104,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         args.map.display(),
         world.cells.clusters.len()
     );
+    if world.cells.clusters.is_empty() {
+        println!("  nothing to do: there is no open space to listen in");
+        return Ok(());
+    }
 
     let content = kerosene_vfs::root::find(args.content.as_deref(), Some(&args.map));
     let absorption = match &content {

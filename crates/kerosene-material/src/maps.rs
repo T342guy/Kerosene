@@ -13,17 +13,15 @@ use kerosene_vfs::Vfs;
 
 /// The 1x1 textures that stand in for maps a material does not have.
 ///
-/// One set per map load rather than one per material: every material without a
+/// One set for all of them rather than one each: every material without a
 /// normal map can point at the same flat blue pixel, and a map with four
 /// hundred materials would otherwise make four hundred copies of it.
 pub struct NeutralMaps {
-    textures: Vec<wgpu::Texture>,
     pub(crate) views: Vec<wgpu::TextureView>,
 }
 
 impl NeutralMaps {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> NeutralMaps {
-        let mut textures = Vec::with_capacity(MAP_COUNT);
         let mut views = Vec::with_capacity(MAP_COUNT);
         for kind in MAP_KINDS {
             // What each map means when it is absent: white light through the
@@ -51,13 +49,8 @@ impl NeutralMaps {
                 wgpu::TextureFormat::Rgba8Unorm,
             );
             views.push(texture.create_view(&wgpu::TextureViewDescriptor::default()));
-            textures.push(texture);
         }
-        NeutralMaps { textures, views }
-    }
-
-    pub fn into_textures(self) -> Vec<wgpu::Texture> {
-        self.textures
+        NeutralMaps { views }
     }
 }
 
@@ -100,10 +93,6 @@ impl Default for LoadedMaps {
 
 impl LoadedMaps {
     /// Build the bind group for these maps, filling the gaps with neutrals.
-    ///
-    /// Takes `textures` to push into: every uploaded texture has to outlive
-    /// the bind group that points at it, and the map's resource list is where
-    /// they are kept alive.
     pub fn bind_group(
         self,
         device: &wgpu::Device,
@@ -111,8 +100,7 @@ impl LoadedMaps {
         label: &str,
         neutrals: &NeutralMaps,
         fallback_view: &wgpu::TextureView,
-        textures: &mut Vec<wgpu::Texture>,
-    ) -> (wgpu::BindGroup, wgpu::Buffer) {
+    ) -> wgpu::BindGroup {
         let mut present = 0u32;
         let mut views = Vec::with_capacity(MAP_COUNT);
 
@@ -121,7 +109,6 @@ impl LoadedMaps {
                 Some(texture) => {
                     present |= 1 << slot;
                     views.push(texture.create_view(&wgpu::TextureViewDescriptor::default()));
-                    textures.push(texture);
                 }
                 // The colour is the one map whose absence is worth shouting
                 // about, so it gets the checkerboard rather than white.
@@ -163,12 +150,11 @@ impl LoadedMaps {
             });
         }
 
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
             layout: &bindings.layout,
             entries: &entries,
-        });
-        (group, buffer)
+        })
     }
 }
 

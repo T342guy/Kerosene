@@ -50,7 +50,7 @@ fn level() -> EntityWorld {
         "#,
     )
     .unwrap();
-    w.load_from_kv(&kv).unwrap();
+    w.load_from_kv(&kv);
     w
 }
 

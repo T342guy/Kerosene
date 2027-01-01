@@ -42,7 +42,9 @@ pub use schema::{
 };
 pub use snapshot::{SavedEntity, SavedEvent, SavedTarget, SavedValue, WorldSnapshot};
 pub use value::{Fields, Value};
-pub use world::{Entity, EntityId, EntityWorld, HostRequest, SpawnError, host_requests};
+pub use world::{
+    Entity, EntityId, EntityWorld, HostRequest, Placing, SceneId, host_requests, scoped_name,
+};
 
 /// How many events may be dispatched in one tick before the engine assumes a
 /// loop and stops.
@@ -61,4 +63,6 @@ pub mod targets {
     pub const SELF: &str = "!self";
     /// The local player.
     pub const PLAYER: &str = "!player";
+    /// What the entity that fired the output hangs from.
+    pub const PARENT: &str = "!parent";
 }

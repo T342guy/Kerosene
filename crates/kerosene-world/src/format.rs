@@ -148,7 +148,7 @@ impl World {
 
 impl ResourceType for World {
     const KIND: [u8; 4] = *b"KSCN";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = crate::FORMAT;
 
     fn decode(file: &ResourceView<'_>) -> Result<World, ResourceError> {
         let bad = |tag: [u8; 4], reason: String| ResourceError::BadBlock {

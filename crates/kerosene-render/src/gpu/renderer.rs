@@ -18,11 +18,11 @@ pub struct Renderer {
     /// count can rebuild them without recompiling a shader.
     pub(super) scene: SceneShaders,
     pub frame_layout: wgpu::BindGroupLayout,
-    /// The layout and sampler every material binds through.
-    pub materials: MaterialBindings,
+    /// Every material there is a use for.
+    pub materials: Materials,
     pub(super) camera_buffer: wgpu::Buffer,
-    /// One [`ModelUniform`] per thing posed: doors and their like, then props. Slot 0
-    /// is the world, which never moves.
+    /// One [`ModelUniform`] per thing posed: scenes, doors and their like, then
+    /// props.
     pub(super) models: Slots,
     /// Bone palettes: slot 0 the identity, which every model that is not
     /// animated binds, then one per animated model.
@@ -125,9 +125,13 @@ impl From<Pass> for PipelineKey {
 impl Renderer {
     /// `format` is the swapchain's. The scene itself is drawn in
     /// [`HDR_FORMAT`] and reaches `format` only through [`Renderer::tonemap`].
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Renderer {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Renderer {
         let frame_layout = frame_layout(device);
-        let materials = MaterialBindings::new(device);
+        let materials = Materials::new(device, queue);
         let models = Slots::new(
             device,
             "models",
@@ -143,7 +147,7 @@ impl Renderer {
         let scene = SceneShaders::new(
             device,
             &frame_layout,
-            &materials.layout,
+            materials.layout(),
             &models.layout,
             &bones.layout,
         );

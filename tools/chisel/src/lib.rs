@@ -21,7 +21,7 @@ pub mod autosave;
 pub mod browse;
 pub mod brush;
 pub mod brush_edit;
-pub mod classes;
+pub use cleave::classes;
 pub mod compile;
 pub mod document;
 pub mod draw;

@@ -9,9 +9,10 @@
 mod common;
 
 use cleave::{Options, compile};
+use kerosene_engine::Scenes;
 use kerosene_engine::collision::LevelCollision;
 use kerosene_engine::input::InputState;
-use kerosene_entity::{EntityWorld, InputEvent};
+use kerosene_entity::{EntityWorld, InputEvent, Placing};
 use kerosene_map::{Connection, Entity, Map, Solid};
 use kerosene_math::{Aabb, Angles, Vec3};
 use kerosene_physics::{MoveInput, MoveParams, MoveState, player_move};
@@ -122,9 +123,13 @@ fn build(map: &Map) -> World {
 fn spawned_world(level: &World) -> EntityWorld {
     let mut world = EntityWorld::new(kerosene_game::registry());
     let lump = level.entities_kv().expect("the entity lump should parse");
-    world
-        .load_from_lump(&lump, &level.model_bounds())
-        .expect("entities should load");
+    world.load(
+        &lump,
+        &Placing {
+            model_bounds: &level.model_bounds(),
+            ..Default::default()
+        },
+    );
     world
 }
 
@@ -143,8 +148,9 @@ fn walk(level: &World, entities: &mut EntityWorld, start: Vec3, seconds: f32) ->
     };
 
     let ticks = (seconds / TICK).ceil() as usize;
+    let scenes = Scenes::from(level.clone());
     for _ in 0..ticks {
-        let world = LevelCollision::new(level, entities);
+        let world = LevelCollision::new(&scenes, entities);
         player_move(&mut state, &input, &params, &world, TICK);
         entities.run(TICK);
     }
@@ -289,8 +295,9 @@ fn walking_into_a_trigger_opens_the_door_in_front_of_it() {
         ..Default::default()
     };
 
-    let trigger_model = entities.get(trigger).unwrap().brush_model.unwrap();
+    let trigger_model = entities.get(trigger).unwrap().scene_model.unwrap();
     let trigger_bounds = level.models[trigger_model].bounds();
+    let scenes = Scenes::from(level);
 
     for _ in 0..(4.0 / TICK) as usize {
         let hull = state.hull();
@@ -298,7 +305,7 @@ fn walking_into_a_trigger_opens_the_door_in_front_of_it() {
         let inside = trigger_bounds.intersects(&player_box);
         kerosene_engine::triggers::update_touch(&mut entities, trigger, inside, None);
 
-        let world = LevelCollision::new(&level, &entities);
+        let world = LevelCollision::new(&scenes, &entities);
         player_move(&mut state, &input, &params, &world, TICK);
         entities.run(TICK);
     }
@@ -340,7 +347,7 @@ fn the_engine_loads_and_ticks_a_compiled_map() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("testmap")
+        .load_scene("testmap")
         .expect("the engine should load it");
 
     // The player should have spawned at the info_player_start.
@@ -384,7 +391,7 @@ fn a_physics_prop_falls_and_comes_to_rest_on_the_floor() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let id = engine.spawn_prop("props/cube", Vec3::new(100.0, 64.0, 100.0));
@@ -438,7 +445,7 @@ fn a_prop_rests_on_a_detail_pillar() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let id = engine.spawn_prop("props/cube", Vec3::new(216.0, 48.0, 100.0));
@@ -481,7 +488,7 @@ fn a_prop_rests_on_a_closed_moving_brush() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let id = engine.spawn_prop("props/cube", Vec3::new(308.0, 64.0, 100.0));
@@ -515,7 +522,7 @@ fn the_player_is_blocked_by_a_physics_prop() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     // A cube resting on the floor in the player's path (its box is 64..96).
@@ -574,7 +581,7 @@ fn the_player_can_pick_up_and_drop_a_prop() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let prop = engine.spawn_prop("props/cube", Vec3::new(80.0, 64.0, 72.0));
@@ -651,7 +658,7 @@ fn an_unpickable_prop_cannot_be_scooped_up() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let prop = engine.spawn_prop("props/cube", Vec3::new(80.0, 64.0, 72.0));
@@ -700,7 +707,7 @@ fn a_carried_prop_turns_to_face_the_player() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let prop = engine.spawn_prop("props/cube", Vec3::new(80.0, 64.0, 72.0));
@@ -768,7 +775,7 @@ fn a_carried_prop_cannot_be_pushed_through_a_wall() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let prop = engine.spawn_prop("props/cube", Vec3::new(80.0, 64.0, 72.0));
@@ -859,7 +866,7 @@ fn physics_engine(
     std::fs::write(dir.join("models/props/cube.kmdl"), cube_model().to_bytes()).unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
     (engine, dir)
 }
@@ -1085,7 +1092,7 @@ fn a_carried_prop_shoves_another_one_instead_of_passing_into_it() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let carried = engine.spawn_prop("props/cube", Vec3::new(80.0, 64.0, 72.0));
@@ -1187,7 +1194,7 @@ fn a_carried_prop_gives_way_when_it_meets_something_it_cannot_move() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let carried = engine.spawn_prop("props/cube", Vec3::new(80.0, 64.0, 72.0));
@@ -1347,7 +1354,7 @@ fn engine_with_a_carried_prop(
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("phystest")
+        .load_scene("phystest")
         .expect("the engine should load it");
 
     let prop = engine.spawn_prop("props/cube", Vec3::new(316.0, 112.0, 72.0));
@@ -1871,7 +1878,7 @@ fn engine_with_script(script: &str) -> (kerosene_engine::engine::Engine, std::pa
 fn a_maps_script_loads_with_it_and_its_start_hook_runs() {
     let (mut engine, dir) =
         engine_with_script(r#" fn on_map_start() { print("the script ran"); } "#);
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     assert!(
         engine.console.log().any(|l| l.text == "the script ran"),
         "on_map_start never ran"
@@ -1888,7 +1895,7 @@ fn a_map_with_no_script_is_silent_rather_than_an_error() {
     std::fs::write(dir.join("maps/testmap.kscene_c"), level.to_bytes()).unwrap();
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     assert!(
         !engine.console.log().any(|l| l.text.contains("script")),
         "it complained"
@@ -1902,7 +1909,7 @@ fn a_script_can_open_a_door_through_the_same_path_a_wire_would() {
     // arrives through the event queue with the same ordering and delays an
     // output wired in the editor would have.
     let (mut engine, dir) = engine_with_script("");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let door = engine
         .entities
@@ -1925,7 +1932,7 @@ fn a_script_can_open_a_door_through_the_same_path_a_wire_would() {
 #[test]
 fn a_script_reads_the_world_it_is_actually_in() {
     let (mut engine, dir) = engine_with_script("");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     assert_eq!(
         engine.run_script("map_name()").unwrap().as_deref(),
@@ -1956,7 +1963,7 @@ fn a_script_reads_the_world_it_is_actually_in() {
 #[test]
 fn a_script_setting_a_keyvalue_changes_the_entity() {
     let (mut engine, dir) = engine_with_script("");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     engine
         .run_script(r#" find_by_name("gate").set("speed", 999.0); "#)
         .unwrap();
@@ -1975,7 +1982,7 @@ fn a_handle_a_script_kept_across_a_death_does_not_hit_the_next_entity() {
     use kerosene_script::ScriptAction;
 
     let (mut engine, dir) = engine_with_script("");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let victim = engine.entities.find_by_name("gate")[0];
     let stale = pack(victim);
@@ -2019,7 +2026,7 @@ fn a_tick_hook_runs_every_tick_and_sees_time_moving() {
         }
         "#,
     );
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     for _ in 0..4 {
         engine.tick(TICK, &InputState::default());
     }
@@ -2036,7 +2043,7 @@ fn a_tick_hook_runs_every_tick_and_sees_time_moving() {
 #[test]
 fn a_broken_script_reports_and_leaves_the_game_running() {
     let (mut engine, dir) = engine_with_script(" this is not valid ((( ");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     assert!(
         engine
             .console
@@ -2059,7 +2066,7 @@ fn a_logic_script_entity_calls_a_function_when_its_input_fires() {
     use kerosene_entity::{InputEvent, Target};
 
     let (mut engine, dir) = engine_with_script(r#" fn on_used(who) { print(`used by ${who}`); } "#);
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let id = engine.entities.spawn("logic_script");
     engine.entities.set_targetname(id, "brain");
@@ -2102,7 +2109,7 @@ fn a_logic_script_can_carry_its_code_inline() {
     use kerosene_entity::InputEvent;
 
     let (mut engine, dir) = engine_with_script("");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let id = engine.entities.spawn("logic_script");
     engine.entities.set_keyvalue(
@@ -2124,7 +2131,7 @@ fn the_script_console_command_runs_and_shows_its_value() {
     use kerosene_engine::engine::take_console_requests;
 
     let (mut engine, dir) = engine_with_script("");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     engine.console.set("sv_cheats", "1");
 
     engine.console.execute("script 6 * 7");
@@ -2141,7 +2148,7 @@ fn scripting_is_cheat_protected() {
     // A script can move entities and set convars. It is not something a
     // server should hand out for free.
     let (mut engine, dir) = engine_with_script("");
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     engine.console.set("sv_cheats", "0");
 
     engine
@@ -2280,7 +2287,7 @@ fn the_play_command_starts_a_voice() {
 #[test]
 fn the_volume_convar_reaches_the_mixer() {
     let (mut engine, dir) = engine_with_sound();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     engine.console.set("volume", "0.25");
     engine.tick(TICK, &InputState::default());
     let volume = engine.audio.with_mixer(|m| {
@@ -2294,7 +2301,7 @@ fn the_volume_convar_reaches_the_mixer() {
 #[test]
 fn the_listener_follows_the_player() {
     let (mut engine, dir) = engine_with_sound();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let input = InputState {
         forward: 1.0,
@@ -2321,7 +2328,7 @@ fn the_listener_follows_the_player() {
 fn an_ambient_generic_starts_with_the_map_and_can_be_stopped() {
     use kerosene_entity::InputEvent;
     let (mut engine, dir) = engine_with_sound();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let id = engine.entities.spawn("ambient_generic");
     engine
@@ -2358,7 +2365,7 @@ fn an_ambient_generic_starts_with_the_map_and_can_be_stopped() {
 fn an_ambient_generic_is_heard_from_where_it_is() {
     use kerosene_entity::InputEvent;
     let (mut engine, dir) = engine_with_sound();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let id = engine.entities.spawn("ambient_generic");
     {
@@ -2386,7 +2393,7 @@ fn an_ambient_generic_is_heard_from_where_it_is() {
 #[test]
 fn a_script_can_play_a_sound() {
     let (mut engine, dir) = engine_with_sound();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     engine.run_script(r#" play_sound("test/beep"); "#).unwrap();
     assert_eq!(engine.audio.with_mixer(|m| m.voice_count()), 1);
 
@@ -2398,11 +2405,11 @@ fn a_script_can_play_a_sound() {
 #[test]
 fn loading_a_map_silences_the_one_before_it() {
     let (mut engine, dir) = engine_with_sound();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     engine.run_script(r#" play_sound("test/beep"); "#).unwrap();
     assert_eq!(engine.audio.with_mixer(|m| m.voice_count()), 1);
 
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
     assert_eq!(
         engine.audio.with_mixer(|m| m.voice_count()),
         0,
@@ -2467,7 +2474,7 @@ fn engine_with(map: &Map, name: &str) -> (kerosene_engine::engine::Engine, std::
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("testmap")
+        .load_scene("testmap")
         .expect("the test map should load");
     (engine, dir)
 }
@@ -2633,7 +2640,7 @@ fn a_button_can_switch_a_brush_out_of_the_world() {
     // Start again, press the switch from the spawn -- which is where it is,
     // set into the wall beside it -- and walk the same corridor.
     engine
-        .load_map("testmap")
+        .load_scene("testmap")
         .expect("reloading the map should work");
     press_use(&mut engine, 90.0, 0.1);
     for _ in 0..(6.0 / TICK) as usize {
@@ -2715,13 +2722,14 @@ fn a_turned_model_is_drawn_where_it_blocks() {
     use kerosene_engine::collision::LevelCollision;
 
     let (engine, dir) = engine_with(&corridor_with_bar(90.0), "bar-agree");
-    let level = &engine.level().unwrap().world;
-    let drawn: Vec<_> = engine.brush_model_poses();
-    let world = LevelCollision::new(level, &engine.entities);
+    let scenes = Scenes::from((*engine.main_scene().unwrap().world).clone());
+    let drawn = engine.drawn_geometry(1.0);
+    let world = LevelCollision::new(&scenes, &engine.entities);
 
-    assert_eq!(drawn.len(), 1, "one brush entity in this map");
-    let (_, pose) = drawn[0];
-    assert_eq!(world.mover_count(), 1);
+    assert_eq!(drawn.len(), 2, "the map, and one entity made of it");
+    let (.., pose) = drawn[1];
+    assert_eq!(world.movers().len(), 1);
+    assert_eq!(world.movers()[0].pose, pose);
 
     // The bar is x 250..266, y 0..64, turning about (258, 32). A quarter turn
     // puts it at x 226..290, y 24..40. Both probes avoid the corridor's own
@@ -2950,7 +2958,7 @@ fn the_sky_takes_its_tint_from_the_maps_sun() {
     map.entities.push(sun);
 
     let (engine, dir) = engine_with(&map, "sky");
-    let sky = engine.level().unwrap().sky_color;
+    let sky = engine.sky_color();
 
     assert!((sky.x - 1.0).abs() < 0.01, "{sky:?}");
     assert!((sky.y - 128.0 / 255.0).abs() < 0.01, "{sky:?}");
@@ -2972,7 +2980,7 @@ fn the_sky_is_the_one_the_map_names() {
             None => map.world.set("skyname", ""),
         };
         let (engine, dir) = engine_with(&map, "skyname");
-        let level = engine.level().unwrap().world.clone();
+        let level = engine.main_scene().unwrap().world.clone();
         let skies = level.materials.iter();
         let skies = skies.filter(|m| m.flags & kerosene_world::surf::SKY != 0);
         let mut names: Vec<_> = skies.map(|m| m.name.clone()).collect();
@@ -2991,7 +2999,7 @@ fn a_map_with_no_sun_gets_an_untinted_sky() {
     // White, not black: a tint of nothing has to mean no tint, or a map
     // without a light_environment would render its sky as a silhouette.
     let (engine, dir) = engine_with(&corridor_map(false, false), "no-sky");
-    assert_eq!(engine.level().unwrap().sky_color, Vec3::ONE);
+    assert_eq!(engine.sky_color(), Vec3::ONE);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3008,7 +3016,7 @@ fn the_fog_is_what_the_maps_worldspawn_asks_for() {
         map.world.set(key, value);
     }
     let (engine, dir) = engine_with(&map, "fog");
-    let fog = engine.level().unwrap().fog.expect("the map has fog");
+    let fog = engine.fog().expect("the map has fog");
     assert_eq!(fog.color, Vec3::X);
     assert_eq!((fog.start, fog.end, fog.max_density), (100.0, 900.0, 0.5));
     let _ = std::fs::remove_dir_all(&dir);
@@ -3016,7 +3024,7 @@ fn the_fog_is_what_the_maps_worldspawn_asks_for() {
     // Switched off, the other keys are only what it would be.
     map.world.set("fogenable", "0");
     let (engine, dir) = engine_with(&map, "fog-off");
-    assert_eq!(engine.level().unwrap().fog, None);
+    assert_eq!(engine.fog(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3027,7 +3035,7 @@ fn fog_switched_on_and_left_alone_is_what_the_editor_shows() {
     let mut map = corridor_map(false, false);
     map.world.set("fogenable", "1");
     let (engine, dir) = engine_with(&map, "fog-defaults");
-    let fog = engine.level().unwrap().fog.expect("the map has fog");
+    let fog = engine.fog().expect("the map has fog");
     let _ = std::fs::remove_dir_all(&dir);
 
     let schema = kerosene_game::schema::schema();
@@ -3059,7 +3067,7 @@ fn the_suns_brightness_does_not_leak_into_the_sky_tint() {
     map.entities.push(sun);
 
     let (engine, dir) = engine_with(&map, "sky-bright");
-    let sky = engine.level().unwrap().sky_color;
+    let sky = engine.sky_color();
     assert!(
         (sky.x - 0.5).abs() < 0.01,
         "brightness leaked into the tint: {sky:?}"
@@ -3272,7 +3280,7 @@ fn a_compiled_sound_loads_and_plays() {
     // Replace the source with its compiled form, as a shipped game has.
     std::fs::remove_file(dir.join("sound/test/beep.wav")).unwrap();
     std::fs::write(dir.join("sound/test/beep.kaud"), compiled_bytes(4800)).unwrap();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let handle = engine
         .audio
@@ -3293,7 +3301,7 @@ fn the_compiled_form_is_preferred_over_the_source() {
     let (mut engine, dir) = engine_with_sound();
     // A compiled file of a different length, so which one loaded is visible.
     std::fs::write(dir.join("sound/test/beep.kaud"), compiled_bytes(1000)).unwrap();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let sound = engine
         .audio
@@ -3313,7 +3321,7 @@ fn a_source_wav_still_plays_when_nothing_has_been_compiled_yet() {
     // Mid-edit, a designer who has just dropped a .wav in should hear it
     // without running a build first to find out whether it is the right one.
     let (mut engine, dir) = engine_with_sound();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     let sound = engine.audio.sound(&engine.vfs().clone(), "test/beep");
     assert!(sound.is_some(), "the source should still play");
@@ -3325,7 +3333,7 @@ fn a_source_wav_still_plays_when_nothing_has_been_compiled_yet() {
 fn a_broken_compiled_sound_is_reported_rather_than_silently_skipped() {
     let (mut engine, dir) = engine_with_sound();
     std::fs::write(dir.join("sound/test/beep.kaud"), b"not a kaud at all").unwrap();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     assert!(
         engine
@@ -3344,7 +3352,7 @@ fn a_sound_that_is_there_but_uncompiled_says_so_rather_than_missing() {
     let (mut engine, dir) = engine_with_sound();
     std::fs::remove_file(dir.join("sound/test/beep.wav")).unwrap();
     std::fs::write(dir.join("sound/test/beep.flac"), b"fLaC not really").unwrap();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     assert!(
         engine
@@ -3380,7 +3388,7 @@ fn a_sound_named_with_capitals_is_found_on_a_case_sensitive_filesystem() {
         dir.join("sound/test/BeepLOUD.wav"),
     )
     .unwrap();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     assert!(
         engine
@@ -3403,7 +3411,7 @@ fn a_name_in_the_wrong_case_still_finds_the_file() {
         dir.join("sound/test/BeepLOUD.wav"),
     )
     .unwrap();
-    engine.load_map("testmap").unwrap();
+    engine.load_scene("testmap").unwrap();
 
     assert!(
         engine
@@ -3514,9 +3522,10 @@ fn the_player_walks_up_a_mesh_ramp_onto_a_mesh_platform() {
         view_angles: Angles::ZERO,
         ..Default::default()
     };
+    let scenes = Scenes::from(level);
     let mut on_platform = None;
     for _ in 0..(3.0 / TICK) as usize {
-        let world = LevelCollision::new(&level, &entities);
+        let world = LevelCollision::new(&scenes, &entities);
         player_move(&mut state, &input, &params, &world, TICK);
         entities.run(TICK);
         if (180.0..220.0).contains(&state.origin.x) && on_platform.is_none() {
@@ -3544,7 +3553,7 @@ fn a_prop_rests_on_a_mesh_platform() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("meshtest")
+        .load_scene("meshtest")
         .expect("the engine should load it");
 
     let id = engine.spawn_prop("props/cube", Vec3::new(200.0, 64.0, 120.0));
@@ -3583,7 +3592,7 @@ fn a_static_prop_blocks_the_player_and_never_moves() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("statictest")
+        .load_scene("statictest")
         .expect("the engine should load it");
 
     let forward = InputState {
@@ -3693,7 +3702,7 @@ fn a_prop_dynamic_plays_a_one_shot_reports_it_and_goes_back_to_its_default() {
 
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("animtest")
+        .load_scene("animtest")
         .expect("the engine should load it");
     let idle = InputState::default();
     let turret = *engine.entities.find_by_name("turret").first().unwrap();

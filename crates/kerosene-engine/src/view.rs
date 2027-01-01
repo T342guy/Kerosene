@@ -346,7 +346,7 @@ mod tests {
         }));
         assert_eq!(engine.view_model_drawn(0.0), None);
         engine.set_camera(None);
-        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        engine.load_scene(crate::base::FALLBACK_MAP).unwrap();
         assert_eq!(engine.view_model(), None);
     }
 
@@ -390,12 +390,12 @@ mod tests {
     #[test]
     fn a_new_map_ends_the_last_ones_shakes() {
         let mut engine = Engine::new(&EngineConfig::default());
-        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        engine.load_scene(crate::base::FALLBACK_MAP).unwrap();
         ticks(&mut engine, 64);
         engine.screen_shake(5.0, 10.0, 2.0);
         engine.view_punch(Angles::new(-4.0, 0.0, 0.0));
         // The clock goes back to the start with the new map.
-        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        engine.load_scene(crate::base::FALLBACK_MAP).unwrap();
         ticks(&mut engine, 1);
         assert_eq!(
             engine.view_camera(0.0).1.pitch,

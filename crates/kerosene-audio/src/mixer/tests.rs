@@ -129,6 +129,17 @@ fn stop_all_clears_everything() {
 }
 
 #[test]
+fn stop_all_but_leaves_what_it_was_told_to() {
+    let mut mixer = mixer();
+    let [a, b, _] = [0; 3].map(|_| mixer.play(steady(10_000, 1), SoundParams::default()));
+    mixer.stop(a);
+    mixer.stop_all_but(&[a, b]);
+    assert_eq!(mixer.voice_count(), 1);
+    mixer.stop(b);
+    assert_eq!(mixer.voice_count(), 0);
+}
+
+#[test]
 fn a_handle_comes_back_even_for_a_sound_nobody_will_hear() {
     // So a caller can stop what it started without checking first.
     let mut mixer = mixer();

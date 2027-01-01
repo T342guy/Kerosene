@@ -12,8 +12,10 @@
 //! error panics inside wgpu and fails the test, which is the point.
 use kerosene_rhi::wgpu;
 
-use kerosene_math::{Angles, Pose, Vec3};
-use kerosene_render::gpu::{CameraUniform, Display, GpuProbes, MapResources, Renderer};
+use kerosene_math::{Angles, Mat4, Pose, Vec3};
+use kerosene_render::gpu::{
+    CameraUniform, Display, GpuProbes, MapResources, ModelUniform, Renderer,
+};
 use kerosene_render::lights::{DynamicLight, LightFrame};
 use kerosene_render::{Camera, View};
 use kerosene_world::cubemaps::FACES;
@@ -293,7 +295,7 @@ fn a_lit_quad_draws_through_hdr_msaa_and_the_tonemap() {
 
     let dim = lit_quad(40, "missing/on/purpose");
     let bright = lit_quad(255, "missing/on/purpose");
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let vfs = kerosene_vfs::Vfs::new();
 
     let mut centres = Vec::new();
@@ -351,7 +353,7 @@ fn a_metal_floor_reflects_its_probe() {
     let mut vfs = kerosene_vfs::Vfs::new();
     vfs.add_directory(&dir, "test");
 
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let centre_with_probe = |renderer: &mut Renderer, brightness: f32| {
         let mut world = lit_quad(128, "test/chrome");
         let size = 4u32;
@@ -394,7 +396,7 @@ fn a_dynamic_light_lights_the_floor_and_a_roof_shadows_it() {
     };
     // A dim bake, so what the dynamic light adds is plain to see.
     let world = with_roof(10, "missing/on/purpose");
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let vfs = kerosene_vfs::Vfs::new();
     let resources = upload(&device, &queue, &renderer, &world, &vfs);
 
@@ -496,9 +498,9 @@ fn copies_of_a_model_draw_in_one_instanced_call() {
         return;
     };
     let content = CubeContent::new("instances");
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let frame = empty_frame(&device, &queue, &renderer, &content.1);
-    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").expect("loads");
+    let model = load_model(&device, &renderer.materials, &content.1, "test/cube").expect("loads");
 
     // Two cubes either side of the view's centre, a gap between them.
     let copies = [30.0, -30.0]
@@ -525,7 +527,6 @@ fn copies_of_a_model_draw_in_one_instanced_call() {
 
 #[test]
 fn a_bone_palette_moves_the_vertices_bound_to_it() {
-    use kerosene_math::Mat4;
     use kerosene_render::gpu::load_model;
 
     let Some((device, queue)) = device() else {
@@ -533,9 +534,9 @@ fn a_bone_palette_moves_the_vertices_bound_to_it() {
         return;
     };
     let content = CubeContent::new("skin");
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let frame = empty_frame(&device, &queue, &renderer, &content.1);
-    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    let model = load_model(&device, &renderer.materials, &content.1, "test/cube").unwrap();
     // More animated models than there is room for to begin with. The last has
     // bone 0 -- every vertex of the cube -- moved 30 along +Y.
     let mut palettes = vec![vec![Mat4::IDENTITY]; 99];
@@ -582,9 +583,9 @@ fn the_six_hundredth_model_is_drawn_where_it_is() {
         return;
     };
     let content = CubeContent::new("many-models");
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let frame = empty_frame(&device, &queue, &renderer, &content.1);
-    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    let model = load_model(&device, &renderer.materials, &content.1, "test/cube").unwrap();
     begin(&device, &queue, &mut renderer, &camera_above(120.0));
 
     let mut draw = |poses: &[Pose], slot: usize| {
@@ -623,8 +624,8 @@ fn what_is_held_is_drawn_over_a_wall_it_is_behind() {
         return;
     };
     let content = CubeContent::new("held");
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
-    let cube = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
+    let cube = load_model(&device, &renderer.materials, &content.1, "test/cube").unwrap();
     // A floor, and the cube underneath it.
     let world = lit_quad(0, "missing/on/purpose");
     let resources = upload(&device, &queue, &renderer, &world, &content.1);
@@ -675,12 +676,13 @@ fn a_glow_is_as_bright_as_its_material_says() {
         vec![60; 64],
     );
     std::fs::write(dir.join("grey.ktex"), grey.unwrap().to_bytes()).unwrap();
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     // In the dark, so that all there is to see is the glow.
     let mut glowing = |scale: &str| {
         let text =
             format!(r#"lit {{ "$basetexture" "test/grey" "$selfillummask" "test/grey" {scale} }}"#);
         std::fs::write(dir.join("glow.kmat"), text).unwrap();
+        renderer.materials.clear();
         let world = lit_quad(0, "test/glow");
         let resources = upload(&device, &queue, &renderer, &world, &content.1);
         begin(&device, &queue, &mut renderer, &camera_above(100.0));
@@ -723,7 +725,7 @@ fn the_sky_has_no_line_where_its_picture_wraps() {
     std::fs::write(dir.join("sky.ktex"), sky.unwrap().to_bytes()).unwrap();
     std::fs::write(dir.join("sky.kmat"), r#"sky { "$basetexture" "test/sky" }"#).unwrap();
 
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let mut world = lit_quad(0, "test/sky");
     world.materials[0].flags |= kerosene_world::surf::SKY;
     let resources = upload(&device, &queue, &renderer, &world, &content.1);
@@ -761,7 +763,7 @@ fn bloom_spreads_a_bright_floor_past_its_edge() {
         return;
     };
     let vfs = kerosene_vfs::Vfs::new();
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let world = lit_quad(255, "missing/on/purpose");
     let resources = upload(&device, &queue, &renderer, &world, &vfs);
     begin(&device, &queue, &mut renderer, &camera_above(100.0));
@@ -834,7 +836,7 @@ fn fog_hides_what_is_far_and_leaves_what_is_near() {
         .unwrap();
     }
 
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let mut ui = UiRenderer::new(&device, &queue);
     let camera = camera_above(100.0);
     begin(&device, &queue, &mut renderer, &camera);
@@ -890,7 +892,7 @@ fn fog_hides_what_is_far_and_leaves_what_is_near() {
     }
 
     let frame = empty_frame(&device, &queue, &renderer, &content.1);
-    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    let model = load_model(&device, &renderer.materials, &content.1, "test/cube").unwrap();
     check("a model", &mut |uniform| {
         renderer.update_camera(&queue, uniform);
         middle(&shoot(
@@ -975,7 +977,7 @@ fn an_alpha_tested_surface_is_cut_out_and_an_opaque_one_is_not() {
     let mut vfs = kerosene_vfs::Vfs::new();
     vfs.add_directory(&dir, "test");
 
-    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
     let mut centre = |material: &str| {
         let world = lit_quad(255, material);
         let resources = upload(&device, &queue, &renderer, &world, &vfs);
@@ -992,4 +994,73 @@ fn an_alpha_tested_surface_is_cut_out_and_an_opaque_one_is_not() {
         "cut out, so the black clear shows: {fence:?}"
     );
     assert!(brightness(wall) > 300, "drawn solid white: {wall:?}");
+}
+
+#[test]
+fn a_prefab_is_lit_like_a_prop_and_an_unlit_level_is_not() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
+    let vfs = kerosene_vfs::Vfs::new();
+    let mut centre = |prefab: bool, facing: f32| {
+        let mut world = lit_quad(0, "missing/on/purpose");
+        world.lightmaps.clear();
+        world.chunks[0].page = NO_PAGE;
+        world.vertices.iter_mut().for_each(|v| v.normal[2] = facing);
+        if !prefab {
+            world.cells.clusters.push(Default::default());
+        }
+        assert_eq!(world.is_prefab(), prefab);
+        let gpu = upload(&device, &queue, &renderer, &world, &vfs);
+        brightness(render_centre(&device, &queue, &mut renderer, &world, &gpu))
+    };
+    let (up, down) = (centre(true, 1.0), centre(true, -1.0));
+    assert!(up > down && down > 0, "lit from above: {up}, {down}");
+    let level = centre(false, 1.0);
+    assert_eq!(level, centre(false, -1.0), "at full brightness");
+    assert!(level > up);
+}
+
+#[test]
+fn what_is_just_behind_something_far_away_stays_behind_it() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
+    let vfs = kerosene_vfs::Vfs::new();
+    let [near, far] = [255, 0].map(|light| lit_quad(light, "missing/on/purpose"));
+    let gpu = [&near, &far].map(|w| upload(&device, &queue, &renderer, w, &vfs));
+    // A kilometre and a half up, through a telescope.
+    let camera = Camera {
+        fov: 1.0,
+        angles: Angles::new(90.0, 0.0, 0.0),
+        ..camera_above(60_000.0)
+    };
+    begin(&device, &queue, &mut renderer, &camera);
+    let behind = Pose::at(Vec3::new(0.0, 0.0, -1.0));
+    let stretched = ModelUniform::with_transform(
+        behind.to_mat4() * Mat4::from_scale(Vec3::new(40.0, 40.0, 1.0)),
+        NO_PROBE,
+    );
+    let near_one =
+        ModelUniform::with_transform(Mat4::from_scale(Vec3::new(40.0, 40.0, 1.0)), NO_PROBE);
+    renderer.update_model_uniforms(&device, &queue, &[near_one, stretched]);
+    // What is behind is drawn last, when only its depth can hide it.
+    let image = shoot(
+        &device,
+        &queue,
+        &renderer,
+        |_| {},
+        |pass| {
+            renderer.draw_world(pass, &near, &gpu[0], &gpu[0].chunks, 0);
+            renderer.draw_world(pass, &far, &gpu[1], &gpu[1].chunks, 1);
+        },
+    );
+    for (x, y) in [(8, 8), (20, 50), (32, 32), (55, 12)] {
+        let seen = brightness(pixel(&image, x, y));
+        assert!(seen > 100, "the far one shows through at {x}, {y}: {seen}");
+    }
 }

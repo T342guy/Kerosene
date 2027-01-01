@@ -12,7 +12,7 @@
 //! account -- so a wider monitor shows more at the sides rather than
 //! stretching what a 4:3 one shows.
 
-use kerosene_math::{Angles, Mat4, Plane, Vec3, Vec4};
+use kerosene_math::{Angles, Mat4, Plane, Pose, Vec3, Vec4};
 
 /// The aspect ratio a horizontal FOV is quoted at.
 ///
@@ -41,7 +41,8 @@ impl Default for Camera {
             // 3 inches: closer than a player's hull can ever bring a surface,
             // and far enough out to keep depth precision usable.
             near: 3.0,
-            far: 32_768.0,
+            // From any corner of the largest world there can be to any other.
+            far: 524_288.0,
         }
     }
 }
@@ -58,13 +59,19 @@ impl Camera {
         vertical_fov(self.fov, self.aspect)
     }
 
-    /// View-to-clip transform, with depth in `0..1` as wgpu expects.
+    /// View-to-clip transform, with depth 1 at the near plane and 0 at the
+    /// far one.
+    ///
+    /// The wrong way round on purpose. A float has most of its precision near
+    /// 0, and perspective puts most of the depth range right in front of the
+    /// eye: one cancels the other out, and two walls a hand's width apart can
+    /// be told apart from a kilometre away.
     pub fn projection_matrix(&self) -> Mat4 {
         kerosene_math::perspective(
             vertical_fov(self.fov, self.aspect),
             self.aspect,
-            self.near,
             self.far,
+            self.near,
         )
     }
 
@@ -131,10 +138,22 @@ impl Frustum {
                 make(r3 - r0), // right
                 make(r3 + r1), // bottom
                 make(r3 - r1), // top
-                make(r2),      // near (depth range starts at 0)
-                make(r3 - r2), // far
+                // The ends of the depth range: far and near for a camera,
+                // near and far for a light's shadow map.
+                make(r2),
+                make(r3 - r2),
             ],
         }
+    }
+
+    /// The same view, as seen from something at `pose`: for asking about
+    /// boxes that are in its own space.
+    pub fn seen_from(&self, pose: &Pose) -> Frustum {
+        let planes = self.planes.map(|plane| {
+            let normal = pose.direction_to_local(plane.normal);
+            Plane::new(normal, plane.dist - plane.normal.dot(pose.origin))
+        });
+        Frustum { planes }
     }
 
     /// Whether a box is at least partly inside.
@@ -162,6 +181,38 @@ impl Frustum {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_seen_from_something_is_the_same_view() {
+        let view = camera_at(Vec3::new(10.0, -20.0, 30.0), 25.0).frustum();
+        let pose = Pose::new(
+            Vec3::new(300.0, 90.0, -40.0),
+            Angles::new(20.0, 130.0, 45.0),
+        );
+        let theirs = view.seen_from(&pose);
+        let mut inside = 0;
+        for i in 0..512 {
+            let n = |shift: i32| ((i >> shift) & 7) as f32 * 150.0 - 525.0;
+            let local = Vec3::new(n(0), n(3), n(6));
+            let seen = theirs.contains_point(local);
+            assert_eq!(seen, view.contains_point(pose.to_world(local)), "{local}");
+            inside += usize::from(seen);
+        }
+        assert!((20..492).contains(&inside), "{inside} of them in view");
+    }
+
+    #[test]
+    fn depth_runs_from_one_at_the_eye_to_nothing_at_the_edge_of_the_world() {
+        let cam = camera_at(Vec3::ZERO, 0.0);
+        let depth = |x: f32| {
+            let clip = cam.view_projection() * Vec3::new(x, 0.0, 0.0).extend(1.0);
+            clip.z / clip.w
+        };
+        assert!((depth(cam.near) - 1.0).abs() < 1e-5);
+        assert!(depth(cam.far).abs() < 1e-5);
+        // Two surfaces an inch apart, two kilometres off.
+        assert!(depth(80_000.0) > depth(80_001.0));
+    }
 
     fn camera_at(position: Vec3, yaw: f32) -> Camera {
         Camera {

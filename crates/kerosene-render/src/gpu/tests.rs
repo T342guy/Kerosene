@@ -79,7 +79,7 @@ fn every_entry_point_the_pipelines_ask_for_exists() {
         .iter()
         .map(|e| e.name.as_str())
         .collect();
-    for wanted in ["vs_main", "fs_world", "fs_sky", "fs_unlit"] {
+    for wanted in ["vs_main", "fs_world", "fs_sky", "fs_unlit", "fs_loose"] {
         assert!(
             names.contains(&wanted),
             "missing entry point {wanted}; have {names:?}"

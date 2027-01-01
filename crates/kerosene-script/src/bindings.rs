@@ -47,6 +47,7 @@ pub fn register(engine: &mut Engine, shared: &Rc<RefCell<Shared>>) {
     register_entities(engine, shared);
     register_sound(engine, shared);
     register_world(engine, shared);
+    register_scenes(engine, shared);
     register_platform(engine, shared);
 }
 
@@ -232,6 +233,10 @@ fn register_entities(engine: &mut Engine, shared: &Rc<RefCell<Shared>>) {
                 origin,
             };
             e.queue(action);
+        })
+        .register_fn("set_persistent", |e: &mut Ent, on: bool| {
+            let entity = e.view.id;
+            e.queue(ScriptAction::SetPersistent { entity, on });
         })
         .register_fn("kill", |e: &mut Ent| {
             let action = ScriptAction::Kill { entity: e.view.id };
@@ -515,6 +520,53 @@ fn register_world(engine: &mut Engine, shared: &Rc<RefCell<Shared>>) {
     });
 
     register_random(engine, shared);
+}
+
+// ---- scenes ---------------------------------------------------------------
+
+fn register_scenes(engine: &mut Engine, shared: &Rc<RefCell<Shared>>) {
+    // `load_scene(scene)`: in place of this one, like the `map` command.
+    let sink = Rc::clone(shared);
+    engine.register_fn("load_scene", move |scene: &str| {
+        push(&sink, ScriptAction::LoadScene(scene.to_string()))
+    });
+
+    // `add_scene(scene, origin [, yaw])`: beside this one.
+    let sink = Rc::clone(shared);
+    let add = move |scene: &str, origin: Vec3, yaw: f64| {
+        let (scene, yaw) = (scene.to_string(), yaw as f32);
+        push(&sink, ScriptAction::AddScene { scene, origin, yaw })
+    };
+    let straight = add.clone();
+    engine.register_fn("add_scene", add);
+    engine.register_fn("add_scene", move |scene: &str, origin: Vec3| {
+        straight(scene, origin, 0.0)
+    });
+
+    // `spawn_prefab(scene, name, origin [, yaw])`: a copy, called `name`. What
+    // the scene calls `door` goes by `name-door`.
+    let sink = Rc::clone(shared);
+    let spawn = move |scene: &str, name: &str, origin: Vec3, yaw: f64| {
+        let action = ScriptAction::SpawnPrefab {
+            scene: scene.to_string(),
+            name: name.to_string(),
+            origin,
+            yaw: yaw as f32,
+        };
+        push(&sink, action)
+    };
+    let straight = spawn.clone();
+    engine.register_fn("spawn_prefab", spawn);
+    engine.register_fn(
+        "spawn_prefab",
+        move |scene: &str, name: &str, origin: Vec3| straight(scene, name, origin, 0.0),
+    );
+
+    // `remove_scene(name)`: the scene's own name, or what a copy is called.
+    let sink = Rc::clone(shared);
+    engine.register_fn("remove_scene", move |name: &str| {
+        push(&sink, ScriptAction::RemoveScene(name.to_string()))
+    });
 }
 
 // ---- chance ---------------------------------------------------------------

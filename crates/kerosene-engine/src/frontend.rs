@@ -74,40 +74,43 @@ impl Engine {
     /// start of the next frame.
     pub fn new_game(&mut self) {
         let map = self.new_game_map.clone();
-        self.request_map(&map);
+        // What was to stay was part of the game this one is instead of.
+        self.keep_nothing();
+        self.request_scene(&map);
     }
 
-    /// Leave the running map for nothing: no level, no entities, no sounds.
-    /// The main menu comes up by itself on the next UI frame. The game hears
-    /// of it through [`Game::map_unloading`](crate::Game::map_unloading).
-    pub fn unload_map(&mut self) {
-        if self.level.is_none() {
+    /// Leave the running scene for nothing: no geometry, no entities, no
+    /// sounds, whatever was set to stay. The main menu comes up by itself on
+    /// the next UI frame. The game hears
+    /// of it through [`Game::scene_unloading`](crate::Game::scene_unloading).
+    pub fn unload_scene(&mut self) {
+        if !self.has_scene() {
             return;
         }
         self.demo_level_leaving();
-        self.with_game_mut(|game, engine| game.map_unloading(engine));
-        self.level = None;
+        self.with_game_mut(|game, engine| game.scene_unloading(engine));
+        self.scenes.clear(|_| false);
+        self.nav = None;
         self.load_generation += 1;
         self.entities = kerosene_entity::EntityWorld::new(self.registry.clone());
         self.physics = crate::physics::PhysicsProps::new();
         self.animations = crate::animation::Animations::new();
-        self.previous_brush_poses.clear();
         self.view = Default::default();
         self.entity_voices.clear();
         self.held_prop_clear();
         self.pending_save = None;
         self.audio.stop_all();
         self.player = Default::default();
-        self.ui_map_loaded();
+        self.ui_scene_loaded();
         self.ui.system.hide(HUD_LAYER);
     }
 
     /// End the game, back to the main menu: what `game_end` and
     /// `disconnect` do.
     pub fn end_game(&mut self) {
-        self.pending_map = None;
+        self.pending_scene = None;
         self.pending_change = None;
-        self.unload_map();
+        self.unload_scene();
         self.ui_emit("game_ended", "");
     }
 
@@ -132,7 +135,7 @@ impl Engine {
     /// Before a load, once: put the loading screen up and say to wait a
     /// frame for it to be drawn. `true` when the load should wait.
     pub(crate) fn hold_for_loading_screen(&mut self) -> bool {
-        if !self.loading_screen || !self.has_pending_map() {
+        if !self.loading_screen || !self.has_pending_scene() {
             self.loading_shown = false;
             return false;
         }
@@ -143,7 +146,7 @@ impl Engine {
         if path.is_empty() || !self.vfs.exists(&path) {
             return false;
         }
-        let map = match (&self.pending_map, &self.pending_change) {
+        let map = match (&self.pending_scene, &self.pending_change) {
             (Some(map), _) => map.clone(),
             (None, Some(crate::save::PendingChange::Level { map, .. })) => map.clone(),
             (None, Some(crate::save::PendingChange::Load(save))) => save.clone(),
@@ -221,7 +224,7 @@ mod tests {
     fn no_map_is_the_main_menu_and_new_game_leaves_it() {
         let mut engine = Engine::new(&EngineConfig::default());
         frame(&mut engine);
-        assert!(!engine.has_level());
+        assert!(!engine.has_scene());
         assert!(
             engine.ui.system.is_visible(MENU_LAYER),
             "the main menu is up"
@@ -230,7 +233,7 @@ mod tests {
         engine.console.execute("newgame");
         frame(&mut engine);
         frame(&mut engine);
-        assert_eq!(engine.map_name(), Some(crate::base::FALLBACK_MAP));
+        assert_eq!(engine.scene_name(), Some(crate::base::FALLBACK_MAP));
         assert!(
             !engine.ui.system.is_visible(MENU_LAYER),
             "and gone with a map"
@@ -238,7 +241,7 @@ mod tests {
 
         engine.console.execute("disconnect");
         frame(&mut engine);
-        assert!(!engine.has_level());
+        assert!(!engine.has_scene());
         assert!(engine.entities.is_empty());
         assert!(engine.ui.system.is_visible(MENU_LAYER), "back again");
     }
@@ -254,12 +257,12 @@ mod tests {
         frame(&mut engine);
         frame(&mut engine);
         assert!(
-            !engine.has_level(),
+            !engine.has_scene(),
             "not yet: the loading screen is drawn first"
         );
         assert!(engine.ui.system.is_visible(super::LOADING_LAYER));
         frame(&mut engine);
-        assert!(engine.has_level());
+        assert!(engine.has_scene());
         assert!(!engine.ui.system.is_visible(super::LOADING_LAYER));
     }
 
@@ -269,7 +272,7 @@ mod tests {
         engine.console.execute("map no_such_map");
         frame(&mut engine);
         frame(&mut engine);
-        assert!(!engine.has_level());
+        assert!(!engine.has_scene());
         let message = engine.ui.store.get("error.message").map(|v| v.to_string());
         assert!(
             message
@@ -287,7 +290,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let config = EngineConfig::default().with_user_dir(Some(dir.clone()));
         let mut engine = Engine::new(&config);
-        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        engine.load_scene(crate::base::FALLBACK_MAP).unwrap();
         engine.save_game("first").unwrap();
         engine.save_game("second").unwrap();
 

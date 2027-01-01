@@ -146,9 +146,22 @@ fn light_is_baked_or_it_is_not() {
         },
         LightPage::default(),
     ];
-    for (page, lit) in [(0, true), (1, false), (NO_PAGE, false)] {
+    for (page, light) in [(0, Light::Baked), (1, Light::None), (NO_PAGE, Light::None)] {
         world.chunks[0].page = page;
-        assert_eq!(is_lit(&world, &world.chunks[0]), lit, "page {page}");
+        assert_eq!(light_of(&world, &world.chunks[0]), light, "page {page}");
+    }
+    // A prefab has none of its own, and takes what there is where it is put.
+    let mut prefab = world.clone();
+    prefab.cells = Default::default();
+    prefab.charts.clear();
+    for (flags, light) in [(0, Light::AsProp), (surf::NOLIGHT, Light::None)] {
+        prefab.materials = vec![Material {
+            name: "x".into(),
+            size: (1, 1),
+            reflectivity: [0.5; 3],
+            flags,
+        }];
+        assert_eq!(light_of(&prefab, &prefab.chunks[0]), light);
     }
     for (flags, sky) in [(0, false), (surf::SKY, true)] {
         world.materials = vec![Material {

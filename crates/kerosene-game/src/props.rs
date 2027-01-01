@@ -115,7 +115,7 @@ fn input_trigger(world: &mut EntityWorld, id: EntityId, _e: &InputEvent) -> bool
 
 /// Spawn one batch of physics props at the spawner's position.
 fn spawn_batch(world: &mut EntityWorld, id: EntityId) {
-    let Some(origin) = world.get(id).map(|e| e.origin) else {
+    let Some((origin, scene)) = world.get(id).map(|e| (e.origin, e.scene)) else {
         return;
     };
     let Some(spawner) = world.component::<Spawner>(id).cloned() else {
@@ -146,6 +146,8 @@ fn spawn_batch(world: &mut EntityWorld, id: EntityId) {
         if let Some(e) = world.get_mut(spawned) {
             // Slightly rotated so two cubes never settle into the same corner.
             e.angles = kerosene_math::Angles::new(0.0, (i as f32 * 37.0) % 360.0, 0.0);
+            // It goes when the scene it was made in goes.
+            e.scene = scene;
         }
         produced += 1;
     }

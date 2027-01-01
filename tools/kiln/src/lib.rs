@@ -297,7 +297,7 @@ pub fn build(settings: &Settings) -> Result<Report> {
             &[ext::MATERIAL, ext::MATERIAL_COMPILED, ext::TEXTURE],
         );
         for map in &maps {
-            if !settings.force && map_is_current(map, settings.fast, materials) {
+            if !settings.force && map_is_current(&settings.content, map, settings.fast, materials) {
                 report.maps_skipped += 1;
                 continue;
             }
@@ -402,18 +402,32 @@ pub fn is_current(source: &Path, output: &Path) -> bool {
     source.exists() && kerosene_vfs::up_to_date(output, &[source])
 }
 
-/// The file beside a compiled map that says how thoroughly it was built:
-/// `full`, or `fast` for one whose visibility and lighting were skimped.
+/// The file beside a compiled map that says how it was built: see
+/// [`stamp_text`].
 fn build_stamp(map: &Path) -> PathBuf {
     map.with_extension("kbuild")
 }
 
+/// How thoroughly a map was built, `full`, or `fast` for one whose visibility
+/// and lighting were skimped, and for which version of the engine's format: an
+/// engine that has moved on cannot read what was built before it did.
+fn stamp_text(fast: bool) -> String {
+    let how = if fast { "fast" } else { "full" };
+    format!("{how} {}\n", kerosene_world::FORMAT)
+}
+
 /// Whether a map's compiled form is newer than its source and was built at
 /// least as thoroughly as this build wants: a fast build is current for
-/// another fast build, never for a full one.
-fn map_is_current(map: &Path, fast: bool, materials: Option<SystemTime>) -> bool {
+/// another fast build, never for a full one. The prefabs baked into it are
+/// part of its source.
+fn map_is_current(content: &Path, map: &Path, fast: bool, materials: Option<SystemTime>) -> bool {
     let compiled = map.with_extension(ext::SCENE_COMPILED);
-    if !is_current(map, &compiled) || !is_current(map, &build_stamp(map)) {
+    let stamp = build_stamp(map);
+    let sources = cleave::prefabs::sources(map, &content.join("maps"));
+    if !sources
+        .iter()
+        .all(|source| is_current(source, &compiled) && is_current(source, &stamp))
+    {
         return false;
     }
     let stamped = build_stamp(map).metadata().and_then(|m| m.modified()).ok();
@@ -423,11 +437,7 @@ fn map_is_current(map: &Path, fast: bool, materials: Option<SystemTime>) -> bool
         return false;
     }
     let stamp = std::fs::read_to_string(build_stamp(map)).unwrap_or_default();
-    match stamp.trim() {
-        "full" => true,
-        "fast" => fast,
-        _ => false,
-    }
+    stamp == stamp_text(false) || (fast && stamp == stamp_text(true))
 }
 
 /// Whether an archive holds exactly what packing would put in it now, and is
@@ -585,8 +595,7 @@ fn build_map(settings: &Settings, map: &Path) -> Result<()> {
     // Written last, so a build that stopped part way leaves no stamp and is
     // done again next time.
     if !settings.dry_run {
-        let how = if settings.fast { "fast" } else { "full" };
-        std::fs::write(&stamp, format!("{how}\n"))
+        std::fs::write(&stamp, stamp_text(settings.fast))
             .with_context(|| format!("writing {}", stamp.display()))?;
     }
     Ok(())

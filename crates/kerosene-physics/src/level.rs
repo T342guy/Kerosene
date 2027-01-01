@@ -13,18 +13,22 @@ use kerosene_world::{Model, World, contents, triangle_flags};
 use std::collections::BTreeMap;
 
 impl PhysicsWorld {
-    /// Add one section of the world: everything solid that belongs to no
-    /// entity and is not a player or monster clip volume. Returns the bodies,
-    /// for [`PhysicsWorld::destroy_body`] when the section unloads.
-    pub fn add_world_section(&mut self, world: &World, section: usize) -> Vec<Body> {
+    /// Add one section of a scene placed at `origin` and `angles`: everything
+    /// solid that belongs to no entity and is not a player or monster clip
+    /// volume. Returns the bodies, for [`PhysicsWorld::destroy_body`] when the
+    /// section unloads.
+    pub fn add_section(
+        &mut self,
+        world: &World,
+        section: usize,
+        origin: Vec3,
+        angles: Angles,
+    ) -> Vec<Body> {
         match world.models.first() {
-            Some(model) => self.add_solids(
-                world,
-                model,
-                Some(section as u32),
-                Vec3::ZERO,
-                Quat::IDENTITY,
-            ),
+            Some(m) => {
+                let rotation = Quat::from_mat3(&angles.to_mat3());
+                self.add_solids(world, m, Some(section as u32), origin, rotation)
+            }
             None => Vec::new(),
         }
     }
@@ -150,7 +154,7 @@ mod tests {
                 (vec![w.collision.add_box(b, 0, what)], Vec::new())
             });
             let mut physics = PhysicsWorld::new();
-            let bodies = physics.add_world_section(&world, 0);
+            let bodies = physics.add_section(&world, 0, Vec3::ZERO, Angles::ZERO);
             assert_eq!(bodies.len(), usize::from(lands), "{what}");
             let z = drop_from(&mut physics, Vec3::new(0.0, 0.0, 40.0)).z;
             assert_eq!((z - 8.0).abs() < 1.0, lands, "{what}: {z}");
@@ -176,7 +180,12 @@ mod tests {
             (Vec::new(), mesh.collect())
         });
         let mut physics = PhysicsWorld::new();
-        assert_eq!(physics.add_world_section(&world, 0).len(), 1);
+        assert_eq!(
+            physics
+                .add_section(&world, 0, Vec3::ZERO, Angles::ZERO)
+                .len(),
+            1
+        );
         let rest = drop_from(&mut physics, Vec3::new(20.0, 0.0, 80.0));
         assert!(
             rest.x.abs() < 4.0 && rest.z > 5.0 && rest.z < 16.0,

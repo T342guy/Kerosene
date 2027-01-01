@@ -26,6 +26,7 @@
 //! | `point_message` | Prints to the console |
 //! | `logic_script` | Runs a script function |
 //! | `ambient_generic` | A sound placed in the world |
+//! | `instance` | Another scene, placed in this one. See [`scenes`] |
 //! | `logic_ui` | Sends the game UI events and values |
 //! | `point_worldpanel` | A UI layout on a surface in the level |
 //! | `infodecal` | A decal placed by the mapper |
@@ -48,6 +49,7 @@ pub mod lights;
 pub mod logic;
 pub mod platform;
 pub mod props;
+pub mod scenes;
 pub mod schema;
 pub mod scripted;
 pub mod sound;
@@ -97,10 +99,13 @@ pub fn register(registry: &mut ClassRegistry) {
     ui::register(registry);
     platform::register(registry);
     gameplay::register(registry);
+    scenes::register(registry);
 
     // Inputs every entity understands, as Source makes them.
     registry.register_common_input("Kill", input_kill);
     registry.register_common_input("AddOutput", input_add_output);
+    registry.register_common_input("SetParent", input_set_parent);
+    registry.register_common_input("ClearParent", |w, id, _| w.set_parent(id, None));
     registry.register_common_input("FireUser1", |w, id, _| fire_user(w, id, 1));
     registry.register_common_input("FireUser2", |w, id, _| fire_user(w, id, 2));
     registry.register_common_input("FireUser3", |w, id, _| fire_user(w, id, 3));
@@ -123,6 +128,22 @@ pub fn registry() -> Arc<ClassRegistry> {
 fn input_kill(world: &mut EntityWorld, id: EntityId, _e: &kerosene_entity::io::InputEvent) -> bool {
     world.remove(id);
     true
+}
+
+/// `SetParent` hangs an entity from another, by name or `!activator`. It stays
+/// where it is, and from then on moves with it.
+fn input_set_parent(
+    world: &mut EntityWorld,
+    id: EntityId,
+    event: &kerosene_entity::io::InputEvent,
+) -> bool {
+    let target = kerosene_entity::Target::parse(event.parameter.trim());
+    let found = world.resolve(&target, event.activator, event.caller);
+    let Some(&parent) = found.first() else {
+        log::warn!("SetParent: there is no `{}`", event.parameter);
+        return false;
+    };
+    world.set_parent(id, Some(parent))
 }
 
 /// `AddOutput` rewires an entity at runtime: `"OnTrigger target,Input,,0,-1"`.

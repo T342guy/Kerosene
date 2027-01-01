@@ -499,7 +499,7 @@ pub fn run_demo(config: EngineConfig, game: Box<dyn Game>, name: &str) -> Result
     }
     kerror::install_signal_handlers();
     while engine.playing_demo() && !engine.should_quit && !kerror::poll_shutdown() {
-        engine.load_pending_map();
+        engine.load_pending_scene();
         engine.tick(engine.tick_interval(), &InputState::default());
         engine.platform_frame(engine.tick_interval());
         headless_console(&mut engine);
@@ -533,8 +533,8 @@ pub fn run_headless(config: EngineConfig, game: Box<dyn Game>, ticks: u64) -> Re
 
     // The configured map is already pending inside the engine; taking it
     // here rather than loading it again keeps one load, and one error.
-    if let Some(map) = engine.take_pending_map() {
-        engine.load_map(&map)?;
+    if let Some(map) = engine.take_pending_scene() {
+        engine.load_scene(&map)?;
     }
 
     let interval = engine.tick_interval();
@@ -554,7 +554,7 @@ pub fn run_headless(config: EngineConfig, game: Box<dyn Game>, ticks: u64) -> Re
         headless_console(&mut engine);
         // `map` from a script or a startup command lands here, since there
         // is no `frame` to pick it up.
-        engine.load_pending_map();
+        engine.load_pending_scene();
         if engine.should_quit || kerror::poll_shutdown() {
             break;
         }
@@ -569,12 +569,12 @@ pub fn run_headless(config: EngineConfig, game: Box<dyn Game>, ticks: u64) -> Re
         "  {} ticks ({simulated:.1}s simulated in {elapsed:.2}s real)",
         engine.tick_count
     );
-    if let Some(level) = &engine.level {
+    for scene in engine.scenes() {
         println!(
-            "  map: {} ({} surfaces, {} cells)",
-            level.name,
-            level.world.chunks.len(),
-            level.world.cells.clusters.len()
+            "  scene: {} ({} surfaces, {} cells)",
+            scene.name,
+            scene.world.chunks.len(),
+            scene.world.cells.clusters.len()
         );
     }
     println!("  entities: {}", engine.entities.len());

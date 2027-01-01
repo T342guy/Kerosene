@@ -26,6 +26,10 @@ kerosene-world.workspace = true
 kerosene-kv.workspace = true
 kerosene-vfs.workspace = true
 kerosene-asset.workspace = true
+# What the game's classes call their keys: the ones that hold names have to
+# follow the names when a prefab is copied.
+kerosene-entity.workspace = true
+kerosene-game.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true

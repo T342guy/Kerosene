@@ -132,10 +132,10 @@ wins.
 ### The game seam
 
 The engine has no game of its own. `kerosene-engine` defines a `Game` trait
--- `classes`, `schema`, `setup`, `map_loaded`, `player_spawned`,
+-- `classes`, `schema`, `setup`, `scene_loaded`, `player_spawned`,
 `pre_tick`, `tick`, `frame`, `entity_request`, `console_request`,
 `wants_ui`, `ui`, `ui_event`, `save`, `load`, `can_save`,
-`player_damaged`, `player_died`, `platform_event`, `map_unloading` and
+`player_damaged`, `player_died`, `platform_event`, `scene_unloading` and
 `shutdown`, every one with a default -- and runs whatever
 implements it, with `&mut Engine` in every hook. `kerosene-game` is the stock implementation's
 classes and knows nothing of the engine; the engine tests against it as a
@@ -146,7 +146,7 @@ to the player, the everywhere flag on a sound -- is now an engine convention
 (`kerosene_engine::triggers`, `audio::SF_EVERYWHERE`) that any game's classes
 get by following the field names. The game is held outside the engine while
 a hook runs, which is what lets a hook take `&mut Engine`; the cost is that a
-hook cannot cause another hook, so a game changes maps with `request_map`.
+hook cannot cause another hook, so a game changes maps with `request_scene`.
 
 `kerosene-config` is not on the diagram because it sits to the side of all of
 it: a small crate on top of `kerosene-kv` that reads `engine.kcfg`,

@@ -215,6 +215,12 @@ impl AudioSystem {
         self.tracked.clear();
     }
 
+    /// Stop everything but these.
+    pub fn stop_all_but(&mut self, kept: &[SoundHandle]) {
+        self.with_mixer(|mixer| mixer.stop_all_but(kept));
+        self.tracked.retain(|v| kept.contains(&v.handle));
+    }
+
     pub fn stop(&mut self, handle: SoundHandle) {
         self.with_mixer(|mixer| mixer.stop(handle));
         self.tracked.retain(|v| v.handle != handle);
@@ -237,11 +243,12 @@ impl AudioSystem {
         handle
     }
 
-    /// Move a positioned voice.
+    /// Move a voice that has a place. One that is heard everywhere is left
+    /// as it is.
     pub fn move_voice(&mut self, handle: SoundHandle, position: Vec3) {
-        self.with_mixer(|mixer| mixer.set_position(handle, position));
         if let Some(v) = self.tracked.iter_mut().find(|v| v.handle == handle) {
             v.position = position;
+            self.with_mixer(|mixer| mixer.set_position(handle, position));
         }
     }
 

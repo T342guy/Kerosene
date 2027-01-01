@@ -12,19 +12,20 @@
 //! states rather than dragging simulation along with it.
 
 use crate::acoustics;
-use crate::collision::{LevelCollision, PlayerCollision};
+use crate::collision::PlayerCollision;
 use crate::game::Game;
 use crate::input::InputState;
 use crate::physics::PhysicsProps;
+use crate::scenes::Scenes;
 use kerosene_audio::ReverbParams;
 use kerosene_console::{ConVarFlags, Console, requests};
-use kerosene_entity::{ClassRegistry, EntityId, EntityWorld, SpawnError, Value};
+use kerosene_entity::{ClassRegistry, EntityId, EntityWorld, Value};
 use kerosene_math::{Aabb, Angles, Pose, Quat, Vec3};
 use kerosene_physics::{MoveInput, MoveParams, MoveResult, MoveState, ParkourParams};
 use kerosene_script::rhai;
 use kerosene_vfs::{Vfs, VfsError};
 use kerosene_world::{World, contents};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,26 +42,6 @@ pub use config::{EngineConfig, explain_missing_map};
 /// Server tick rate. 64 is Source's modern default: fine enough that
 /// movement feels continuous, coarse enough to be affordable.
 pub const DEFAULT_TICKRATE: f32 = 64.0;
-
-/// A loaded level.
-pub struct Level {
-    pub name: String,
-    /// The compiled level. Shared, so that the host can draw from it while the
-    /// engine runs.
-    pub world: Arc<World>,
-    /// Which streamed sections are resident. See [`crate::streaming`].
-    pub streaming: crate::streaming::Streaming,
-    /// What the sky is tinted, from the map's `light_environment`.
-    ///
-    /// Kept on the level rather than read per frame: it cannot change while a
-    /// map is loaded, and the entity that names it is inert at runtime, so
-    /// this is the only moment anything asks.
-    pub sky_color: Vec3,
-    /// The map's fog, from its `worldspawn`, or `None` for clear air.
-    pub fog: Option<kerosene_render::Fog>,
-    /// Where characters may walk. See [`Engine::nav`].
-    pub nav: Option<crate::nav::Nav>,
-}
 
 /// Whether a classname is a trigger volume's, case-insensitively.
 ///
@@ -85,7 +66,18 @@ pub struct Engine {
     /// Compiled resources read through `vfs`, cached by path. Emptied of
     /// whatever nothing holds on every map load.
     pub(crate) resources: kerosene_resource::Resources,
-    pub(crate) level: Option<Level>,
+    /// The scene the game is in, and those that were added to it.
+    pub(crate) scenes: Scenes,
+    /// What the sky is tinted, from the scene's `light_environment`.
+    ///
+    /// Kept rather than read per frame: it cannot change while a scene is
+    /// loaded, and the entity that names it is inert at runtime, so the load
+    /// is the only moment anything asks.
+    pub(crate) sky_color: Vec3,
+    /// The scene's fog, from its `worldspawn`, or `None` for clear air.
+    pub(crate) fog: Option<kerosene_render::Fog>,
+    /// Where characters may walk. See [`Engine::nav`].
+    pub(crate) nav: Option<crate::nav::Nav>,
     pub entities: EntityWorld,
     /// The classes every entity world is built with: the game's, asked for
     /// once, so a map load never needs the game object itself.
@@ -107,15 +99,8 @@ pub struct Engine {
     impact_take: u8,
     /// Accumulated real time not yet simulated.
     accumulator: f32,
-    /// Each moving brush model's pose as of the end of the previous tick, by
-    /// model index, so rendering can interpolate a door or rotating
-    /// brush's motion instead of snapping it to a new pose every tick.
-    pub(crate) previous_brush_poses: HashMap<usize, (Vec3, Angles)>,
-    /// Where each [`ModelRole::Drawn`](kerosene_entity::ModelRole::Drawn)
-    /// entity was when the last tick began.
-    previous_drawn_poses: HashMap<EntityId, (Vec3, Angles)>,
-    /// Bumped by every successful `load_map`, so a host can tell "the same
-    /// map, loaded again" from "nothing happened" -- a name cannot.
+    /// Bumped by every successful `load_scene`, so a host can tell "the same
+    /// scene, loaded again" from "nothing happened" -- a name cannot.
     pub(crate) load_generation: u64,
     /// Whether this engine was asked to open an audio device, so that
     /// `snd_restart` reopens what was opened and not a device a headless
@@ -125,7 +110,7 @@ pub struct Engine {
     pub(crate) time: f32,
     pub(crate) tick_count: u64,
     /// Set when the console asks for a different map.
-    pub(crate) pending_map: Option<String>,
+    pub(crate) pending_scene: Option<String>,
     /// A saved game to load, or a level change to make, at the start of the
     /// next frame. See [`crate::save`].
     pub(crate) pending_change: Option<crate::save::PendingChange>,
@@ -333,6 +318,7 @@ impl Engine {
         crate::ui::register(&mut console);
         crate::platform::register(&mut console);
         crate::save::register(&mut console);
+        crate::scenes::register(&mut console);
         crate::demo::register(&mut console);
         crate::demo::mark_local(&mut console);
         // Who is running, for `version`: read-only in all but name, since
@@ -398,7 +384,10 @@ impl Engine {
             },
             vfs,
             resources: kerosene_resource::Resources::new(),
-            level: None,
+            scenes: Scenes::default(),
+            sky_color: Vec3::ONE,
+            fog: None,
+            nav: None,
             entities,
             registry,
             game: None,
@@ -409,13 +398,11 @@ impl Engine {
             knocked: BTreeMap::new(),
             impact_take: 0,
             accumulator: 0.0,
-            previous_brush_poses: HashMap::new(),
-            previous_drawn_poses: HashMap::new(),
             load_generation: 0,
             wants_audio: config.audio,
             time: 0.0,
             tick_count: 0,
-            pending_map: config.map.clone(),
+            pending_scene: config.map.clone(),
             pending_change: None,
             should_quit: false,
             paused_by_command: false,
@@ -544,7 +531,7 @@ impl Engine {
         }
         self.console.run_buffered();
         if !self.hold_for_loading_screen() {
-            self.load_pending_map();
+            self.load_pending_scene();
         }
         self.watch_map(real_dt);
 
@@ -621,27 +608,20 @@ impl Engine {
         self.should_quit
     }
 
-    /// Whether a map is loaded.
-    pub fn has_level(&self) -> bool {
-        self.level.is_some()
+    /// Whether a scene is loaded for the game to be in.
+    pub fn has_scene(&self) -> bool {
+        self.scenes.main().is_some()
     }
 
-    /// The loaded map's name.
-    pub fn map_name(&self) -> Option<&str> {
-        self.level.as_ref().map(|l| l.name.as_str())
+    /// The name of the scene the game is in.
+    pub fn scene_name(&self) -> Option<&str> {
+        self.scenes.main().map(|s| s.name.as_str())
     }
 
     /// The content the engine reads from: loose directories, archives and
     /// the base content, as one tree.
     pub fn vfs(&self) -> &Arc<Vfs> {
         &self.vfs
-    }
-
-    /// The loaded map, compiled world and all. Outside the SemVer promise: see
-    /// `kerosene::internals`.
-    #[doc(hidden)]
-    pub fn level(&self) -> Option<&Level> {
-        self.level.as_ref()
     }
 
     /// The rigid-body props. Outside the SemVer promise.
@@ -697,7 +677,7 @@ impl Engine {
     /// the ticks stop. Nothing is paused without a level, since there is
     /// nothing to stop.
     pub fn is_paused(&self) -> bool {
-        if self.level.is_none() {
+        if !self.has_scene() {
             return false;
         }
         if self.paused_by_command {
@@ -752,7 +732,7 @@ impl Engine {
     }
 }
 
-/// Where a map's `.kscene_c` should be, given its name.
+/// Where a scene's `.kscene_c` should be, given its name.
 pub fn map_path(name: &str) -> String {
     format!("maps/{name}.kscene_c")
 }
@@ -803,7 +783,7 @@ mod tests {
     #[test]
     fn a_drawn_model_is_seen_moving_and_is_not_there() {
         let mut engine = Engine::with_game(&EngineConfig::default(), Box::new(Ghosts));
-        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        engine.load_scene(crate::base::FALLBACK_MAP).unwrap();
         let idle = InputState::default();
         engine.tick(1.0 / 64.0, &idle);
         // Right where the player is about to walk.
@@ -898,70 +878,59 @@ mod tests {
         assert!(said.contains("(nothing mounted)"), "{said}");
     }
 
-    #[test]
-    fn interpolated_brush_poses_land_exactly_on_the_endpoints() {
-        // Renderers rely on alpha=0/1 being exact: a frame drawn right on a
-        // tick boundary must show the real pose, not something a hair off it
-        // from floating-point slop in the blend.
+    /// An engine with something in it that is halfway through going from one
+    /// pose to another, and where it is drawn at `alpha`.
+    fn between(before: Pose, now: Pose) -> impl Fn(f32) -> Pose {
         let mut engine = Engine::new(&EngineConfig::default());
         let id = engine.entities.spawn("door");
-        let previous = Vec3::new(0.0, 0.0, 0.0);
-        let current = Vec3::new(0.0, 0.0, 128.0);
-        if let Some(e) = engine.entities.get_mut(id) {
-            e.brush_model = Some(1);
-            e.origin = current;
-            e.angles = Angles::new(0.0, 90.0, 0.0);
+        let put = |engine: &mut Engine, pose: Pose| {
+            let e = engine.entities.get_mut(id).unwrap();
+            e.scene_model = Some(1);
+            (e.origin, e.angles) = (pose.origin, pose.angles);
+        };
+        put(&mut engine, before);
+        engine.entities.begin_tick();
+        put(&mut engine, now);
+        move |alpha| {
+            let drawn = engine.drawn_geometry(alpha);
+            assert_eq!(drawn.len(), 1);
+            assert_eq!(drawn[0].1, 1);
+            drawn[0].2
         }
-        engine
-            .previous_brush_poses
-            .insert(1, (previous, Angles::ZERO));
-
-        let at_start = engine.interpolated_brush_model_poses(0.0);
-        let at_end = engine.interpolated_brush_model_poses(1.0);
-        let (_, start_pose) = at_start.iter().find(|(m, _)| *m == 1).unwrap();
-        let (_, end_pose) = at_end.iter().find(|(m, _)| *m == 1).unwrap();
-
-        assert_eq!(start_pose.origin, previous);
-        assert_eq!(start_pose.angles, Angles::ZERO);
-        assert_eq!(end_pose.origin, current);
-        assert_eq!(end_pose.angles, Angles::new(0.0, 90.0, 0.0));
     }
 
     #[test]
-    fn interpolated_brush_poses_blend_at_the_midpoint() {
-        let mut engine = Engine::new(&EngineConfig::default());
-        let id = engine.entities.spawn("door");
-        if let Some(e) = engine.entities.get_mut(id) {
-            e.brush_model = Some(1);
-            e.origin = Vec3::new(0.0, 0.0, 128.0);
-            e.angles = Angles::new(0.0, 90.0, 0.0);
-        }
-        engine
-            .previous_brush_poses
-            .insert(1, (Vec3::ZERO, Angles::ZERO));
-
-        let mid = engine.interpolated_brush_model_poses(0.5);
-        let (_, pose) = mid.iter().find(|(m, _)| *m == 1).unwrap();
-        assert!((pose.origin.z - 64.0).abs() < 1e-4, "{pose:?}");
-        assert!((angle_diff(pose.angles.yaw, 45.0)).abs() < 0.01, "{pose:?}");
+    fn what_moves_is_drawn_exactly_where_it_is_at_either_end_of_a_tick() {
+        // A frame drawn right on a tick boundary must show the real pose, not
+        // something a hair off it from floating-point slop in the blend.
+        let before = Pose::new(Vec3::ZERO, Angles::ZERO);
+        let now = Pose::new(Vec3::new(0.0, 0.0, 100.0), Angles::new(0.0, 90.0, 0.0));
+        let at = between(before, now);
+        assert_eq!(at(0.0), before);
+        assert_eq!(at(1.0), now);
+        let mid = at(0.5);
+        assert!((mid.origin.z - 50.0).abs() < 1e-4, "{mid:?}");
+        assert!((angle_diff(mid.angles.yaw, 45.0)).abs() < 0.01, "{mid:?}");
     }
 
     #[test]
-    fn a_brush_model_with_no_recorded_history_is_not_interpolated() {
-        // A model that appeared this tick (or before `Engine` ever tracked
-        // it) has nothing to blend from; it should render at its current
-        // pose rather than at some default like the world origin.
+    fn what_was_put_somewhere_else_is_not_seen_on_the_way() {
+        let now = Pose::at(Vec3::new(900.0, 0.0, 0.0));
+        let at = between(Pose::IDENTITY, now);
+        assert_eq!(at(0.5), now);
+    }
+
+    #[test]
+    fn what_has_only_just_appeared_is_drawn_where_it_is() {
+        // There is nothing to blend from, and it is not at the origin.
         let mut engine = Engine::new(&EngineConfig::default());
         let id = engine.entities.spawn("door");
         let current = Vec3::new(12.0, -4.0, 8.0);
         if let Some(e) = engine.entities.get_mut(id) {
-            e.brush_model = Some(1);
+            e.scene_model = Some(1);
             e.origin = current;
         }
-
-        let poses = engine.interpolated_brush_model_poses(0.5);
-        let (_, pose) = poses.iter().find(|(m, _)| *m == 1).unwrap();
-        assert_eq!(pose.origin, current);
+        assert_eq!(engine.drawn_geometry(0.5)[0].2.origin, current);
     }
 
     #[test]

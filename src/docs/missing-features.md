@@ -550,7 +550,7 @@ The game API:
   leaving the player dead until `Engine::respawn_player`. Maximum health is
   the game's to set.
 - ~~**Missing lifecycle hooks.**~~ `frame` (every frame, paused or not),
-  `player_spawned`, `can_save`, `map_unloading` and `shutdown`.
+  `player_spawned`, `can_save`, `scene_unloading` and `shutdown`.
 - ~~**No debug drawing for a game.**~~ `debug_line`, `debug_box` and
   `debug_point`, for a number of seconds, under `r_debugdraw`. Still no text
   in the world.

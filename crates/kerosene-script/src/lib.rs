@@ -182,6 +182,37 @@ pub enum ScriptAction {
         /// Width and height, in units.
         size: f32,
     },
+    /// Load another scene in place of the one the game is in.
+    LoadScene(String),
+    /// Bring in another scene beside the one the game is in.
+    AddScene {
+        /// The scene, `areas/harbour`.
+        scene: String,
+        /// Where its origin goes.
+        origin: Vec3,
+        /// Which way it is turned, in degrees.
+        yaw: f32,
+    },
+    /// Put down a copy of a scene, with names of its own.
+    SpawnPrefab {
+        /// The scene, `prefabs/gate`.
+        scene: String,
+        /// What to call the copy; empty to have one made up.
+        name: String,
+        /// Where its origin goes.
+        origin: Vec3,
+        /// Which way it is turned, in degrees.
+        yaw: f32,
+    },
+    /// Take away scenes that were added, and copies.
+    RemoveScene(String),
+    /// Keep an entity when another scene is loaded, or stop keeping it.
+    SetPersistent {
+        /// Which, by [`EntityView::id`].
+        entity: u64,
+        /// Whether to keep it.
+        on: bool,
+    },
     /// Something for the store: an achievement, a stat, a score. Made by
     /// the `platform` (or `steam`) object.
     Platform(kerosene_platform::PlatformAction),

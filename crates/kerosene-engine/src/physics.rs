@@ -7,17 +7,18 @@
 //! Box3D (through `PhysicsWorld`) simulates them in native Kerosene units,
 //! so there is no coordinate conversion anywhere in this file.
 //!
-//! The level's own solids become static bodies so props have something to land
-//! on. Each `prop_physics` entity gets one dynamic body, the convex
+//! What is solid in a scene becomes static bodies so props have something to
+//! land on. Each `prop_physics` entity gets one dynamic body, the convex
 //! hull of its model, and every tick the body's pose is written back to the
 //! entity so the renderer draws the prop exactly where the simulation put it.
 //! To the player's own movement, and to a bullet, it is that same hull.
 
-use kerosene_entity::{EntityId, EntityWorld, ModelRole};
-use kerosene_math::{Aabb, Angles, Quat, Vec3};
+use crate::scenes::{Scene, Scenes};
+use kerosene_entity::{Entity, EntityId, EntityWorld, ModelRole, SceneId};
+use kerosene_math::{Aabb, Angles, Pose, Quat, Vec3};
 use kerosene_physics::rigid::{Body, BodyMaterial, Hull, PhysicsWorld};
 use kerosene_vfs::Vfs;
-use kerosene_world::{Sweep, World};
+use kerosene_world::Sweep;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -71,6 +72,12 @@ impl Shape {
             hull,
             material: largest.map_or_else(String::new, |i| model.mesh_material(i).to_string()),
         }
+    }
+
+    /// Where its body goes, for an entity at this pose.
+    fn at(&self, pose: Pose) -> (Vec3, Quat) {
+        let rotation = Quat::from_mat3(&pose.rotation());
+        (pose.origin + rotation * self.center, rotation)
     }
 
     /// Its corners, for a body at this pose.
@@ -128,14 +135,33 @@ pub struct Impact {
     pub speed: f32,
 }
 
-/// One solid brush entity (a door, a pane of glass, a rotating brush) as a set
-/// of static bodies that follow the entity's pose.
+/// One solid entity made of geometry (a door, a pane of glass, a fan) as a set
+/// of static bodies that follow it. None of them, if nothing of it is solid to
+/// a prop.
 struct Mover {
-    /// Whose bodies these are: they go when it does.
-    entity: EntityId,
     bodies: Vec<Body>,
     /// Where the bodies were last put, so one standing still is left alone.
-    placed: (Vec3, Angles),
+    placed: Pose,
+}
+
+/// A prop that does not move of itself: a static one, an animated one, or a
+/// physics prop that hangs from something.
+struct Still {
+    body: Body,
+    shape: Arc<Shape>,
+    placed: Pose,
+    /// And the same again for the player to walk into.
+    solid: Solid,
+}
+
+/// What is solid in a scene, less the entities in it.
+struct SceneBodies {
+    placed: Pose,
+    /// The bodies of each section, for those that are resident.
+    sections: Vec<Option<Vec<Body>>>,
+    /// The revision of the scene's [`Streaming`](crate::streaming::Streaming)
+    /// that they go by.
+    revision: Option<u64>,
 }
 
 /// The rigid-body simulation and the entities it drives.
@@ -147,25 +173,15 @@ struct Mover {
 pub struct PhysicsProps {
     pub rigid: PhysicsWorld,
     props: BTreeMap<EntityId, PropBody>,
-    /// `prop_static`s: a body each, and the same again for the player to walk
-    /// into.
-    statics: BTreeMap<EntityId, (Body, Solid)>,
-    /// Solid brush entities, by model index.
-    movers: BTreeMap<usize, Mover>,
-    /// Static world body count, for reporting.
-    static_bodies: usize,
-    /// The static bodies of each streamed section, present while the
-    /// section is resident. Section 0 is the world and is always here.
-    section_bodies: Vec<Vec<Body>>,
+    still: BTreeMap<EntityId, Still>,
+    /// Entities made of geometry.
+    movers: BTreeMap<EntityId, Mover>,
+    scenes: BTreeMap<SceneId, SceneBodies>,
     /// The player, as the simulation sees them.
     player: Option<PlayerBody>,
     /// Each model's shape, by name, or `None` for one that would not load: a
     /// prop with a missing `.kmdl` is warned about once and not every tick.
     shapes: BTreeMap<String, Option<Arc<Shape>>>,
-    /// Each prop's pose as of the *previous* tick, so the renderer can
-    /// interpolate between it and the pose this tick just produced instead
-    /// of snapping a tumbling crate to a new spot every 1/64s.
-    previous: BTreeMap<EntityId, (Vec3, Angles)>,
 }
 
 /// The player's presence in the rigid world.
@@ -187,95 +203,113 @@ impl PhysicsProps {
         PhysicsProps {
             rigid: PhysicsWorld::new(),
             props: BTreeMap::new(),
-            statics: BTreeMap::new(),
+            still: BTreeMap::new(),
             movers: BTreeMap::new(),
-            static_bodies: 0,
-            section_bodies: Vec::new(),
+            scenes: BTreeMap::new(),
             player: None,
             shapes: BTreeMap::new(),
-            previous: BTreeMap::new(),
         }
     }
 
-    /// The pose a prop's entity had as of the previous tick, for the renderer
-    /// to interpolate from. `None` for a prop that did not exist last tick,
-    /// or was never a physics prop.
-    pub fn previous_pose(&self, id: EntityId) -> Option<(Vec3, Angles)> {
-        self.previous.get(&id).copied()
-    }
-
-    /// Add the level's solids.
+    /// Bring the bodies of everything made of geometry in step with the scenes
+    /// that are loaded, what of them is resident, and where they and their
+    /// entities are.
     ///
-    /// Every solid brush entity (a door, a `breakable`, a `detail`, a game's
-    /// own class) gets static bodies of its own, kept at its pose and gone
-    /// when it is: a closed door blocks a thrown prop and an open one lets it
-    /// through, and so does a window once it is broken. Triggers, water,
-    /// ladders and the player/monster clip volumes are solid only to specific
-    /// actors and are skipped entirely.
-    pub fn build_static_world(&mut self, world: &World, entities: &EntityWorld) {
-        self.static_bodies = 0;
-        self.section_bodies = vec![Vec::new(); world.section_count()];
-        self.add_section_solids(world, 0);
+    /// Every solid entity made of geometry (a door, a `breakable`, a game's own
+    /// class) has static bodies of its own, kept at its pose and gone when it
+    /// is: a closed door blocks a thrown prop and an open one lets it through,
+    /// and so does a window once it is broken. Triggers, water, ladders and
+    /// the player and monster clip volumes are solid only to specific actors
+    /// and have none.
+    pub fn sync_scenes(&mut self, scenes: &Scenes, entities: &EntityWorld) {
+        let rigid = &mut self.rigid;
+        self.scenes.retain(|&id, bodies| {
+            let stays = scenes.get(id).is_some();
+            if !stays {
+                for body in bodies.sections.drain(..).flatten().flatten() {
+                    rigid.destroy_body(body);
+                }
+            }
+            stays
+        });
+        for scene in scenes.iter() {
+            self.sync_scene(scene, scene.pose(entities));
+        }
 
-        // Brush entities. Each gets a static body (or several, for a door
-        // built from several shapes) placed at its current pose, and
-        // `sync_and_step` moves the bodies when the entity moves.
+        let rigid = &mut self.rigid;
+        // A broken window, a killed door: it stops blocking props the moment it
+        // stops being drawn and stops blocking the player.
+        self.movers.retain(|&id, mover| {
+            let exists = entities.exists(id);
+            if !exists {
+                for &body in &mover.bodies {
+                    rigid.destroy_body(body);
+                }
+            }
+            exists
+        });
         for entity in entities.iter() {
-            let Some(model) = entity.brush_model else {
+            // Model 0 is a scene itself.
+            let Some(model) = entity.scene_model.filter(|&m| m != 0) else {
                 continue;
             };
-            if model == 0 {
-                continue;
+            let pose = entity.pose();
+            let mover = match self.movers.entry(entity.id) {
+                std::collections::btree_map::Entry::Occupied(here) => here.into_mut(),
+                std::collections::btree_map::Entry::Vacant(new) => {
+                    let Some(scene) = scenes.get(entity.scene) else {
+                        continue;
+                    };
+                    let bodies = rigid.add_mover(&scene.world, model, pose.origin, pose.angles);
+                    new.insert(Mover {
+                        bodies,
+                        placed: pose,
+                    })
+                }
+            };
+            // One that is switched off is not there, the same as for the
+            // player.
+            let enabled = !entities.is_disabled(entity.id);
+            for &body in &mover.bodies {
+                rigid.set_enabled(body, enabled);
             }
-
-            let bodies = self
-                .rigid
-                .add_mover(world, model, entity.origin, entity.angles);
-            if !bodies.is_empty() {
-                let mover = Mover {
-                    entity: entity.id,
-                    bodies,
-                    placed: (entity.origin, entity.angles),
-                };
-                self.movers.insert(model, mover);
+            if pose != mover.placed {
+                mover.placed = pose;
+                move_bodies(rigid, &mover.bodies, pose);
             }
         }
     }
 
-    /// The static bodies of one section.
-    fn add_section_solids(&mut self, world: &World, section: usize) {
-        let bodies = self.rigid.add_world_section(world, section);
-        self.static_bodies += bodies.len();
-        if let Some(slot) = self.section_bodies.get_mut(section) {
-            *slot = bodies;
+    /// Bring one scene's own bodies in step: some for a section the moment it
+    /// is wanted, since a prop may be about to land on it, and none once it is
+    /// unloaded.
+    fn sync_scene(&mut self, scene: &Scene, pose: Pose) {
+        let rigid = &mut self.rigid;
+        let here = self.scenes.entry(scene.id).or_insert_with(|| SceneBodies {
+            placed: pose,
+            sections: Vec::new(),
+            revision: None,
+        });
+        if here.placed != pose {
+            here.placed = pose;
+            for bodies in here.sections.iter().flatten() {
+                move_bodies(rigid, bodies, pose);
+            }
         }
-    }
-
-    fn remove_section_solids(&mut self, section: usize) {
-        let Some(bodies) = self.section_bodies.get_mut(section) else {
+        let revision = Some(scene.streaming.revision());
+        if here.revision == revision {
             return;
-        };
-        for body in bodies.drain(..) {
-            self.rigid.destroy_body(body);
-            self.static_bodies -= 1;
         }
-    }
-
-    /// Bring the sections' bodies in step with what is resident: some for a
-    /// section the moment it is wanted, since a prop may be about to land
-    /// on it, and none once it is unloaded.
-    pub fn sync_sections(&mut self, world: &World, streaming: &crate::streaming::Streaming) {
-        if self.section_bodies.len() != world.section_count() {
-            self.section_bodies
-                .resize(world.section_count(), Vec::new());
-        }
-        for section in 1..world.section_count() {
-            let has = !self.section_bodies[section].is_empty();
-            let wants = streaming.is_resident(section);
-            if wants && !has {
-                self.add_section_solids(world, section);
-            } else if !wants && has {
-                self.remove_section_solids(section);
+        here.revision = revision;
+        here.sections.resize(scene.world.section_count(), None);
+        for (section, bodies) in here.sections.iter_mut().enumerate() {
+            let wanted = scene.streaming.is_resident(section);
+            if wanted && bodies.is_none() {
+                *bodies = Some(rigid.add_section(&scene.world, section, pose.origin, pose.angles));
+            } else if !wanted {
+                for body in bodies.take().unwrap_or_default() {
+                    rigid.destroy_body(body);
+                }
             }
         }
     }
@@ -295,113 +329,34 @@ impl PhysicsProps {
     ///
     /// Called once per tick, after entity I/O has run (so a spawner's new
     /// props exist) and before anything draws.
-    pub fn sync_and_step(&mut self, dt: f32, entities: &mut EntityWorld, vfs: &Vfs) {
-        // Snapshot where every prop's entity stood as of the end of the last
-        // tick, before anything below moves it, so the renderer has both
-        // ends of this tick's motion to interpolate between.
-        for &id in self.props.keys() {
-            if let Some(e) = entities.get(id) {
-                self.previous.insert(id, (e.origin, e.angles));
-            }
-        }
-
-        // Drop bodies for entities that no longer exist.
-        let gone: Vec<EntityId> = self
-            .props
-            .keys()
-            .copied()
-            .filter(|&id| !entities.exists(id))
-            .collect();
-        for id in gone {
-            if let Some(prop) = self.props.remove(&id) {
-                self.rigid.destroy_body(prop.body);
-            }
-        }
-        let gone_statics: Vec<EntityId> = self
-            .statics
-            .keys()
-            .copied()
-            .filter(|&id| !entities.exists(id))
-            .collect();
-        for id in gone_statics {
-            if let Some((body, _)) = self.statics.remove(&id) {
-                self.rigid.destroy_body(body);
-            }
-        }
-
-        // A broken window, a killed door: its brushes stop blocking props the
-        // moment it stops being drawn and stops blocking the player.
+    pub fn sync_and_step(
+        &mut self,
+        dt: f32,
+        entities: &mut EntityWorld,
+        scenes: &Scenes,
+        vfs: &Vfs,
+    ) {
+        // Drop bodies for entities that no longer exist, or that have since
+        // been hung from something or let go.
         let rigid = &mut self.rigid;
-        self.movers.retain(|_, mover| {
-            let exists = entities.exists(mover.entity);
-            if !exists {
-                for &body in &mover.bodies {
-                    rigid.destroy_body(body);
-                }
+        self.props.retain(|&id, prop| {
+            let stays = entities.get(id).is_some_and(|e| is_loose(entities, e));
+            if !stays {
+                rigid.destroy_body(prop.body);
             }
-            exists
+            stays
+        });
+        self.still.retain(|&id, still| {
+            let stays = entities.get(id).is_some_and(|e| is_still(entities, e));
+            if !stays {
+                rigid.destroy_body(still.body);
+            }
+            stays
         });
 
-        // Static props: a body that never moves, where the model is. Solid to
-        // the player, to thrown props and to anything else in the simulation,
-        // the way Source's static props are, without being part of the
-        // compiled world.
-        let unplaced: Vec<(EntityId, String, Vec3, Angles)> = entities
-            .iter()
-            // An animated prop does not move either, and blocks the same way.
-            .filter(|e| {
-                matches!(
-                    entities.registry.model_role(&e.classname),
-                    Some(ModelRole::Static | ModelRole::Animated)
-                )
-            })
-            .filter(|e| !self.statics.contains_key(&e.id))
-            .filter_map(|e| {
-                let name = e.fields.text("model")?.into_owned();
-                (!matches!(self.shapes.get(&name), Some(None)))
-                    .then_some((e.id, name, e.origin, e.angles))
-            })
-            .collect();
-        for (id, name, origin, angles) in unplaced {
-            let Some(shape) = self.shape(vfs, "prop_static", &name) else {
-                continue;
-            };
-            let rotation = Quat::from_mat3(&angles.to_mat3());
-            let position = origin + rotation * shape.center;
-            let body = match &shape.hull {
-                Some(hull) => self.rigid.add_static_body(hull, position, rotation),
-                None => self
-                    .rigid
-                    .add_static_box(shape.half_extent, position, rotation),
-            };
-            let solid = Solid::new(shape, position, rotation);
-            self.statics.insert(id, (body, solid));
-        }
-        self.previous.retain(|id, _| self.props.contains_key(id));
-
+        self.place_still_props(entities, vfs);
         self.adopt_props(entities, vfs);
-
-        // Moving brush entities follow their entity's pose, so a door that
-        // opened or closed this tick blocks (or stops blocking) immediately.
-        // One that is switched off is not there, the same as for the player.
-        for mover in self.movers.values_mut() {
-            let Some(entity) = entities.get(mover.entity) else {
-                continue;
-            };
-            let enabled = !entities.is_disabled(mover.entity);
-            for &body in &mover.bodies {
-                self.rigid.set_enabled(body, enabled);
-            }
-            let pose = (entity.origin, entity.angles);
-            if pose == mover.placed {
-                continue;
-            }
-            mover.placed = pose;
-            let rotation = Quat::from_mat3(&entity.angles.to_mat3());
-            for &body in &mover.bodies {
-                self.rigid.set_body_transform(body, entity.origin, rotation);
-            }
-        }
+        self.sync_scenes(scenes, entities);
 
         // Advance, then push every body's pose back into its entity.
         self.rigid.step(dt);
@@ -416,6 +371,47 @@ impl PhysicsProps {
         }
     }
 
+    /// A body for each prop that does not move of itself, where the model is.
+    /// Solid to the player, to thrown props and to anything else in the
+    /// simulation, the way Source's static props are, without being part of
+    /// the compiled world. One that hangs from something is moved when that
+    /// is.
+    fn place_still_props(&mut self, entities: &EntityWorld, vfs: &Vfs) {
+        for entity in entities.iter().filter(|e| is_still(entities, e)) {
+            let pose = entity.pose();
+            if let Some(still) = self.still.get_mut(&entity.id) {
+                if still.placed != pose {
+                    still.placed = pose;
+                    let (position, rotation) = still.shape.at(pose);
+                    self.rigid
+                        .set_body_transform(still.body, position, rotation);
+                    still.solid = Solid::new(still.shape.clone(), position, rotation);
+                }
+                continue;
+            }
+            let Some(name) = entity.fields.text("model") else {
+                continue;
+            };
+            let Some(shape) = self.shape(vfs, &entity.classname, &name) else {
+                continue;
+            };
+            let (position, rotation) = shape.at(pose);
+            let body = match &shape.hull {
+                Some(hull) => self.rigid.add_static_body(hull, position, rotation),
+                None => self
+                    .rigid
+                    .add_static_box(shape.half_extent, position, rotation),
+            };
+            let still = Still {
+                body,
+                placed: pose,
+                solid: Solid::new(shape.clone(), position, rotation),
+                shape,
+            };
+            self.still.insert(entity.id, still);
+        }
+    }
+
     /// Give every physics prop without a body one, shaped from its model,
     /// where its entity stands.
     ///
@@ -423,24 +419,23 @@ impl PhysicsProps {
     /// straight away, so velocities can be put back on the bodies before
     /// anything steps.
     pub fn adopt_props(&mut self, entities: &EntityWorld, vfs: &Vfs) {
-        let new: Vec<(EntityId, String, String, Vec3, Angles)> = entities
+        let new: Vec<(EntityId, String, String, Pose)> = entities
             .iter()
-            .filter(|e| entities.registry.model_role(&e.classname) == Some(ModelRole::Physics))
+            .filter(|e| is_loose(entities, e))
             .filter(|e| !self.props.contains_key(&e.id))
             .filter_map(|e| {
                 let name = e.fields.text("model")?.into_owned();
                 (!matches!(self.shapes.get(&name), Some(None))).then(|| {
                     let class = e.classname.to_string();
-                    (e.id, class, name, e.origin, e.angles)
+                    (e.id, class, name, e.pose())
                 })
             })
             .collect();
 
-        for (id, class, name, origin, angles) in new {
+        for (id, class, name, pose) in new {
             let Some(shape) = self.shape(vfs, &class, &name) else {
                 continue;
             };
-            let rotation = Quat::from_mat3(&angles.to_mat3());
             // The body's mass, friction and bounciness come from the entity's
             // object properties (`mass`, `friction`, `elasticity`) so a
             // designer can make a heavy crate or a slippery one without
@@ -448,7 +443,7 @@ impl PhysicsProps {
             let material = prop_material(entities, id, shape.volume());
             // The body sits at the model's visual centre, so an off-centre
             // model still rests where it draws.
-            let position = origin + rotation * shape.center;
+            let (position, rotation) = shape.at(pose);
             let body = match &shape.hull {
                 Some(hull) => self
                     .rigid
@@ -544,14 +539,16 @@ impl PhysicsProps {
         self.props.len()
     }
 
-    /// Number of static bodies the level's own solids are.
+    /// Number of static bodies the scenes' own solids are.
     pub fn static_body_count(&self) -> usize {
-        self.static_bodies
+        let sections = self.scenes.values().flat_map(|s| &s.sections);
+        sections.flatten().map(Vec::len).sum()
     }
 
-    /// Number of brush entities (doors, windows) with bodies.
+    /// Number of entities made of geometry (doors, windows) with bodies.
     pub fn mover_count(&self) -> usize {
-        self.movers.len()
+        let solid = self.movers.values().filter(|m| !m.bodies.is_empty());
+        solid.count()
     }
 
     /// Total bodies in the simulation (static world plus movers plus props).
@@ -607,7 +604,7 @@ impl PhysicsProps {
 
     /// And those that do not.
     pub(crate) fn static_solids(&self) -> impl Iterator<Item = &Solid> {
-        self.statics.values().map(|(_, solid)| solid)
+        self.still.values().map(|still| &still.solid)
     }
 
     /// World-space boxes of the moving props, with whose each is: what a
@@ -619,9 +616,9 @@ impl PhysicsProps {
             .collect()
     }
 
-    /// Number of `prop_static` bodies.
+    /// Number of props with bodies that do not move of themselves.
     pub fn static_prop_count(&self) -> usize {
-        self.statics.len()
+        self.still.len()
     }
 
     /// The nearest prop whose box a ray from `start` along `dir` hits within
@@ -679,12 +676,12 @@ impl PhysicsProps {
             .props
             .iter()
             .map(|(&id, prop)| (id, prop_solid(&self.rigid, prop).trace(&sweep)));
-        let statics = self
-            .statics
+        let still = self
+            .still
             .iter()
-            .map(|(&id, (_, solid))| (id, solid.trace(&sweep)));
+            .map(|(&id, still)| (id, still.solid.trace(&sweep)));
         let mut best: Option<(f32, EntityId, Vec3)> = None;
-        for (id, trace) in props.chain(statics) {
+        for (id, trace) in props.chain(still) {
             if let Some(trace) = trace
                 && let Some(plane) = trace.plane
                 && trace.fraction < best.map_or(1.0, |(nearest, ..)| nearest)
@@ -1020,6 +1017,30 @@ fn box_corners(half_extent: Vec3, position: Vec3, rotation: Quat) -> [Vec3; 8] {
         .map(|corner| position + rotation * corner)
 }
 
+/// Whether a prop is the simulation's to move. One that hangs from something
+/// is not: it goes where that goes.
+fn is_loose(entities: &EntityWorld, e: &Entity) -> bool {
+    let role = entities.registry.model_role(&e.classname);
+    role == Some(ModelRole::Physics) && e.parent().is_none()
+}
+
+/// Whether a prop is solid, and does not move of itself.
+fn is_still(entities: &EntityWorld, e: &Entity) -> bool {
+    match entities.registry.model_role(&e.classname) {
+        // An animated prop blocks the same way.
+        Some(ModelRole::Static | ModelRole::Animated) => true,
+        Some(ModelRole::Physics) => e.parent().is_some(),
+        _ => false,
+    }
+}
+
+fn move_bodies(rigid: &mut PhysicsWorld, bodies: &[Body], pose: Pose) {
+    let rotation = Quat::from_mat3(&pose.rotation());
+    for &body in bodies {
+        rigid.set_body_transform(body, pose.origin, rotation);
+    }
+}
+
 /// Read the physical material a prop's object properties describe.
 ///
 /// `mass` is kilograms; the `volume` of the prop's shape turns it into a
@@ -1145,7 +1166,7 @@ mod tests {
             let vfs = Vfs::new();
             let mut step = |physics: &mut PhysicsProps, ticks| {
                 for _ in 0..ticks {
-                    physics.sync_and_step(1.0 / 64.0, &mut entities, &vfs);
+                    physics.sync_and_step(1.0 / 64.0, &mut entities, &Scenes::default(), &vfs);
                 }
                 entities.get(id).unwrap().origin
             };
@@ -1180,7 +1201,7 @@ mod tests {
         let (mut physics, mut entities, id) = dropped(&cube_model(), &[]);
         let mut knocks = Vec::new();
         for _ in 0..192 {
-            physics.sync_and_step(1.0 / 64.0, &mut entities, &Vfs::new());
+            physics.sync_and_step(1.0 / 64.0, &mut entities, &Scenes::default(), &Vfs::new());
             knocks.extend(physics.impacts());
         }
         // 44 units down: sqrt(2 * 800 * 44) is 265. It comes down flat, on
@@ -1269,78 +1290,5 @@ mod tests {
             !physics.props.contains_key(&sign_id),
             "a class with no role is not"
         );
-    }
-
-    #[test]
-    fn previous_pose_lags_one_sync_step_behind() {
-        // The renderer interpolates from `previous_pose` to the entity's
-        // current pose; if this ever tracked the *current* tick's own pose
-        // instead of the one before it, interpolation would collapse to
-        // "always at the destination" and the jitter it exists to fix would
-        // come right back.
-        let registry = std::sync::Arc::new(kerosene_entity::ClassRegistry::new());
-        let mut entities = EntityWorld::new(registry);
-        let id = entities.spawn("prop_physics");
-        let start = Vec3::new(0.0, 0.0, 100.0);
-        if let Some(e) = entities.get_mut(id) {
-            e.origin = start;
-        }
-
-        let mut physics = PhysicsProps::new();
-        let body = physics
-            .rigid
-            .add_dynamic_box(Vec3::splat(8.0), start, Quat::IDENTITY);
-        physics.props.insert(
-            id,
-            PropBody {
-                body,
-                shape: cube_shape(),
-            },
-        );
-        let vfs = Vfs::new();
-
-        // Nothing has stepped yet, so there is no "last tick" to report.
-        assert_eq!(physics.previous_pose(id), None);
-
-        physics.sync_and_step(1.0 / 64.0, &mut entities, &vfs);
-        let (prev_origin, _) = physics.previous_pose(id).expect("tracked after a step");
-        assert_eq!(prev_origin, start, "previous should be where it started");
-
-        let after_first_step = entities.get(id).unwrap().origin;
-        physics.sync_and_step(1.0 / 64.0, &mut entities, &vfs);
-        let (prev_origin, _) = physics.previous_pose(id).unwrap();
-        assert_eq!(
-            prev_origin, after_first_step,
-            "previous should be last tick's result, not this tick's"
-        );
-    }
-
-    #[test]
-    fn previous_pose_is_forgotten_once_the_prop_is_gone() {
-        let registry = std::sync::Arc::new(kerosene_entity::ClassRegistry::new());
-        let mut entities = EntityWorld::new(registry);
-        let id = entities.spawn("prop_physics");
-
-        let mut physics = PhysicsProps::new();
-        let body = physics
-            .rigid
-            .add_dynamic_box(Vec3::splat(8.0), Vec3::ZERO, Quat::IDENTITY);
-        physics.props.insert(
-            id,
-            PropBody {
-                body,
-                shape: cube_shape(),
-            },
-        );
-        let vfs = Vfs::new();
-        physics.sync_and_step(1.0 / 64.0, &mut entities, &vfs);
-        assert!(physics.previous_pose(id).is_some());
-
-        // `remove` only marks an entity doomed; the slot is reclaimed on the
-        // next `run`, same as it would be mid-tick in the real engine.
-        entities.remove(id);
-        entities.run(1.0 / 64.0);
-        physics.sync_and_step(1.0 / 64.0, &mut entities, &vfs);
-        assert_eq!(physics.previous_pose(id), None);
     }
 }

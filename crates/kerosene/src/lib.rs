@@ -249,7 +249,7 @@ pub mod game {
             self.publish(engine);
         }
 
-        fn map_loaded(&mut self, engine: &mut Engine) {
+        fn scene_loaded(&mut self, engine: &mut Engine) {
             // A fresh map is a fresh loadout.
             self.arsenal = Arsenal::default();
             self.publish(engine);
@@ -267,7 +267,7 @@ pub mod game {
         }
 
         fn pre_tick(&mut self, engine: &mut Engine, input: &InputState, dt: f32) {
-            if !engine.has_level() {
+            if !engine.has_scene() {
                 return;
             }
             // Attack also throws a carried prop and presses world panels;

@@ -538,14 +538,6 @@ impl Document {
         });
     }
 
-    pub fn set_visgroup_stream(&mut self, group: u32, stream: bool) {
-        self.apply("mark section", |doc| {
-            if let Some(g) = doc.map.visgroup_mut(group) {
-                g.stream = stream;
-            }
-        });
-    }
-
     pub fn rename_visgroup(&mut self, group: u32, name: &str) {
         let name = name.to_string();
         self.apply("rename visgroup", |doc| {

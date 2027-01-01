@@ -1917,6 +1917,8 @@ dependencies = [
  "clap",
  "glam",
  "kerosene-asset",
+ "kerosene-entity",
+ "kerosene-game",
  "kerosene-kv",
  "kerosene-map",
  "kerosene-math",
@@ -2047,9 +2049,11 @@ dependencies = [
  "anyhow",
  "clap",
  "kerosene-alchemy",
+ "kerosene-cleave",
  "kerosene-kv",
  "kerosene-timbre",
  "kerosene-vfs",
+ "kerosene-world",
  "log",
 ]
 

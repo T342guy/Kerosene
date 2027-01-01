@@ -220,35 +220,69 @@ fn a_fast_map_is_current_for_a_fast_build_and_never_for_a_full_one() {
     age(&map, 60);
     touch(&map.with_extension("kscene_c"));
     assert!(
-        !map_is_current(&map, true, None),
+        !map_is_current(&dir, &map, true, None),
         "no stamp, no telling how it was built"
     );
 
-    std::fs::write(build_stamp(&map), "fast\n").unwrap();
-    assert!(map_is_current(&map, true, None));
+    std::fs::write(build_stamp(&map), stamp_text(true)).unwrap();
+    assert!(map_is_current(&dir, &map, true, None));
     assert!(
-        !map_is_current(&map, false, None),
+        !map_is_current(&dir, &map, false, None),
         "a full build lights it properly"
     );
 
-    std::fs::write(build_stamp(&map), "full\n").unwrap();
-    assert!(map_is_current(&map, true, None));
-    assert!(map_is_current(&map, false, None));
+    std::fs::write(build_stamp(&map), stamp_text(false)).unwrap();
+    assert!(map_is_current(&dir, &map, true, None));
+    assert!(map_is_current(&dir, &map, false, None));
+
+    for other in ["full\n", "full 1\n", "full 99\n", "fast 1\n"] {
+        std::fs::write(build_stamp(&map), other).unwrap();
+        assert!(
+            !map_is_current(&dir, &map, true, None),
+            "this engine cannot read what it was built for: {other}"
+        );
+    }
+    std::fs::write(build_stamp(&map), stamp_text(false)).unwrap();
 
     let stamped = build_stamp(&map).metadata().unwrap().modified().unwrap();
     let before = stamped - std::time::Duration::from_secs(10);
     let after = stamped + std::time::Duration::from_secs(10);
-    assert!(map_is_current(&map, false, Some(before)));
+    assert!(map_is_current(&dir, &map, false, Some(before)));
     assert!(
-        !map_is_current(&map, false, Some(after)),
+        !map_is_current(&dir, &map, false, Some(after)),
         "a material changed since it was compiled"
     );
 
     age(&map.with_extension("kscene_c"), 120);
     assert!(
-        !map_is_current(&map, true, None),
+        !map_is_current(&dir, &map, true, None),
         "edited since it was compiled"
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_map_is_as_old_as_the_prefabs_baked_into_it() {
+    let dir = scratch("prefab-stamp");
+    let (map, gate) = (dir.join("maps/a.kmap"), dir.join("maps/prefabs/gate.kmap"));
+    touch(&gate);
+    touch(&map);
+    let level = r#"world { "classname" "worldspawn" }
+entity { "classname" "instance" "scene" "prefabs/gate" "origin" "0 0 0" }"#;
+    std::fs::write(&map, level).unwrap();
+    for path in [&map, &gate] {
+        age(path, 60);
+    }
+    touch(&map.with_extension("kscene_c"));
+    std::fs::write(build_stamp(&map), stamp_text(false)).unwrap();
+    assert!(map_is_current(&dir, &map, false, None));
+    age(&map.with_extension("kscene_c"), 30);
+    age(&build_stamp(&map), 30);
+    assert!(map_is_current(&dir, &map, false, None));
+    touch(&gate);
+    assert!(!map_is_current(&dir, &map, false, None));
+    std::fs::remove_file(&gate).unwrap();
+    assert!(!map_is_current(&dir, &map, false, None));
     let _ = std::fs::remove_dir_all(dir);
 }
 

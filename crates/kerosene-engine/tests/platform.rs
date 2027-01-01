@@ -171,7 +171,7 @@ fn setup(name: &str) -> (Engine, PathBuf) {
                 ..Default::default()
             }),
     );
-    engine.load_map("store").unwrap();
+    engine.load_scene("store").unwrap();
     (engine, dir)
 }
 

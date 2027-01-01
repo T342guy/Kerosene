@@ -104,7 +104,7 @@ fn setup(name: &str, script: &str) -> (Engine, PathBuf) {
     std::fs::write(dir.join("ui/hud.kui"), HUD).unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine.console.set("ui_hud", "ui/hud.kui");
-    engine.load_map("uimap").unwrap();
+    engine.load_scene("uimap").unwrap();
     (engine, dir)
 }
 
@@ -197,7 +197,7 @@ fn the_decal_command_marks_what_you_look_at_and_a_new_map_clears_them() {
     // Looking down the room at the door, which is an entity; the shot
     // passes to the far wall behind it or stops at it, either way ahead.
     assert!(last.origin.x > 300.0, "{:?}", last.origin);
-    engine.load_map("uimap").unwrap();
+    engine.load_scene("uimap").unwrap();
     assert_eq!(
         engine.ui.decals.list.len(),
         1,

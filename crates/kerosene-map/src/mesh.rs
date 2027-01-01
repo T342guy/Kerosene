@@ -42,8 +42,16 @@ use crate::editor::{EditorData, kv_get, kv_set, unknown_pairs};
 use crate::texture::{TextureAxis, default_axes_for_plane};
 use crate::{DEFAULT_LIGHTMAP_SCALE, Side, Solid, WalkmapRule, read_id};
 use kerosene_kv::{FromKvValue, KeyValues, Vec3Value};
-use kerosene_math::{Aabb, MAX_MAP_COORD, Plane, Vec3};
+use kerosene_math::{Aabb, MAX_MAP_COORD, Plane, Pose, Vec3};
 use thiserror::Error;
+
+/// A point, put back on the grid if it is a hair off it: what is turned by a
+/// right angle should still meet what it met.
+pub fn tidy(p: Vec3) -> Vec3 {
+    let near = (p * 8.0).round() / 8.0;
+    let snap = |p: f32, near: f32| if (p - near).abs() < 1e-3 { near } else { p };
+    Vec3::new(snap(p.x, near.x), snap(p.y, near.y), snap(p.z, near.z))
+}
 
 #[derive(Debug, Error, PartialEq)]
 pub enum MeshError {
@@ -275,6 +283,20 @@ impl Mesh {
         for face in &mut self.faces {
             face.uaxis.offset -= delta.dot(face.uaxis.axis) / face.uaxis.safe_scale();
             face.vaxis.offset -= delta.dot(face.vaxis.axis) / face.vaxis.safe_scale();
+        }
+    }
+
+    /// Move and turn the mesh from the space of something at `pose` into the
+    /// world, with its textures stuck to it.
+    pub fn place(&mut self, pose: &Pose) {
+        for v in &mut self.vertices {
+            *v = tidy(pose.to_world(*v));
+        }
+        for face in &mut self.faces {
+            for axis in [&mut face.uaxis, &mut face.vaxis] {
+                axis.axis = pose.direction_to_world(axis.axis);
+                axis.offset -= pose.origin.dot(axis.axis) / axis.safe_scale();
+            }
         }
     }
 

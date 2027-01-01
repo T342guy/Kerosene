@@ -124,7 +124,7 @@ fn props_made_and_removed_together_settle_the_same_way_every_time() {
     let (mut engine, dir) = in_the_room("heap");
     let mut ends = Vec::new();
     for _ in 0..6 {
-        engine.load_map("kerosene_room").unwrap();
+        engine.load_scene("kerosene_room").unwrap();
         heap(&mut engine);
         run(&mut engine, TICK, 60, |_, _| InputState::default());
         for id in engine.entities.find_by_class("prop_physics") {
@@ -206,7 +206,7 @@ fn a_demo_that_does_not_come_out_the_same_says_when_it_went_wrong() {
 #[test]
 fn a_recording_ends_with_its_map() {
     let (mut engine, dir) = in_the_room("map-change");
-    engine.load_map("kerosene_room").unwrap();
+    engine.load_scene("kerosene_room").unwrap();
     engine.console.execute_user("record run");
     run(&mut engine, TICK, 100, somebody);
     assert!(engine.recording_demo());

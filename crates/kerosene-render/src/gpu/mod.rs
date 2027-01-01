@@ -17,15 +17,16 @@ use crate::mesh::{self, NO_PROBE, Vertex, World};
 use crate::probes::ProbeChain;
 use bytemuck::{Pod, Zeroable};
 use kerosene_asset::Model;
+use kerosene_material::upload_rgba_format;
 pub use kerosene_material::{
-    MAP_BINDING_BASE, MAP_COUNT, MAP_KINDS, MATERIAL_ALPHA_TEST, MATERIAL_TRANSLUCENT,
-    MaterialBindings, MaterialMode, MaterialUniform,
+    GpuMaterial, MAP_BINDING_BASE, MAP_COUNT, MAP_KINDS, MATERIAL_ALPHA_TEST, MATERIAL_TRANSLUCENT,
+    MaterialMode, MaterialUniform, Materials,
 };
-use kerosene_material::{NeutralMaps, fallback_texture, load_material_maps, upload_rgba_format};
 use kerosene_math::{Mat4, Pose, Vec3};
 use kerosene_rhi::wgpu::util::DeviceExt;
 use kerosene_vfs::Vfs;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 mod bindings;
 mod bloom;

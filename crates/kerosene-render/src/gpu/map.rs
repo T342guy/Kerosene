@@ -17,30 +17,35 @@ pub struct MapResources {
     pub unlit: wgpu::BindGroup,
     /// And for what is lit by each of the section's lightmap pages.
     pub(super) pages: HashMap<u32, wgpu::BindGroup>,
-    /// One bind group per material, indexed as the world does. Those no
-    /// chunk of the section wears are not loaded.
-    pub(super) material_bind_groups: Vec<Option<wgpu::BindGroup>>,
-    /// How each material is drawn, indexed the same way.
-    pub(super) material_modes: Vec<MaterialMode>,
+    /// Indexed as the world does. Those no chunk of the section wears are
+    /// left out.
+    pub(super) materials: Vec<Option<Arc<GpuMaterial>>>,
     /// Materials that failed to load, so the engine can report them once.
     pub missing_materials: Vec<String>,
-    /// Keeps every uploaded texture alive alongside its bind group.
-    pub(super) _textures: Vec<wgpu::Texture>,
-    /// And the per-material presence uniforms, for the same reason.
-    pub(super) _buffers: Vec<wgpu::Buffer>,
+}
+
+/// The names of the materials a section's chunks wear, each at its place in
+/// the world's list.
+pub fn worn_materials(world: &World, section: usize) -> Vec<Option<&str>> {
+    let mut worn = vec![None; world.materials.len()];
+    for chunk in &world.chunks {
+        let material = world.materials.get(chunk.material as usize);
+        if let Some(material) = material.filter(|_| chunk.section as usize == section) {
+            worn[chunk.material as usize] = Some(&*material.name);
+        }
+    }
+    worn
 }
 
 impl MapResources {
-    pub fn material_bind_group(&self, index: u32) -> Option<&wgpu::BindGroup> {
-        self.material_bind_groups.get(index as usize)?.as_ref()
+    /// A material, by its place in the world's list.
+    pub fn material(&self, index: u32) -> Option<&GpuMaterial> {
+        self.materials.get(index as usize)?.as_deref()
     }
 
     /// How a material is drawn: see [`MaterialMode`].
     pub fn material_mode(&self, index: u32) -> MaterialMode {
-        self.material_modes
-            .get(index as usize)
-            .copied()
-            .unwrap_or_default()
+        self.material(index).map(|m| m.mode).unwrap_or_default()
     }
 
     /// What to bind to draw something lit by this page of the lightmap.
@@ -48,7 +53,9 @@ impl MapResources {
         self.pages.get(&page).unwrap_or(&self.unlit)
     }
 
-    /// Upload a section's geometry, lightmaps and materials.
+    /// Upload a section's geometry and lightmaps, and put its materials with
+    /// them. Those that are not in the renderer's store yet are read from
+    /// their files, which is most of the time this takes.
     pub fn upload(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -76,15 +83,9 @@ impl MapResources {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        // A flat texture stands in for anything that will not load, so a
-        // missing material is a visibly wrong surface rather than a crash.
-        let fallback = fallback_texture(device, queue);
-        let fallback_view = fallback.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut textures = vec![fallback];
-
         // Four bytes a texel, like RGBA8, but linear light with an exponent:
         // see `LIGHT_FORMAT`.
-        let mut lit_by = |page: &LightPage| {
+        let lit_by = |page: &LightPage| {
             let texture = upload_rgba_format(
                 device,
                 queue,
@@ -95,7 +96,6 @@ impl MapResources {
                 LIGHT_FORMAT,
             );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            textures.push(texture);
             renderer.create_frame_bind_group(device, &view, probes)
         };
         let dark = LightPage {
@@ -113,48 +113,16 @@ impl MapResources {
             .map(|(page, number)| (number, lit_by(page)))
             .collect();
 
-        // Neutral stand-ins for the maps a material does not have. A missing
-        // normal map is a flat surface, not an error: most materials have
-        // none, and the checkerboard is reserved for the one map whose
-        // absence really is a mistake -- the colour.
-        let neutrals = NeutralMaps::new(device, queue);
-
-        let mut worn = vec![false; world.materials.len()];
-        for chunk in &world.chunks {
-            if chunk.section as usize == section {
-                worn[chunk.material as usize] = true;
-            }
-        }
-        let mut material_bind_groups = Vec::with_capacity(worn.len());
-        let mut material_modes = Vec::with_capacity(worn.len());
-        let mut missing_materials = Vec::new();
-        let mut buffers = Vec::new();
-        for (material, worn) in world.materials.iter().zip(worn) {
-            if !worn {
-                material_bind_groups.push(None);
-                material_modes.push(MaterialMode::default());
-                continue;
-            }
-            let loaded = load_material_maps(device, queue, vfs, &material.name);
-            if loaded.is_none() {
-                missing_materials.push(material.name.clone());
-            }
-            let loaded = loaded.unwrap_or_default();
-            material_modes.push(loaded.mode);
-
-            let (group, buffer) = loaded.bind_group(
-                device,
-                &renderer.materials,
-                &material.name,
-                &neutrals,
-                &fallback_view,
-                &mut textures,
-            );
-            material_bind_groups.push(Some(group));
-            buffers.push(buffer);
-        }
-
-        textures.extend(neutrals.into_textures());
+        let materials: Vec<Option<Arc<GpuMaterial>>> = worn_materials(world, section)
+            .into_iter()
+            .map(|name| Some(renderer.materials.get(vfs, name?)))
+            .collect();
+        let missing_materials = materials
+            .iter()
+            .zip(&world.materials)
+            .filter(|(loaded, _)| loaded.as_ref().is_some_and(|m| !m.found))
+            .map(|(_, m)| m.name.clone())
+            .collect();
 
         MapResources {
             chunks: mesh::section_chunks(world, section),
@@ -162,11 +130,8 @@ impl MapResources {
             indices,
             unlit,
             pages,
-            material_bind_groups,
-            material_modes,
+            materials,
             missing_materials,
-            _textures: textures,
-            _buffers: buffers,
         }
     }
 }

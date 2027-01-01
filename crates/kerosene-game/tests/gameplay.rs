@@ -13,7 +13,7 @@ const TICK: f32 = 1.0 / 64.0;
 fn world_from(src: &str) -> EntityWorld {
     let mut w = EntityWorld::new(kerosene_game::registry());
     let kv = KeyValues::parse(src).expect("test map parses");
-    w.load_from_kv(&kv).expect("entities load");
+    w.load_from_kv(&kv);
     w
 }
 
@@ -1268,4 +1268,59 @@ fn a_door_reopened_by_hand_waits_its_full_wait() {
     // Its own return, 2s after it reopened, still does.
     run(&mut w, 3.0);
     assert_eq!(w.get(gate).unwrap().origin.z, 0.0);
+}
+
+/// A door and a fan that hang from a lift, which goes up and turns to the left
+/// while they open and spin.
+#[test]
+fn doors_and_fans_work_the_same_on_something_that_moves() {
+    let mut w = world_from(
+        r#"
+entity { "classname" "info_target" "targetname" "lift" }
+entity { "classname" "door" "targetname" "door" "parent" "lift" "origin" "64 0 0"
+         "movedir" "1 0 0" "speed" "64" "lip" "0" "wait" "-1"
+         "model_mins" "-32 -8 -32" "model_maxs" "32 8 32" }
+entity { "classname" "rotating" "targetname" "fan" "parent" "lift" "origin" "0 0 32"
+         "maxspeed" "90" "spawnflags" "1" }
+"#,
+    );
+
+    let [lift, door, fan] = ["lift", "door", "fan"].map(|n| named(&w, n));
+    w.accept_input(door, &InputEvent::new("Open"));
+    for i in 1..=128 {
+        let e = w.get_mut(lift).unwrap();
+        e.origin.z = i as f32;
+        e.angles.yaw = 90.0 * (i as f32 / 128.0);
+        w.run(1.0 / 64.0);
+    }
+    // Two seconds: the door has gone its 64 units forwards, which is the way
+    // the lift now faces, and the fan has turned half way about.
+    let at = w.get(door).unwrap().origin;
+    assert!(at.distance(Vec3::new(0.0, 128.0, 128.0)) < 0.01, "{at}");
+    let local = w.local_pose(fan).angles.yaw;
+    assert!((local.abs() - 180.0).abs() < 6.0, "{local}");
+    let yaw = w.get(fan).unwrap().angles.yaw;
+    assert!((yaw + 90.0).abs() < 6.0, "{yaw}");
+}
+
+#[test]
+fn set_parent_and_clear_parent_are_inputs_anything_takes() {
+    let mut w = world_from(
+        r#"
+entity { "classname" "info_target" "targetname" "cart" }
+entity { "classname" "light" "targetname" "lamp" "origin" "0 0 40" }
+"#,
+    );
+    let [cart, lamp] = ["cart", "lamp"].map(|n| named(&w, n));
+    let roll = |w: &mut EntityWorld| {
+        w.get_mut(cart).unwrap().origin.x += 10.0;
+        w.run(0.1);
+        w.get(lamp).unwrap().origin.x
+    };
+    assert_eq!(roll(&mut w), 0.0);
+    w.accept_input(lamp, &InputEvent::new("SetParent").with_parameter("cart"));
+    assert_eq!(roll(&mut w), 10.0);
+    w.accept_input(lamp, &InputEvent::new("ClearParent"));
+    assert_eq!(roll(&mut w), 10.0);
+    assert!(!w.accept_input(lamp, &InputEvent::new("SetParent").with_parameter("moon")));
 }

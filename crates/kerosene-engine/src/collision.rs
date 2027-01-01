@@ -1,126 +1,175 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Collision against the world *and* the things moving through it.
 //!
-//! The world itself never moves, so it is one tree. Brush entities -- doors,
-//! platforms, switchable walls -- do: each is a model of its own, with a small
-//! tree of its own, traced in its own space wherever it has got to. Props are
-//! traced as the solver has them.
+//! The scene the game is in never moves, so it is one tree, traced as it is.
+//! Everything else made of geometry can be anywhere: a door, a platform, a
+//! switchable wall, the whole of a scene that was added. Each is a model with a
+//! small tree of its own, traced wherever it has got to. Props are traced as
+//! the solver has them.
 
 use crate::physics::{PhysicsProps, Solid};
-use kerosene_entity::EntityWorld;
+use crate::scenes::Scenes;
+use kerosene_entity::{EntityId, EntityWorld, SceneId};
 use kerosene_math::{Aabb, Pose, Vec3};
 use kerosene_physics::CollisionWorld;
-use kerosene_world::{Sweep, Trace, World, contents};
+use kerosene_world::{Sweep, Trace, Turned, World, contents};
+use std::cell::RefCell;
 
-/// One brush model that is not part of the static world.
-#[derive(Clone, Copy, Debug)]
-pub struct Mover {
+/// Something solid that is not the scene the game is in.
+pub struct Mover<'a> {
+    /// What holds its geometry, and the names of the materials it is made of.
+    pub world: &'a World,
+    /// The scene that is.
+    pub scene: SceneId,
+    /// Which of its models this is. 0 is the scene itself, where it was put.
     pub model: usize,
-    /// Where the model is.
+    /// The entity that is made of it. `None` for a scene itself.
+    pub entity: Option<EntityId>,
+    /// Where it is.
     pub pose: Pose,
-    /// The box around it in its own space, so a trace that comes nowhere
-    /// near is not run against its solids.
+    /// The box around it there, so a trace that comes nowhere near is not run
+    /// against its solids.
     pub bounds: Aabb,
+    turned: RefCell<Turned>,
 }
 
-/// The world model plus every solid brush entity currently in it.
+impl<'a> Mover<'a> {
+    fn new(
+        world: &'a World,
+        scene: SceneId,
+        model: usize,
+        entity: Option<EntityId>,
+        pose: Pose,
+    ) -> Mover<'a> {
+        let bounds = world.models.get(model).map_or(Aabb::EMPTY, |m| m.bounds());
+        Mover {
+            world,
+            scene,
+            model,
+            entity,
+            bounds: pose.bounds_of(bounds),
+            pose,
+            turned: RefCell::default(),
+        }
+    }
+
+    /// Sweep a box at it, with everything in the world's space. `None` if it
+    /// goes nowhere near.
+    pub fn trace(&self, sweep: &Sweep) -> Option<Trace> {
+        // Everywhere the box goes, and a unit over: a trace stops a little
+        // short of what it hits, and is not to be ruled out for it.
+        let (from, to) = (sweep.start, sweep.end);
+        let swept = Aabb::new(from.min(to) + sweep.mins, from.max(to) + sweep.maxs);
+        if !swept.expanded(1.0).intersects(&self.bounds) {
+            return None;
+        }
+        let turned = &mut self.turned.borrow_mut();
+        Some(
+            self.world
+                .trace_placed(self.model, &self.pose, sweep, turned),
+        )
+    }
+}
+
+/// The scene the game is in, and everything solid made of geometry that is
+/// in it: doors, platforms, scenes that were added.
+#[derive(Default)]
 pub struct LevelCollision<'a> {
-    world: &'a World,
-    movers: Vec<Mover>,
+    world: Option<&'a World>,
+    movers: Vec<Mover<'a>>,
 }
 
 impl<'a> LevelCollision<'a> {
-    /// Gather the solid brush entities from an entity world.
+    /// Gather what there is to hit, where it is now.
     ///
-    /// Triggers are excluded: they are brush models, but a player walks
+    /// Triggers are left out: they are made of geometry, but a player walks
     /// through them by definition.
-    pub fn new(world: &'a World, entities: &EntityWorld) -> LevelCollision<'a> {
-        let mut movers = Vec::new();
-        for entity in entities.iter() {
-            let Some(model) = entity.brush_model else {
-                continue;
-            };
-            // Model 0 is the world, already traced directly.
-            if model == 0 {
-                continue;
-            }
-
-            let class = entity.classname.as_str();
-            if crate::engine::is_trigger_class(class) {
-                continue;
-            }
-            if class.eq_ignore_ascii_case("illusionary") {
-                continue;
-            }
-            // A disabled brush is not there.
-            if entities.is_disabled(entity.id) {
-                continue;
-            }
-
-            movers.push(Mover {
-                model,
-                pose: Pose::new(entity.origin, entity.angles),
-                bounds: world.models.get(model).map_or(Aabb::EMPTY, |m| m.bounds()),
+    pub fn new(scenes: &'a Scenes, entities: &EntityWorld) -> LevelCollision<'a> {
+        let added = scenes
+            .added()
+            .map(|s| Mover::new(&s.world, s.id, 0, None, s.pose(entities)));
+        let solid = entities
+            .iter()
+            .filter(|e| is_solid(entities, e))
+            .filter_map(|e| {
+                // Model 0 is a scene itself, and here already.
+                let model = e.scene_model.filter(|&m| m != 0)?;
+                let world = &scenes.get(e.scene)?.world;
+                Some(Mover::new(world, e.scene, model, Some(e.id), e.pose()))
             });
+        LevelCollision {
+            world: scenes.main().map(|s| &*s.world),
+            movers: added.chain(solid).collect(),
         }
-        LevelCollision { world, movers }
     }
 
-    pub fn mover_count(&self) -> usize {
-        self.movers.len()
+    /// What can move, and is solid.
+    pub fn movers(&self) -> &[Mover<'a>] {
+        &self.movers
     }
 
     /// Trace against the world and every mover, keeping the nearest hit.
-    ///
-    /// A mover is traced in its *own* space: the ray goes in through the
-    /// inverse of its pose and the plane it hits comes back out through the
-    /// rotation. That is what lets a brush model turn at all, since its tree
-    /// was built once, at compile time, in that space.
-    ///
-    /// The hull stays axis aligned on the way in, which for a turned model is
-    /// an approximation -- a box rotated into local space is not a box. It is
-    /// the same approximation Source makes, and it is the right one: the
-    /// alternative is a swept-OBB test costing far more than the error, and
-    /// the error is bounded by how far a 32-unit hull's corners move.
     pub fn trace(&self, start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3, mask: u32) -> Trace {
-        let mut best = self.world.trace_box(start, end, mins, maxs, mask);
-
-        for mover in &self.movers {
-            let (from, to) = (mover.pose.to_local(start), mover.pose.to_local(end));
-            // Everywhere the box goes, and a unit over: a trace stops a
-            // little short of what it hits, and is not to be ruled out for it.
-            let swept = Aabb::new(from.min(to) + mins, from.max(to) + maxs).expanded(1.0);
-            if !swept.intersects(&mover.bounds) {
-                continue;
-            }
-            let hit = self
-                .world
-                .trace_model(mover.model, from, to, mins, maxs, mask);
-            if hit.start_solid {
-                best.start_solid = true;
-            }
-            if hit.fraction < best.fraction {
-                best.fraction = hit.fraction;
-                best.plane = hit.plane;
-                // The plane came out of the model's space and has to be put
-                // back into the world's, or the player would slide along the
-                // direction the surface faced before it moved. Both halves:
-                // the normal turns, and the distance shifts by how far the
-                // turned normal reaches to the model's origin.
-                best.plane = hit.plane.map(|plane| {
-                    let normal = mover.pose.direction_to_world(plane.normal);
-                    kerosene_math::Plane::new(normal, plane.dist + normal.dot(mover.pose.origin))
-                });
-                best.contents = hit.contents;
-                best.surface_flags = hit.surface_flags;
-                best.material = hit.material;
-                best.model = mover.model;
-                best.endpos = start + (end - start) * hit.fraction;
-            }
-        }
-
-        best
+        self.trace_on(start, end, mins, maxs, mask).0
     }
+
+    /// [`LevelCollision::trace`], and what was hit: `None` for the scene the
+    /// game is in, and for nothing at all. A material a trace gives the index
+    /// of is one of that scene's.
+    pub fn trace_on(
+        &self,
+        start: Vec3,
+        end: Vec3,
+        mins: Vec3,
+        maxs: Vec3,
+        mask: u32,
+    ) -> (Trace, Option<&Mover<'a>>) {
+        let sweep = Sweep {
+            start,
+            end,
+            mins,
+            maxs,
+            mask,
+        };
+        let mut best = match self.world {
+            Some(world) => world.trace_box(start, end, mins, maxs, mask),
+            None => Trace::miss(end),
+        };
+        let mut on = None;
+        for mover in &self.movers {
+            let Some(hit) = mover.trace(&sweep) else {
+                continue;
+            };
+            let start_solid = best.start_solid || hit.start_solid;
+            if hit.fraction < best.fraction {
+                best = Trace {
+                    all_solid: best.all_solid,
+                    ..hit
+                };
+                on = Some(mover);
+            }
+            best.start_solid = start_solid;
+        }
+        (best, on)
+    }
+
+    /// The name of the material a trace of the world met.
+    pub fn material_of(&self, trace: &Trace, on: Option<&Mover<'a>>) -> &'a str {
+        let world = on.map(|mover| mover.world).or(self.world);
+        match (world, trace.material) {
+            (Some(world), Some(material)) => world.material_name(material),
+            _ => "",
+        }
+    }
+}
+
+/// Whether an entity made of geometry can be walked into.
+fn is_solid(entities: &EntityWorld, e: &kerosene_entity::Entity) -> bool {
+    e.scene_model.is_some()
+        && !crate::engine::is_trigger_class(&e.classname)
+        && !e.classname.eq_ignore_ascii_case("illusionary")
+        // One that is switched off is not there.
+        && !entities.is_disabled(e.id)
 }
 
 impl CollisionWorld for LevelCollision<'_> {
@@ -129,14 +178,14 @@ impl CollisionWorld for LevelCollision<'_> {
     }
 
     fn contents_at(&self, point: Vec3) -> u32 {
-        let mut out = self.world.contents_at(point);
-        // A point inside a mover picks up its contents too, so standing in a
-        // moving water brush still reads as water -- and so a ladder,
-        // which is a brush entity that nothing collides with, is found at all.
+        let mut out = self.world.map_or(0, |world| world.contents_at(point));
+        // A point inside a mover picks up its contents too, so standing in
+        // moving water still reads as water -- and so a ladder, which nothing
+        // collides with, is found at all.
         for mover in &self.movers {
-            let local = mover.pose.to_local(point);
-            if mover.bounds.contains_point(local) {
-                out |= self.world.model_contents_at(mover.model, local)
+            if mover.bounds.contains_point(point) {
+                let local = mover.pose.to_local(point);
+                out |= mover.world.model_contents_at(mover.model, local)
                     & (contents::MASK_PLAYER_SOLID | contents::MASK_VOLUMES);
             }
         }
@@ -144,7 +193,7 @@ impl CollisionWorld for LevelCollision<'_> {
     }
 }
 
-/// The world, brush entities *and* props, as one trace target for the
+/// The world, what moves through it *and* props, as one trace target for the
 /// player's movement.
 ///
 /// A prop that a player just kicked across the room blocks them the same tick
@@ -159,12 +208,12 @@ pub struct PlayerCollision<'a> {
 
 impl<'a> PlayerCollision<'a> {
     pub fn new(
-        world: &'a World,
+        scenes: &'a Scenes,
         entities: &EntityWorld,
         props: &'a PhysicsProps,
     ) -> PlayerCollision<'a> {
         PlayerCollision {
-            level: LevelCollision::new(world, entities),
+            level: LevelCollision::new(scenes, entities),
             moving: props.solids(),
             still: props.static_solids().collect(),
         }

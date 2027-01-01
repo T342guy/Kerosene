@@ -76,7 +76,7 @@ impl Game for @TYPE@ {
         );
     }
 
-    fn map_loaded(&mut self, engine: &mut Engine) {
+    fn scene_loaded(&mut self, engine: &mut Engine) {
         self.publish(engine);
     }
 

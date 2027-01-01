@@ -4,15 +4,17 @@
 //! A material is a set of texture maps plus a few numbers, loaded from
 //! compiled `.kmat_c` and `.ktex` resources through the VFS. This crate turns
 //! one into a bind group: [`MaterialBindings`] is the layout and sampler every
-//! material shares, [`maps`] loads a material's maps, and [`texture`] uploads
-//! them. Neither the renderer nor the scene knows how a material is put
+//! material shares, [`maps`] loads a material's maps, [`texture`] uploads
+//! them, and [`store`] keeps what has been loaded. Neither the renderer nor the scene knows how a material is put
 //! together; they bind the group and draw.
 use kerosene_rhi::wgpu;
 
 pub mod maps;
+pub mod store;
 pub mod texture;
 
 pub use maps::{LoadedMaps, NeutralMaps, load_material_maps};
+pub use store::{GpuMaterial, Materials};
 pub use texture::{fallback_texture, load_texture, upload_rgba_format};
 
 use bytemuck::{Pod, Zeroable};

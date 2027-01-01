@@ -77,7 +77,7 @@ impl Screenshot {
             encoder.set_depth(png::BitDepth::Eight);
             encoder.write_header()?.write_image_data(&frame.rgba)?;
         }
-        let stem = engine.map_name().unwrap_or("screenshot").to_string();
+        let stem = engine.scene_name().unwrap_or("screenshot").to_string();
         let seconds = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -142,7 +142,7 @@ pub(super) async fn create_gfx(
     let format = config.format;
     surface.configure(&device, &config);
 
-    let mut renderer = Renderer::new(&device, format);
+    let mut renderer = Renderer::new(&device, &queue, format);
     renderer.ensure_targets(&device, config.width, config.height);
 
     let egui = egui::Context::default();
@@ -158,7 +158,7 @@ pub(super) async fn create_gfx(
     // meant to be in front of everything.
     let egui_renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
     let ui_renderer = UiRenderer::new(&device, &queue);
-    let decals = GpuDecals::new(&device, &queue);
+    let decals = GpuDecals::default();
 
     let timer = kerosene_rhi::FrameTimer::new(&device, &queue);
 

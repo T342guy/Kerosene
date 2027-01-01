@@ -202,23 +202,23 @@ impl Engine {
     /// Resolve the physical surface `reach` away from a point by tracing to it
     /// and looking up the material's `$surfaceprop`.
     ///
-    /// The trace reports the material of the face it hit, by its place in the
-    /// world's list, and the material's file carries the `$surfaceprop`.
+    /// The trace reports the material of the face it hit, and the material's
+    /// file carries the `$surfaceprop`.
     pub(super) fn surface_property_at(
         &self,
         origin: Vec3,
         reach: Vec3,
     ) -> Option<kerosene_asset::SurfaceProperty> {
-        let world = &self.level.as_ref()?.world;
+        let world = self.collision();
         let hull = self.player.movement.hull();
-        let trace = world.trace_box(
+        let (trace, on) = world.trace_on(
             origin + Vec3::Z,
             origin + reach,
             hull.mins,
             hull.maxs,
             contents::MASK_PLAYER_SOLID,
         );
-        self.surface_of(world.material_name(trace.material?))
+        self.surface_of(world.material_of(&trace, on))
     }
 
     /// The `$surfaceprop` of a material, by name.
@@ -296,7 +296,6 @@ impl Engine {
     /// between two buttons and pressing the one you are facing is the whole
     /// expectation, and a proximity test cannot honour it.
     pub(super) fn use_what_is_in_front(&mut self) {
-        let Some(level) = &self.level else { return };
         let range = self.console.float("sv_use_range").max(1.0);
         let eye = self.player.movement.eye_position();
         let forward = self.player.view_angles.forward();
@@ -332,26 +331,12 @@ impl Engine {
             return;
         }
 
-        let world = LevelCollision::new(&level.world, &self.entities);
-        let trace = world.trace(
-            eye,
-            end,
-            Vec3::ZERO,
-            Vec3::ZERO,
-            contents::MASK_PLAYER_SOLID,
-        );
-        // Model 0 is the world itself. Walls are not usable, and reporting a
-        // hit on one as a failed use would be noise on every missed press.
-        if !trace.hit() || trace.model == 0 {
-            return;
-        }
-
-        let Some(target) = self
-            .entities
-            .iter()
-            .find(|e| e.brush_model == Some(trace.model))
-            .map(|e| e.id)
-        else {
+        let world = self.collision();
+        let point = Vec3::ZERO;
+        let (_, on) = world.trace_on(eye, end, point, point, contents::MASK_PLAYER_SOLID);
+        // Walls are not usable, and reporting a hit on one as a failed use
+        // would be noise on every missed press.
+        let Some(target) = on.and_then(|mover| mover.entity) else {
             return;
         };
 
@@ -409,11 +394,8 @@ impl Engine {
 
     /// Contents the player is standing in, for water and trigger checks.
     pub fn player_contents(&self) -> u32 {
-        match &self.level {
-            Some(level) => level
-                .world
-                .contents_at(self.player.movement.origin + Vec3::Z * 4.0),
-            None => contents::EMPTY,
-        }
+        use kerosene_physics::CollisionWorld;
+        let feet = self.player.movement.origin + Vec3::Z * 4.0;
+        self.collision().contents_at(feet)
     }
 }

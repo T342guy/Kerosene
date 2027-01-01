@@ -152,8 +152,9 @@ impl CameraUniform {
     }
 }
 
-/// The depth format. 32-bit float because a Source-scale map spans 32768
-/// units, and 24-bit depth z-fights visibly at that range.
+/// The depth format. 32-bit float because it is what makes depth that runs
+/// backwards work: see
+/// [`Camera::projection_matrix`](crate::camera::Camera::projection_matrix).
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// The scene's colour format: linear, half-float, with room above 1.0.
@@ -230,12 +231,16 @@ pub(super) enum Pass {
     World,
     Sky,
     Unlit,
+    /// What has no baked light and would take it: a prefab, lit as a prop is.
+    Loose,
     /// The world's shading, seen from both sides: `$nocull`.
     WorldTwoSided,
     UnlitTwoSided,
+    LooseTwoSided,
     /// Blended over what is already drawn, writing no depth: `$translucent`.
     Translucent,
     TranslucentUnlit,
+    TranslucentLoose,
     /// A studio model, drawn without a lightmap.
     Model,
     /// Many copies of one studio model in one draw: static props.

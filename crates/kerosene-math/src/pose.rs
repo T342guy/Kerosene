@@ -97,6 +97,37 @@ impl Pose {
         }
     }
 
+    /// A direction in the world, as seen from the body: the inverse of
+    /// [`Pose::direction_to_world`].
+    pub fn direction_to_local(&self, world: Vec3) -> Vec3 {
+        if self.is_rotated() {
+            self.rotation().transpose() * world
+        } else {
+            world
+        }
+    }
+
+    /// Where something is that is at `local` in this body's own space.
+    pub fn place(&self, local: Pose) -> Pose {
+        let angles = match (self.is_rotated(), local.is_rotated()) {
+            (false, _) => local.angles,
+            (true, false) => self.angles,
+            (true, true) => Angles::from_mat3(&(self.rotation() * local.rotation())),
+        };
+        Pose::new(self.to_world(local.origin), angles)
+    }
+
+    /// Where something at `world` is in this body's own space: the inverse of
+    /// [`Pose::place`].
+    pub fn locate(&self, world: Pose) -> Pose {
+        let angles = match self.is_rotated() {
+            false => world.angles,
+            true if world.angles == self.angles => Angles::ZERO,
+            true => Angles::from_mat3(&(self.rotation().transpose() * world.rotation())),
+        };
+        Pose::new(self.to_local(world.origin), angles)
+    }
+
     /// The world-space box enclosing a box given in the body's space.
     ///
     /// Every corner, not the two extremes: rotating a box's min and max gives

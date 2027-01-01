@@ -75,7 +75,7 @@ flowchart LR
     subgraph core["engine.rs: Engine::frame"]
         drain["drain log relay"]
         runbuf["console.run_buffered()"]
-        pending["load_pending_map()"]
+        pending["load_pending_scene()"]
         acc["accumulator += real_dt<br/>cap: interval * 8"]
         while{{"while accumulator &gt;= interval"}}
         tick["Engine::tick(interval, input)"]
@@ -165,7 +165,7 @@ do-nothing default, and `()` implements it (what `Engine::new` uses).
 | `classes(&mut ClassRegistry)` | once, at engine construction | register entity classes |
 | `schema() -> &'static str` | tools only | `.kdef` text for the inspector |
 | `setup(&mut Engine)` | console up, no map loaded | register convars/commands |
-| `map_loaded(&mut Engine)` | after entities spawn, player placed, map script ran | per-map state |
+| `scene_loaded(&mut Engine)` | after entities spawn, player placed, map script ran | per-map state |
 | `pre_tick(&mut Engine, &InputState, dt)` | before movement | change movement |
 | `tick(&mut Engine, &InputState, dt)` | after I/O, before props step | game rules |
 | `entity_request(&mut Engine, &HostRequest) -> bool` | unclaimed entity request | custom host verbs |
@@ -188,9 +188,9 @@ pub(crate) fn with_game_mut<R>(
 ```
 
 `self.game` is `Option<Box<dyn Game>>`, `None` only while a hook runs.
-`Engine::game()` returns `None` during a hook. `map_loaded` loading another
-map must go through `Engine::request_map`, which sets `pending_map` and is
-drained by `load_pending_map` at the top of the next `frame` — before the
+`Engine::game()` returns `None` during a hook. `scene_loaded` loading another
+map must go through `Engine::request_scene`, which sets `pending_scene` and is
+drained by `load_pending_scene` at the top of the next `frame` — before the
 accumulator, so the map change cannot be missed by a long frame.
 
 ## Requests: console and entity

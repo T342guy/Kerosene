@@ -73,6 +73,9 @@ pub struct DemoTick {
     pub actions: BTreeSet<String>,
     /// The console commands they gave since the tick before, in order.
     pub commands: Vec<String>,
+    /// The scenes whose files had been read since the tick before, which was
+    /// up to the disk and not to them. See [`crate::scenes`].
+    pub arrived: Vec<String>,
 }
 
 /// A recorded game.
@@ -103,6 +106,7 @@ const MOVED: u32 = 1 << 8;
 const LOOKED: u32 = 1 << 9;
 const ACTED: u32 = 1 << 10;
 const SPOKE: u32 = 1 << 11;
+const ARRIVED: u32 = 1 << 12;
 
 /// The buttons of an input, one bit each.
 fn buttons(input: &InputState) -> u32 {
@@ -157,6 +161,7 @@ impl Demo {
                 (looked, LOOKED),
                 (tick.actions != last.actions, ACTED),
                 (!tick.commands.is_empty(), SPOKE),
+                (!tick.arrived.is_empty(), ARRIVED),
             ] {
                 bits |= if set { bit } else { 0 };
             }
@@ -172,6 +177,9 @@ impl Demo {
             }
             if bits & SPOKE != 0 {
                 w.strs(&tick.commands);
+            }
+            if bits & ARRIVED != 0 {
+                w.strs(&tick.arrived);
             }
             last.clone_from(tick);
         }
@@ -229,6 +237,10 @@ impl Demo {
             tick.commands.clear();
             if bits & SPOKE != 0 {
                 tick.commands = r.strs()?.into_iter().map(str::to_string).collect();
+            }
+            tick.arrived.clear();
+            if bits & ARRIVED != 0 {
+                tick.arrived = r.strs()?.into_iter().map(str::to_string).collect();
             }
             demo.ticks.push(tick.clone());
         }
@@ -349,7 +361,9 @@ impl Engine {
         h.u64(u64::from(p.health.to_bits()));
         h.u64(u64::from(p.movement.on_ground) | u64::from(p.movement.ducked) << 1);
         for e in self.entities.iter() {
-            h.u64(u64::from(e.id.index) << 32 | u64::from(e.id.generation));
+            // Not its generation, which says how many times this engine has used
+            // the place, and that is no business of this game's.
+            h.u64(u64::from(e.id.index));
             h.bytes(e.classname.as_bytes());
             h.f32s(e.origin).f32s(angles(e.angles));
         }
@@ -363,11 +377,11 @@ impl Engine {
         if !valid_name(name) {
             bail!("`{name}` is not a demo name: letters, digits, `_`, `-` and `.`, up to 64");
         }
-        let Some(map) = map.or(self.map_name()).map(str::to_string) else {
+        let Some(map) = map.or(self.scene_name()).map(str::to_string) else {
             bail!("no map is running; say which to record on");
         };
         self.stop_demo();
-        self.request_map(&map);
+        self.request_scene(&map);
         self.demo = State::Starting {
             name: name.to_string(),
             map,
@@ -403,7 +417,7 @@ impl Engine {
                 demo.map
             ));
         }
-        self.request_map(&demo.map);
+        self.request_scene(&demo.map);
         // Before the load, because what spawns may ask.
         let mine = self.console.set_game_convars(&demo.convars);
         self.console.lock_given(true);
@@ -510,7 +524,7 @@ impl Engine {
     /// A level has been loaded: the one a demo was waiting for, if one was.
     /// `fresh` is whether it is the map's own start and not a saved game.
     pub(crate) fn demo_level_loaded(&mut self, fresh: bool) {
-        let Some(map) = self.map_name().map(str::to_string) else {
+        let Some(map) = self.scene_name().map(str::to_string) else {
             return;
         };
         match std::mem::take(&mut self.demo) {
@@ -562,6 +576,14 @@ impl Engine {
         // What was asked for since the last tick happens before this one,
         // rather than at the end of whichever frame it was asked in: how many
         // ticks a frame has is a matter of how fast the machine is.
+        let due = match &self.demo {
+            State::Playing(playback) => {
+                let tick = playback.demo.ticks.get(playback.at);
+                Some(tick.map(|t| t.arrived.clone()).unwrap_or_default())
+            }
+            _ => None,
+        };
+        let arrived = self.receive_scenes(due.as_deref());
         self.settle_requests();
         match &mut self.demo {
             State::Recording { demo, .. } => {
@@ -569,6 +591,7 @@ impl Engine {
                     input: *input,
                     actions: self.input.actions().clone(),
                     commands: self.console.take_given(),
+                    arrived,
                 });
                 self.console.run_buffered();
                 self.settle_requests();
@@ -599,7 +622,7 @@ impl Engine {
         }
         // The level goes at the next frame, which for a fast machine is this
         // tick and for a slow one is a few away. The demo ends here for both.
-        let leaving = self.has_pending_map();
+        let leaving = self.has_pending_scene();
         let now = self.state_fingerprint();
         let over = match &mut self.demo {
             State::Recording { demo, .. } => {
@@ -755,6 +778,7 @@ mod tests {
             }
         }
         ticks[40].commands = vec!["slot2".into(), "sv_gravity \"200\"".into()];
+        ticks[41].arrived = vec!["prefabs/gate".into()];
         Demo {
             map: "arena".into(),
             map_hash: 77,

@@ -167,7 +167,7 @@ config:
   layout: elk
 ---
 flowchart LR
-    engine["kerosene-engine"] -- "defines trait Game" --> trait{{"Game:<br/>classes, setup, map_loaded,<br/>pre_tick, tick, entity_request,<br/>console_request, wants_ui, ui"}}
+    engine["kerosene-engine"] -- "defines trait Game" --> trait{{"Game:<br/>classes, setup, scene_loaded,<br/>pre_tick, tick, entity_request,<br/>console_request, wants_ui, ui"}}
     game["kerosene-game"] -- "impl Game for Stock" --> trait
     your["your game"] -- "impl Game" --> trait
     facade["kerosene::launch"] -- "hands Box&lt;dyn Game&gt; to Engine" --> engine
@@ -181,7 +181,7 @@ flowchart LR
 `&mut Engine`, which is what lets a game do anything the engine can. The price
 is stated in that file: the engine holds the game *outside itself* while a hook
 runs (`Engine::with_game_mut`), so a hook cannot cause another hook on the same
-game. `tick` must use `Engine::request_map` rather than `Engine::load_map` for
+game. `tick` must use `Engine::request_scene` rather than `Engine::load_scene` for
 that reason. A nested call is logged and skipped rather than deadlocking.
 
 Handlers on entity classes are narrower still: they get `&mut EntityWorld` and

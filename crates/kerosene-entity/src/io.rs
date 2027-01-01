@@ -106,6 +106,9 @@ pub enum Target {
     Caller,
     Myself,
     Player,
+    /// What the entity that fired hangs from. Inside a prefab that is the
+    /// `instance` it came in by, unless something says otherwise.
+    Parent,
     /// One specific entity, by handle.
     ///
     /// Not reachable from a map file, where everything is addressed by name.
@@ -121,6 +124,7 @@ impl Target {
             crate::targets::CALLER => Target::Caller,
             crate::targets::SELF => Target::Myself,
             crate::targets::PLAYER => Target::Player,
+            crate::targets::PARENT => Target::Parent,
             _ => Target::Named(raw.to_string()),
         }
     }

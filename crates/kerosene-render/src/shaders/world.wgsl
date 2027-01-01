@@ -503,8 +503,34 @@ fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
     return mix(color, camera.fog_color.rgb, t * camera.fog_color.w);
 }
 
+// A surface Radiance lit.
 @fragment
 fn fs_world(input: VertexOut) -> @location(0) vec4<f32> {
+    // Linear light, as Radiance baked it: 1.0 is a surface lit to full, and
+    // a lamp against a wall is many times that.
+    var light = vec3<f32>(MIN_AMBIENT);
+    if (camera.params.z > 0.5) {
+        let sampled = textureSample(lightmap_texture, lightmap_sampler, input.lightmap_uv).rgb;
+        light = max(sampled, vec3<f32>(MIN_AMBIENT));
+    }
+    return shade(input, light, true);
+}
+
+// A surface of a prefab, which has no light of its own and could be anywhere.
+// It is lit the way model.wgsl lights a prop, and by the same numbers.
+const KEY_DIFFUSE: f32 = 0.6;
+const AMBIENT: f32 = 0.45;
+
+@fragment
+fn fs_loose(input: VertexOut) -> @location(0) vec4<f32> {
+    let key = normalize(vec3<f32>(0.35, 0.45, 0.85));
+    let facing = max(dot(shading_normal(input), key), 0.0);
+    return shade(input, vec3<f32>(facing * KEY_DIFFUSE + AMBIENT), false);
+}
+
+// A surface with this much light on it. `baked` is whether that says nothing of
+// where the light is from.
+fn shade(input: VertexOut, arriving: vec3<f32>, baked: bool) -> vec4<f32> {
     let albedo = textureSample(base_texture, base_sampler, input.uv);
 
     if (camera.params.w > 0.5) {
@@ -513,16 +539,9 @@ fn fs_world(input: VertexOut) -> @location(0) vec4<f32> {
         return finish(albedo.rgb, albedo.a);
     }
 
-    // Linear light, as Radiance baked it: 1.0 is a surface lit to full, and
-    // a lamp against a wall is many times that.
-    var light = vec3<f32>(MIN_AMBIENT);
-    if (camera.params.z > 0.5) {
-        let sampled = textureSample(lightmap_texture, lightmap_sampler, input.lightmap_uv).rgb;
-        light = max(sampled, vec3<f32>(MIN_AMBIENT));
-    }
-
     // Occlusion darkens what the surface shadows itself, which the lightmap
     // cannot: its luxels are far too coarse to see into a crevice.
+    var light = arriving;
     if (has_map(MAP_AO)) {
         let ao = textureSample(ao_texture, base_sampler, input.uv).r;
         light = light * ao;
@@ -551,7 +570,7 @@ fn fs_world(input: VertexOut) -> @location(0) vec4<f32> {
     // model shader already tells for props. What it buys is that a normal map
     // does something on a wall -- the alternative being that it does nothing
     // at all and looks broken.
-    if (has_map(MAP_NORMAL) && normal_strength() > 0.0) {
+    if (baked && has_map(MAP_NORMAL) && normal_strength() > 0.0) {
         let key = normalize(vec3<f32>(0.3, 0.4, 0.9));
         // Half-Lambert: light wraps past the terminator rather than clamping
         // to black, because the baked light already arrived from everywhere

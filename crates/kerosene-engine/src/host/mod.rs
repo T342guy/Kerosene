@@ -19,10 +19,9 @@ use kerosene_entity::ModelRole;
 use kerosene_math::Pose;
 use kerosene_render::decals::{Cut, DecalSpec};
 use kerosene_render::gpu::{
-    CameraUniform, Display, GpuModel, GpuProbes, LineVertex, MapResources, ModelInstance,
-    ModelUniform, Renderer, ToneMapOperator, load_model,
+    CameraUniform, DecalDraw, Display, GpuDecals, GpuModel, GpuProbes, LineVertex, MapResources,
+    Materials, ModelInstance, ModelUniform, Renderer, ToneMapOperator, load_model,
 };
-use kerosene_render::gpu::{DecalDraw, GpuDecals};
 use kerosene_render::lights::{DynamicLight, LightFrame};
 use kerosene_render::mesh::model_chunks;
 use kerosene_render::ui::{PanelQuad, UiRenderer};
@@ -38,23 +37,23 @@ mod draw;
 mod gfx;
 mod keys;
 mod props;
-mod sections;
+mod worlds;
 
 use gfx::*;
 use keys::*;
 use props::*;
-use sections::*;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
+use worlds::*;
 
 struct App {
     engine: Engine,
     config: EngineConfig,
     gfx: Option<Gfx>,
-    map: Option<LoadedMap>,
+    worlds: LoadedWorlds,
     last_frame: Instant,
     /// Whether the mouse is captured for looking around.
     mouse_captured: bool,
@@ -62,8 +61,7 @@ struct App {
     /// Seconds since the last `r_speeds` report.
     since_report: f32,
     console_ui: ConsoleUi,
-    /// Uploaded `.kmdl` models, keyed by the name an entity refers to them by.
-    model_cache: HashMap<String, Option<GpuModel>>,
+    models: ModelCache,
     probes: ProbeCache,
     /// How many static props the map has, for `r_speeds`.
     static_props: usize,
@@ -99,13 +97,13 @@ pub fn run_with(config: EngineConfig, game: Box<dyn Game>) -> anyhow::Result<()>
         engine: Engine::with_game(&config, game),
         config,
         gfx: None,
-        map: None,
+        worlds: LoadedWorlds::default(),
         last_frame: Instant::now(),
         mouse_captured: false,
         stats: FrameStats::default(),
         since_report: 0.0,
         console_ui: ConsoleUi::new(),
-        model_cache: HashMap::new(),
+        models: ModelCache::default(),
         probes: ProbeCache::default(),
         static_props: 0,
         decal_cache: DecalCache::default(),
@@ -400,7 +398,7 @@ impl App {
         if wants {
             self.engine.input.release_all();
             self.set_mouse_capture(false);
-        } else if self.engine.level.is_some() && !self.console_ui.open {
+        } else if self.engine.has_scene() && !self.console_ui.open {
             self.set_mouse_capture(true);
         }
     }
@@ -524,23 +522,7 @@ impl App {
             return;
         }
 
-        // Rebuild GPU resources when a map loads -- by generation, not by
-        // name, so `map x` typed after recompiling x shows the new geometry
-        // rather than colliding with it while drawing the old.
-        let current = self
-            .engine
-            .level
-            .as_ref()
-            .map(|_| self.engine.load_generation());
-        let loaded = self.map.as_ref().map(|m| m.generation);
-        if current != loaded {
-            self.rebuild_map();
-            // The view is the host's -- it comes from the mouse -- so a new
-            // map's spawn facing, a saved game's, or the one a level change
-            // carried across, is taken here or never seen.
-            self.engine.input.view_angles = self.engine.player.view_angles;
-        }
-        self.stream_sections();
+        self.sync_worlds();
 
         if self.occluded {
             // Nothing to draw into that anyone can see. A short sleep, so
@@ -592,93 +574,6 @@ impl App {
                     .console
                     .print(format!("{result}\nwrote {}", at.display())),
                 Err(e) => self.engine.console.error(format!("bench: {e}")),
-            }
-        }
-    }
-
-    fn rebuild_map(&mut self) {
-        let (Some(gfx), Some(level)) = (&self.gfx, &self.engine.level) else {
-            self.map = None;
-            return;
-        };
-
-        // Models are per map: a `.kmdl` that failed to load, and was then
-        // compiled, gets its retry on the next load rather than on restart.
-        self.model_cache.clear();
-        self.probes.clear();
-        let world = &level.world;
-        let probes = GpuProbes::upload(&gfx.device, &gfx.queue, world.cubemaps.as_ref());
-        let mut sections: Vec<Option<MapResources>> = Vec::new();
-        sections.resize_with(world.section_count(), || None);
-        self.map = Some(LoadedMap {
-            generation: self.engine.load_generation(),
-            world: world.clone(),
-            sections,
-            probes,
-        });
-        self.engine.console.print(format!(
-            "{} surfaces, {} triangles, {} materials, {} lightmaps",
-            world.chunks.len(),
-            world.indices.len() / 3,
-            world.materials.len(),
-            world.lightmaps.len(),
-        ));
-        self.upload_section(0);
-    }
-
-    /// Put a section on the GPU.
-    fn upload_section(&mut self, section: usize) {
-        let (Some(gfx), Some(map)) = (&self.gfx, self.map.as_mut()) else {
-            return;
-        };
-        let loaded = MapResources::upload(
-            &gfx.device,
-            &gfx.queue,
-            &gfx.renderer,
-            &map.world,
-            section,
-            &map.probes,
-            &self.engine.vfs,
-        );
-        for missing in &loaded.missing_materials {
-            self.engine
-                .console
-                .warn(format!("missing material: {missing}"));
-        }
-        map.sections[section] = Some(loaded);
-    }
-
-    /// Upload and drop streamed sections as the engine's decision changes.
-    fn stream_sections(&mut self) {
-        /// How long a frame may spend on it. At least one goes up, or a slow
-        /// disk would never get anywhere.
-        const BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
-        use crate::streaming::SectionState;
-
-        let started = Instant::now();
-        let count = self.map.as_ref().map_or(0, |map| map.sections.len());
-        for section in 1..count {
-            let (Some(map), Some(level)) = (self.map.as_mut(), &self.engine.level) else {
-                return;
-            };
-            let here = map.sections[section].is_some();
-            match level.streaming.state(section) {
-                SectionState::Unloaded if here => {
-                    map.sections[section] = None;
-                    self.engine
-                        .console
-                        .developer(format!("section {section} unloaded"));
-                }
-                SectionState::Wanted if !here && started.elapsed() < BUDGET => {
-                    self.upload_section(section);
-                    self.engine
-                        .console
-                        .developer(format!("section {section} loaded"));
-                    self.engine.section_loaded(section);
-                }
-                // It was let go and wanted again before anyone noticed.
-                SectionState::Wanted if here => self.engine.section_loaded(section),
-                _ => {}
             }
         }
     }

@@ -3,6 +3,7 @@
 //! acoustics, triggers).
 
 use super::*;
+use kerosene_world::{Sweep, Turned};
 
 impl Engine {
     /// Set the master volume from `volume`, or silence while in the
@@ -26,7 +27,7 @@ impl Engine {
         self.tick_count += 1;
         self.player.previous_origin = self.player.movement.origin;
         self.player.previous_view_height = self.player.movement.view_height;
-        self.remember_drawn_poses();
+        self.entities.begin_tick();
         let player_fov = self.console.float("cl_fov");
         self.view.tick(self.time, dt, player_fov);
 
@@ -37,11 +38,11 @@ impl Engine {
 
         self.with_game_mut(|game, engine| game.pre_tick(engine, input, dt));
 
-        if let Some(level) = &self.level {
+        if self.has_scene() {
             // Rebuilt each tick: a door that moved since the last one has to
             // block where it is now, not where it was -- and so does a prop
             // the player just kicked.
-            let world = PlayerCollision::new(&level.world, &self.entities, &self.physics);
+            let world = PlayerCollision::new(&self.scenes, &self.entities, &self.physics);
             let mut params = self.movement_params();
             if input.walk {
                 params.max_speed = params
@@ -119,15 +120,6 @@ impl Engine {
         }
         self.player.attack_held = input.attack;
 
-        // Snapshot every brush model's pose before entity I/O has a chance to
-        // move it this tick, so rendering has both ends of the motion to
-        // interpolate between.
-        self.previous_brush_poses = self
-            .entities
-            .iter()
-            .filter_map(|e| e.brush_model.map(|m| (m, (e.origin, e.angles))))
-            .collect();
-
         self.update_triggers(dt);
         self.update_touchers();
         self.entities.run(dt);
@@ -136,7 +128,7 @@ impl Engine {
 
         // Rigid-body props: give new ones bodies, simulate, and write each
         // body's pose back so the renderer draws it where the physics put it.
-        if self.level.is_some() {
+        if self.has_scene() {
             // The player goes in first, so a prop meets them where they are
             // this tick rather than where they were last one.
             let hull = self.player.movement.hull();
@@ -167,12 +159,9 @@ impl Engine {
                     // Clamp the reach to whatever the world allows, keeping the
                     // prop's own half-extent clear of the surface it meets.
                     let mut reach = distance;
-                    if let (Some(level), Some(half)) =
-                        (&self.level, self.physics.prop_half_extent(held.id))
-                    {
+                    if let Some(half) = self.physics.prop_half_extent(held.id) {
                         let margin = half.x.max(half.y).max(half.z);
-                        let world = LevelCollision::new(&level.world, &self.entities);
-                        let trace = world.trace(
+                        let trace = self.collision().trace(
                             eye,
                             eye + forward * distance,
                             Vec3::ZERO,
@@ -206,10 +195,15 @@ impl Engine {
             }
 
             self.physics
-                .sync_and_step(dt, &mut self.entities, &self.vfs);
+                .sync_and_step(dt, &mut self.entities, &self.scenes, &self.vfs);
+            // What hangs from a prop, which has only now moved.
+            self.entities.follow_parents();
             self.impact_sounds();
             self.animations.tick(&mut self.entities, &self.vfs);
         }
+        self.move_entity_sounds();
+        // A scene goes when the entity it hangs from does.
+        self.reap_scenes();
         self.update_streaming(dt);
 
         // Only when a script asked for it: the snapshot a hook reads is
@@ -238,35 +232,39 @@ impl Engine {
     /// hulls in step with the answer. The host reads the same answer to
     /// build and drop the GPU data.
     pub(super) fn update_streaming(&mut self, dt: f32) {
-        let Some(level) = self.level.as_mut() else {
-            return;
-        };
-        if level.streaming.is_static() {
+        if self.scenes.iter().all(|s| s.streaming.is_static()) {
             return;
         }
-        let cluster = level.world.cluster_at(self.player.movement.origin);
         let keep_alive = self.physics.awake_prop_positions();
         let enabled = self.console.bool("sv_stream");
         let linger = self.console.float("sv_stream_linger").max(0.0);
-        if level
-            .streaming
-            .update(&level.world, cluster, &keep_alive, dt, enabled, linger)
-        {
-            self.physics.sync_sections(&level.world, &level.streaming);
+        let mut changed = false;
+        for scene in self.scenes.iter_mut() {
+            let pose = scene.pose(&self.entities);
+            let inside = |p: Vec3| pose.to_local(p);
+            let cluster = scene.world.cluster_at(inside(self.player.movement.origin));
+            let keep_alive: Vec<Vec3> = keep_alive.iter().map(|&p| inside(p)).collect();
+            changed |=
+                scene
+                    .streaming
+                    .update(&scene.world, cluster, &keep_alive, dt, enabled, linger);
+        }
+        if changed {
+            self.physics.sync_scenes(&self.scenes, &self.entities);
         }
     }
 
-    /// The streaming state of the loaded level, for the host.
+    /// The streaming state of the scene the game is in.
     pub fn streaming(&self) -> Option<&crate::streaming::Streaming> {
-        self.level.as_ref().map(|l| &l.streaming)
+        self.scenes.main().map(|s| &s.streaming)
     }
 
     /// The host finished building a section's GPU data.
-    pub fn section_loaded(&mut self, section: usize) {
-        if let Some(level) = self.level.as_mut()
-            && level.streaming.mark_loaded(section)
+    pub fn section_loaded(&mut self, scene: kerosene_entity::SceneId, section: usize) {
+        if let Some(scene) = self.scenes.get_mut(scene)
+            && scene.streaming.mark_loaded(section)
         {
-            self.physics.sync_sections(&level.world, &level.streaming);
+            self.physics.sync_scenes(&self.scenes, &self.entities);
         }
     }
 
@@ -298,11 +296,8 @@ impl Engine {
                             ReverbParams::PRESETS.join(", ")
                         ));
                     }
-                    match self
-                        .level
-                        .as_ref()
-                        .and_then(|level| acoustics::surroundings(&level.world, eye))
-                    {
+                    let around = self.scenes.around(&self.entities, eye);
+                    match around.and_then(|(s, eye)| acoustics::surroundings(&s.world, eye)) {
                         Some(here) => {
                             room = Some(here.room);
                             here.params
@@ -313,10 +308,8 @@ impl Engine {
             }
         };
         if debug >= 1 && room != self.audio.room {
-            match (
-                room,
-                self.level.as_ref().and_then(|l| l.world.acoustics.as_ref()),
-            ) {
+            let around = self.scenes.around(&self.entities, eye);
+            match (room, around.and_then(|(s, _)| s.world.acoustics.as_ref())) {
                 (Some(index), Some(a)) => {
                     let r = &a.rooms[index as usize];
                     self.console.print(format!(
@@ -340,37 +333,33 @@ impl Engine {
         self.audio.set_reverb(params);
 
         let wet = if params.enabled { params.wet } else { 0.0 };
-        match &self.level {
-            Some(level) if occlusion_on => {
-                let world = &level.world;
-                let here = world.cluster_at(eye);
-                self.audio.update_voices(eye, wet, air_on, |source| {
-                    match acoustics::reach(world, eye, here, &basis, source) {
-                        acoustics::Reach::Clear => Some(0.0),
-                        acoustics::Reach::Occluded(o) => Some(o),
-                        acoustics::Reach::Unreachable => None,
-                    }
+        if occlusion_on && self.has_scene() {
+            let ear = acoustics::Ear::new(&self.scenes, &self.entities, eye, basis);
+            self.audio
+                .update_voices(eye, wet, air_on, |source| match ear.hears(source) {
+                    acoustics::Reach::Clear => Some(0.0),
+                    acoustics::Reach::Occluded(o) => Some(o),
+                    acoustics::Reach::Unreachable => None,
                 });
-            }
-            _ => self.audio.update_voices(eye, wet, air_on, |_| Some(0.0)),
+        } else {
+            self.audio.update_voices(eye, wet, air_on, |_| Some(0.0));
         }
     }
 
     /// Tell every trigger whether the player is inside it, and take the
     /// damage the ones that deal it are dealing.
     pub(super) fn update_triggers(&mut self, dt: f32) {
-        let Some(level) = &self.level else { return };
         let hull = self.player.movement.hull();
         let player_box = Aabb::new(
             self.player.movement.origin + hull.mins,
             self.player.movement.origin + hull.maxs,
         );
 
-        let triggers: Vec<(EntityId, usize, Vec3, Angles)> = self
+        let triggers: Vec<EntityId> = self
             .entities
             .iter()
-            .filter(|e| is_trigger_class(&e.classname))
-            .filter_map(|e| e.brush_model.map(|m| (e.id, m, e.origin, e.angles)))
+            .filter(|e| is_trigger_class(&e.classname) && e.scene_model.is_some())
+            .map(|e| e.id)
             .collect();
 
         let player_entity = self.player.entity;
@@ -378,16 +367,11 @@ impl Engine {
         let mut entered: Vec<EntityId> = Vec::new();
         // Asked for once, and only if some trigger wants them.
         let mut prop_boxes: Option<Vec<(EntityId, Aabb)>> = None;
-        for (id, model_index, origin, angles) in triggers {
-            let Some(model) = level.world.models.get(model_index) else {
+        for id in triggers {
+            let Some(volume) = self.trigger_volume(id) else {
                 continue;
             };
-            // Placed the way it is drawn and collided with, so a trigger
-            // brush given `angles` fires where it appears to be.
-            let moved = Pose::new(origin, angles).bounds_of(model.bounds());
-            // A box overlap is enough: trigger brushes are convex volumes and
-            // the exact brush test costs more than it is worth here.
-            let inside = moved.intersects(&player_box);
+            let inside = volume.touches(&player_box);
 
             // Gathered before the touch update, because a `trigger_once`
             // removes itself in there and would otherwise deal nothing on the
@@ -422,7 +406,7 @@ impl Engine {
                 prop_boxes
                     .get_or_insert_with(|| self.physics.prop_boxes())
                     .iter()
-                    .find(|(_, b)| b.intersects(&moved))
+                    .find(|(_, b)| volume.touches(b))
                     .map(|(prop, _)| *prop)
             } else {
                 None
@@ -451,6 +435,20 @@ impl Engine {
         if hurt > 0.0 {
             self.hurt_player(hurt, "hurt");
         }
+    }
+
+    /// Where a trigger is, to be asked what is in it.
+    fn trigger_volume(&self, id: EntityId) -> Option<TriggerVolume> {
+        let entity = self.entities.get(id)?;
+        let world = &self.scenes.get(entity.scene)?.world;
+        let model = entity.scene_model?;
+        let pose = entity.pose();
+        Some(TriggerVolume {
+            bounds: pose.bounds_of(world.models.get(model)?.bounds()),
+            pose,
+            model,
+            world: world.clone(),
+        })
     }
 
     /// Act on a trigger the player has just entered.
@@ -485,5 +483,41 @@ impl Engine {
                 )),
             }
         }
+    }
+}
+
+/// The space a trigger takes up, where it is.
+struct TriggerVolume {
+    bounds: Aabb,
+    pose: Pose,
+    model: usize,
+    world: Arc<World>,
+}
+
+impl TriggerVolume {
+    /// Whether any of a box is in it.
+    ///
+    /// By the box around the trigger, which is what most triggers are. One
+    /// that has been turned is not its box any more, and is asked itself.
+    fn touches(&self, other: &Aabb) -> bool {
+        if !self.bounds.intersects(other) {
+            return false;
+        }
+        if !self.pose.is_rotated() {
+            return true;
+        }
+        let middle = other.center();
+        let sweep = Sweep {
+            start: middle,
+            end: middle,
+            mins: other.min - middle,
+            maxs: other.max - middle,
+            mask: u32::MAX,
+        };
+        let mut turned = Turned::default();
+        let trace = self
+            .world
+            .trace_placed(self.model, &self.pose, &sweep, &mut turned);
+        trace.start_solid
     }
 }

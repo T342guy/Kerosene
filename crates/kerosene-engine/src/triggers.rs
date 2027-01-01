@@ -85,7 +85,8 @@ pub fn push_of(world: &EntityWorld, id: EntityId) -> Option<(Vec3, f32)> {
     if dir.length_squared() < 1e-6 || speed == 0.0 {
         return None;
     }
-    Some((dir, speed))
+    // Hung from something, it pushes the way that has turned it.
+    Some((world.direction_of(id, dir), speed))
 }
 
 /// Where a `trigger_teleport` sends things, if it is one.
@@ -157,7 +158,7 @@ entity { "classname" "math_counter" "targetname" "counter" }
     fn world_from(src: &str) -> EntityWorld {
         let mut w = EntityWorld::new(kerosene_game::registry());
         let kv = KeyValues::parse(src).expect("test map parses");
-        w.load_from_kv(&kv).expect("entities load");
+        w.load_from_kv(&kv);
         w
     }
 

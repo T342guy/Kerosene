@@ -17,9 +17,9 @@
 //! them with no window on the desktop.
 
 use anyhow::{Context, Result, bail};
+use kerosene_engine::Game;
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
-use kerosene_engine::{Game, LevelCollision};
 use kerosene_map::{Entity, Map, Solid};
 use kerosene_math::{Aabb, Vec3};
 use kerosene_physics::CollisionWorld;
@@ -237,7 +237,7 @@ fn play(level: &Level) -> Result<Value> {
     let mut loads = Vec::new();
     for _ in 0..LOADS {
         let started = Instant::now();
-        engine.load_map(&level.name)?;
+        engine.load_scene(&level.name)?;
         loads.push(started.elapsed());
     }
 
@@ -270,8 +270,7 @@ fn play(level: &Level) -> Result<Value> {
 /// Sweeps of the player's box, and rays, around everything in the level: how
 /// many a millisecond each.
 fn traces(engine: &Engine) -> Result<(f64, f64)> {
-    let level = engine.level().context("the level is loaded")?;
-    let world = LevelCollision::new(&level.world, &engine.entities);
+    let world = engine.collision();
     let around: Vec<Vec3> = engine.entities.iter().map(|e| e.origin).collect();
     let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
     let moves: Vec<(Vec3, Vec3)> = (0..TRACES)

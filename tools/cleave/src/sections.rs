@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Which section each shape belongs to, and the cordon.
 //!
-//! A section is a visgroup the designer marked as streamed; the engine loads
-//! and unloads its geometry around the player. Cleave numbers them in the
-//! order the visgroup tree lists them, section 0 being the world -- every
-//! shape in no streamed group -- and tags each shape with its number. A shape
-//! can also name its section outright with `"section" "name"`, for a map
-//! written by hand or by a tool that has no visgroups.
+//! A section is a part of a level whose geometry the engine loads and unloads
+//! around the player. A prefab placed as `streamed` is one, and so is every
+//! shape with the same `"section" "name"`. Section 0 is the rest, and is
+//! always there.
 //!
 //! The cordon is the other thing the editor says about which shapes to
 //! compile: a box, and only what is at least partly in it is built, with
@@ -15,7 +13,6 @@
 use crate::Warning;
 use kerosene_map::{Map, Mesh, Solid};
 use kerosene_math::Aabb;
-use std::collections::HashMap;
 
 /// A part of a level loaded and unloaded as one.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,82 +22,43 @@ pub struct Section {
 }
 
 /// The sections of one compile.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SectionTable {
     pub sections: Vec<Section>,
-    by_visgroup: HashMap<u32, u16>,
-    by_name: HashMap<String, u16>,
+}
+
+impl Default for SectionTable {
+    fn default() -> Self {
+        let world = Section {
+            name: kerosene_world::WORLD_SECTION.into(),
+            bounds: Aabb::EMPTY,
+        };
+        SectionTable {
+            sections: vec![world],
+        }
+    }
 }
 
 impl SectionTable {
-    /// One section per streamed visgroup, depth first, after the world.
-    pub fn of(map: &Map) -> SectionTable {
-        let mut table = SectionTable {
-            sections: vec![Section {
-                name: kerosene_world::WORLD_SECTION.into(),
-                bounds: Aabb::EMPTY,
-            }],
-            ..Default::default()
+    /// The section a shape of the world is in, by its `section` key, growing
+    /// that section's bounds to hold it.
+    pub fn assign(&mut self, mesh: &Mesh) -> u16 {
+        let Some(name) = mesh.get("section").map(str::trim).filter(|n| !n.is_empty()) else {
+            return 0;
         };
-        for group in map.sections() {
-            let index = table.sections.len() as u16;
-            table.sections.push(Section {
-                name: group.name.clone(),
+        let known = self.sections[1..]
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(name));
+        let index = known.map_or(self.sections.len(), |i| i + 1);
+        if index == self.sections.len() {
+            self.sections.push(Section {
+                name: name.to_string(),
                 bounds: Aabb::EMPTY,
             });
-            table.by_visgroup.insert(group.id, index);
-            table
-                .by_name
-                .entry(group.name.to_ascii_lowercase())
-                .or_insert(index);
         }
-        table
-    }
-
-    /// The section a shape of the world is in, growing that section's bounds
-    /// to hold it. One in two streamed groups takes the first and is
-    /// reported; a `section` key names one by name, making it if need be.
-    pub fn assign(&mut self, mesh: &Mesh, warnings: &mut Vec<Warning>) -> u16 {
-        let mut index = 0u16;
-        let mut groups = mesh
-            .editor
-            .visgroups
-            .iter()
-            .filter_map(|id| self.by_visgroup.get(id).copied());
-        if let Some(first) = groups.next() {
-            index = first;
-            if groups.next().is_some() {
-                warnings.push(Warning {
-                    id: mesh.id,
-                    message: format!(
-                        "is in more than one streamed visgroup; compiled into '{}'",
-                        self.sections[first as usize].name
-                    ),
-                });
-            }
-        }
-        if index == 0
-            && let Some(name) = mesh.get("section").map(str::trim).filter(|n| !n.is_empty())
-        {
-            let key = name.to_ascii_lowercase();
-            index = match self.by_name.get(&key) {
-                Some(&i) => i,
-                None => {
-                    let i = self.sections.len() as u16;
-                    self.sections.push(Section {
-                        name: name.to_string(),
-                        bounds: Aabb::EMPTY,
-                    });
-                    self.by_name.insert(key, i);
-                    i
-                }
-            };
-        }
-        if index != 0 {
-            let section = &mut self.sections[index as usize];
-            section.bounds = section.bounds.union(&mesh.bounds());
-        }
-        index
+        let section = &mut self.sections[index];
+        section.bounds = section.bounds.union(&mesh.bounds());
+        index as u16
     }
 }
 
@@ -131,7 +89,9 @@ pub fn cordon(map: &Map, bounds: Aabb) -> (Map, Vec<Warning>) {
         if !e.solids.is_empty() || !e.meshes.is_empty() {
             return keep(e);
         }
-        let inside = bounds.contains_point(e.origin());
+        // What a baked prefab hangs from costs nothing, and what is left of
+        // the prefab looks for it.
+        let inside = bounds.contains_point(e.origin()) || e.has("baked");
         started |= inside && e.classname() == "info_player_start";
         inside
     });
@@ -202,38 +162,20 @@ mod tests {
     }
 
     #[test]
-    fn sections_come_from_streamed_visgroups_and_section_keys() {
-        let mut map = Map::new();
-        let cave = map.add_visgroup("Cave", None);
-        map.visgroup_mut(cave).unwrap().stream = true;
-        let plain = map.add_visgroup("Not streamed", None);
-        let mut a = Solid::cube(Aabb::new(Vec3::ZERO, Vec3::splat(64.0)), "dev/grid");
-        a.editor.add_to_visgroup(plain);
-        a.editor.add_to_visgroup(cave);
-        let mut b = Solid::cube(
-            Aabb::new(Vec3::splat(128.0), Vec3::splat(192.0)),
-            "dev/grid",
-        );
-        b.set("section", "Attic");
-        let c = Solid::cube(
-            Aabb::new(Vec3::splat(256.0), Vec3::splat(300.0)),
-            "dev/grid",
-        );
-
-        let mut table = SectionTable::of(&map);
-        let mut warnings = Vec::new();
-        let [a, b, c] = [a, b, c].map(|s| Mesh::from_solid(&s, || 0));
-        assert_eq!(table.assign(&a, &mut warnings), 1);
-        assert_eq!(
-            table.assign(&b, &mut warnings),
-            2,
-            "a named section is made"
-        );
-        assert_eq!(table.assign(&c, &mut warnings), 0);
-        assert!(warnings.is_empty());
-        assert_eq!(table.sections.len(), 3);
-        assert_eq!(table.sections[1].name, "Cave");
-        assert_eq!(table.sections[1].bounds, a.bounds());
-        assert_eq!(table.sections[2].name, "Attic");
+    fn a_section_is_everything_that_names_it() {
+        let mut table = SectionTable::default();
+        let at = |x: f32, section: &str| {
+            let bounds = Aabb::new(Vec3::splat(x), Vec3::splat(x + 64.0));
+            let mut mesh = Mesh::from_solid(&Solid::cube(bounds, "dev/grid"), || 0);
+            mesh.set("section", section);
+            mesh
+        };
+        assert_eq!(table.assign(&at(0.0, "Attic")), 1);
+        assert_eq!(table.assign(&at(100.0, "")), 0);
+        assert_eq!(table.assign(&at(200.0, "cellar")), 2);
+        assert_eq!(table.assign(&at(300.0, "attic")), 1);
+        let attic = &table.sections[1];
+        assert_eq!(attic.name, "Attic");
+        assert_eq!(attic.bounds, Aabb::new(Vec3::ZERO, Vec3::splat(364.0)));
     }
 }

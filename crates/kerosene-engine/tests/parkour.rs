@@ -15,7 +15,7 @@ const TICK: f32 = 1.0 / 64.0;
 /// these convars.
 fn beside_the_wall(convars: &str) -> Engine {
     let mut engine = common::stock(&EngineConfig::default());
-    engine.load_map("kerosene_room").unwrap();
+    engine.load_scene("kerosene_room").unwrap();
     engine.console.execute_user(convars);
     // The wall itself, found rather than known.
     let chest = engine.player.movement.origin + Vec3::Z * 40.0;

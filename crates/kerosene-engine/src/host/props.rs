@@ -4,6 +4,77 @@
 use super::*;
 use kerosene_entity::EntityId;
 use kerosene_math::{Aabb, Angles, Mat4, Vec3};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+/// Uploaded `.kmdl` models, by the name an entity refers to them by.
+///
+/// Read on the engine's workers, so that the first of something to be spawned
+/// does not stop the game: it is drawn a frame or two later. What the game
+/// starts with is waited for.
+#[derive(Default)]
+pub(super) struct ModelCache {
+    models: HashMap<String, Loading>,
+    /// Whether the game has started.
+    started: bool,
+}
+
+enum Loading {
+    Coming(Receiver<Option<GpuModel>>),
+    Here(Option<Box<GpuModel>>),
+}
+
+impl ModelCache {
+    /// A model, if it is there.
+    pub(super) fn get(&self, name: &str) -> Option<&GpuModel> {
+        match self.models.get(name)? {
+            Loading::Here(model) => model.as_deref(),
+            Loading::Coming(_) => None,
+        }
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.models.contains_key(name)
+    }
+
+    /// Have these loaded. Returns the names of those that turned out not to
+    /// be there, each of them once.
+    pub(super) fn want(&mut self, names: Vec<String>, gfx: &Gfx, engine: &Engine) -> Vec<String> {
+        for name in names {
+            self.models.entry(name.clone()).or_insert_with(|| {
+                let (send, receive) = channel();
+                let (device, vfs) = (gfx.device.clone(), engine.vfs.clone());
+                let materials = gfx.renderer.materials.clone();
+                engine.spawn_job(move || {
+                    _ = send.send(load_model(&device, &materials, &vfs, &name));
+                });
+                Loading::Coming(receive)
+            });
+        }
+        let wait = !std::mem::replace(&mut self.started, true);
+        let mut missing = Vec::new();
+        for (name, model) in &mut self.models {
+            let Loading::Coming(coming) = model else {
+                continue;
+            };
+            let came = match wait {
+                true => coming.recv().ok().flatten(),
+                false => match coming.try_recv() {
+                    Err(TryRecvError::Empty) => continue,
+                    came => came.ok().flatten(),
+                },
+            };
+            if came.is_none() {
+                missing.push(name.clone());
+            }
+            *model = Loading::Here(came.map(Box::new));
+        }
+        missing
+    }
+
+    pub(super) fn clear(&mut self) {
+        *self = ModelCache::default();
+    }
+}
 
 /// A prop drawn on its own: a physics prop, or an animated one.
 pub(super) struct Prop {
@@ -16,8 +87,8 @@ pub(super) struct Prop {
     pub(super) bounds: Aabb,
 }
 
-/// Where a model held `offset` from the eye and turned by `angles` goes in the
-/// world, for it to look the way a camera of `fov` degrees would see it.
+/// Where a model held `offset` from the eye and turned by `angles` goes, for it
+/// to look the way a camera of `fov` degrees would see it.
 ///
 /// A gun drawn with a wide view is stretched out of shape and a long way off,
 /// so it has a field of view of its own. Squeezing it toward the line of sight
@@ -48,7 +119,7 @@ pub(super) struct StaticRange {
 }
 
 /// The static props each view can see, as one list of instances and each
-/// view's ranges of it.
+/// view's ranges of it. Where each copy is given is from `eye`.
 ///
 /// An instanced draw takes a run of the buffer, so what one view can see has
 /// to lie together: each gets a list of its own, and a prop that three views
@@ -56,6 +127,7 @@ pub(super) struct StaticRange {
 pub(super) fn cull_statics(
     groups: &[StaticGroup],
     views: &[Option<Frustum>],
+    eye: Vec3,
 ) -> (Vec<ModelInstance>, Vec<Vec<StaticRange>>) {
     // Once each, not once per view: turning a box is the expensive half.
     let boxes: Vec<Vec<Aabb>> = groups
@@ -79,7 +151,9 @@ pub(super) fn cull_statics(
                     .iter()
                     .zip(boxes)
                     .filter(|(_, bounds)| in_view(view.as_ref(), bounds));
-                instances.extend(seen.map(|((pose, probe), _)| ModelInstance::new(*pose, *probe)));
+                instances.extend(
+                    seen.map(|((pose, probe), _)| ModelInstance::new(from_eye(pose, eye), *probe)),
+                );
                 let count = instances.len() as u32 - first;
                 if count > 0 {
                     ranges.push(StaticRange {
@@ -93,6 +167,12 @@ pub(super) fn cull_statics(
         })
         .collect();
     (instances, ranges)
+}
+
+/// A pose, as it is from the eye: what the GPU is given. See
+/// [`Renderer::update_models`].
+pub(super) fn from_eye(pose: &Pose, eye: Vec3) -> Pose {
+    Pose::new(pose.origin - eye, pose.angles)
 }
 
 /// Whether any of a box is in a view. Everything is in no view at all, which
@@ -212,7 +292,7 @@ mod tests {
     #[test]
     fn each_view_draws_the_props_in_front_of_it() {
         let groups = [crates_at(&[AHEAD, BEHIND, AHEAD * 2.0])];
-        let (instances, views) = cull_statics(&groups, &[looking(0.0), looking(180.0)]);
+        let (instances, views) = cull_statics(&groups, &[looking(0.0), looking(180.0)], Vec3::ZERO);
         assert_eq!(count(&views[0]), 2);
         assert_eq!(count(&views[1]), 1);
         // And each range really is the ones that view sees.
@@ -225,8 +305,17 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_is_drawn_where_it_is_from_the_eye() {
+        let far = Vec3::new(120_000.0, -90_000.0, 64.0);
+        let group = crates_at(&[far + AHEAD]);
+        let (instances, _) = cull_statics(&[group], &[None], far);
+        let at = instances[0].transform[3];
+        assert_eq!(Vec3::new(at[0], at[1], at[2]), AHEAD);
+    }
+
+    #[test]
     fn a_model_no_view_has_is_not_drawn_at_all() {
-        let (instances, views) = cull_statics(&[crates_at(&[BEHIND])], &[looking(0.0)]);
+        let (instances, views) = cull_statics(&[crates_at(&[BEHIND])], &[looking(0.0)], Vec3::ZERO);
         assert!(instances.is_empty());
         assert!(views[0].is_empty());
     }
@@ -237,7 +326,7 @@ mod tests {
             let mut group = crates_at(&[]);
             let pose = Pose::new(Vec3::new(x, 0.0, 0.0), Angles::new(0.0, yaw, 0.0));
             group.copies.push((pose, NO_PROBE));
-            let (_, views) = cull_statics(&[group], &[looking(0.0)]);
+            let (_, views) = cull_statics(&[group], &[looking(0.0)], Vec3::ZERO);
             count(&views[0]) == 1
         };
         // Its middle is behind the eye and its near side is not.
@@ -249,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_view_of_everything_sees_everything() {
-        let (_, views) = cull_statics(&[crates_at(&[AHEAD, BEHIND])], &[None]);
+        let (_, views) = cull_statics(&[crates_at(&[AHEAD, BEHIND])], &[None], Vec3::ZERO);
         assert_eq!(count(&views[0]), 2);
     }
 

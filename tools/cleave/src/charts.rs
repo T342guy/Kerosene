@@ -60,8 +60,9 @@ fn section_of(shapes: &[Shape], f: &Fragment) -> u16 {
     shapes[f.shape as usize].section
 }
 
-/// Group the fragments of every model into charts, and pack those.
-pub fn lay_out(shapes: &[Shape], fragments: &[Fragment]) -> (Vec<Group>, Vec<Page>) {
+/// Group the fragments of every model into charts, and pack those. For a
+/// scene that is not to be `baked` there are none.
+pub fn lay_out(shapes: &[Shape], fragments: &[Fragment], baked: bool) -> (Vec<Group>, Vec<Page>) {
     let mut groups = Vec::new();
     let mut lit = vec![false; fragments.len()];
     // An edge, by model and the way round it is walked: what is on the other
@@ -70,7 +71,7 @@ pub fn lay_out(shapes: &[Shape], fragments: &[Fragment]) -> (Vec<Group>, Vec<Pag
     for (i, f) in fragments.iter().enumerate() {
         let shape = &shapes[f.shape as usize];
         let look = &shape.looks[shape.pieces[f.piece as usize].look];
-        if look.surface & (surf::NOLIGHT | surf::SKY | surf::NODRAW) != 0 {
+        if !baked || look.surface & (surf::NOLIGHT | surf::SKY | surf::NODRAW) != 0 {
             groups.push(Group {
                 fragments: vec![i as u32],
                 chart: None,

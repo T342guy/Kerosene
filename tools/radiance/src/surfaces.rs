@@ -141,15 +141,15 @@ impl Surface {
 }
 
 fn facets(world: &World, chart: &Chart) -> Vec<Facet> {
-    let origin = Vec3::from(world.models[chart.model as usize].origin);
+    let pose = world.models[chart.model as usize].pose();
     let page = &world.lightmaps[chart.page as usize];
     let size = Vec2::new(page.width as f32, page.height as f32);
     let corner = Vec2::new(chart.x as f32, chart.y as f32) + 0.5;
     triangles(world, chart)
         .map(|v| Facet {
             flat: v.map(|v| Vec2::from(v.lightmap_uv) * size - corner),
-            points: v.map(|v| origin + Vec3::from(v.position)),
-            normals: v.map(|v| Vec3::from(v.normal)),
+            points: v.map(|v| pose.to_world(Vec3::from(v.position))),
+            normals: v.map(|v| pose.direction_to_world(Vec3::from(v.normal))),
         })
         .collect()
 }

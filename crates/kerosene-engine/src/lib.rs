@@ -46,6 +46,7 @@ pub mod nav;
 pub mod physics;
 pub mod platform;
 pub mod save;
+pub mod scenes;
 pub mod scripting;
 pub mod streaming;
 pub mod trace;
@@ -54,9 +55,10 @@ pub mod ui;
 pub mod view;
 
 pub use collision::{LevelCollision, Mover};
-pub use engine::{Engine, EngineConfig, Level, PlayerState};
+pub use engine::{Engine, EngineConfig, PlayerState};
 pub use game::Game;
 pub use input::{HeldActions, InputState, InputSystem};
+pub use scenes::{Scene, Scenes};
 pub use trace::TraceHit;
 
 /// Megabytes of memory the process is holding, where the system says: Linux,

@@ -3,12 +3,18 @@
 use kerosene_rhi::wgpu;
 
 use super::*;
+use kerosene_entity::SceneId;
+use kerosene_math::{Mat4, Vec3};
 
 /// What one frame draws, gathered before any pass starts.
+///
+/// All of it is where it is in the world, and the GPU is told where each thing
+/// is from the eye: see [`from_eye`].
 struct FrameScene {
     camera: Camera,
-    /// Brush entities: model index and the pose blended between ticks.
-    brush_models: Vec<(usize, Pose)>,
+    /// The loaded scenes, and then every entity that is made of one's
+    /// geometry. Where each comes is its model slot.
+    placed: Vec<Placed>,
     props: Vec<Prop>,
     /// What the player is holding, and its model slot.
     held: Option<(String, usize)>,
@@ -16,6 +22,16 @@ struct FrameScene {
     statics: Vec<Vec<StaticRange>>,
     lights: Vec<DynamicLight>,
     light_frame: LightFrame,
+}
+
+/// Part of a loaded scene, and where it is between the last two ticks.
+struct Placed {
+    scene: SceneId,
+    /// Which of the [`LoadedWorlds`] it is drawn from.
+    world: usize,
+    /// Which of its models: 0 is the scene itself.
+    model: usize,
+    pose: Pose,
 }
 
 impl App {
@@ -62,14 +78,21 @@ impl App {
             ..Default::default()
         };
 
-        let mut uniform = CameraUniform::from_camera(&camera, self.engine.time);
+        // Everything is given to the GPU as it is from the eye, which so is
+        // at the origin: see `Renderer::update_models`.
+        let from_eye = Camera {
+            position: Vec3::ZERO,
+            ..camera
+        };
+        let mut uniform = CameraUniform::from_camera(&from_eye, self.engine.time);
         uniform.set_lightmaps(self.engine.console.bool("r_lightmap"));
         uniform.set_fullbright(self.engine.console.bool("r_fullbright"));
         uniform.set_bumpmap(self.engine.console.float("r_bumpmap"));
         uniform.set_specular(self.engine.console.float("r_specular"));
-        if let Some(level) = &self.engine.level {
-            uniform.set_sky_color(level.sky_color);
-            uniform.set_fog(level.fog.filter(|_| self.engine.console.bool("r_fog")));
+        if self.engine.has_scene() {
+            uniform.set_sky_color(self.engine.sky_color);
+            let fog = self.engine.fog;
+            uniform.set_fog(fog.filter(|_| self.engine.console.bool("r_fog")));
         }
         gfx.renderer.update_camera(&gfx.queue, &uniform);
         let console = &self.engine.console;
@@ -91,18 +114,18 @@ impl App {
         // against, as the camera's is.
         let (lights, light_frame) = self.gather_lights(gfx, &camera);
         self.load_models(gfx);
-        let (brush_models, props, held) = self.gather_models(gfx, &camera, alpha);
-        let statics = self.gather_statics(gfx, &camera, &light_frame);
+        let (placed, props, held) = self.gather_models(gfx, &camera, alpha);
+        let statics = self.gather_statics(gfx, &camera, &light_frame, alpha);
         let scene = FrameScene {
             camera,
-            brush_models,
+            placed,
             props,
             held,
             statics,
             lights,
             light_frame,
         };
-        let (line_buffer, line_count) = self.debug_lines(gfx);
+        let (line_buffer, line_count) = self.debug_lines(gfx, camera.position);
 
         let mut encoder = gfx
             .device
@@ -113,7 +136,7 @@ impl App {
         if let Some(timer) = &mut gfx.timer {
             timer.begin(&mut encoder);
         }
-        self.prepare_ui(gfx, &mut encoder, &uniform);
+        self.prepare_ui(gfx, &mut encoder, &uniform, camera.position);
         self.shadow_passes(gfx, &mut encoder, &scene);
         self.scene_pass(gfx, &mut encoder, &scene, &line_buffer, line_count);
         self.stats.lights = scene.light_frame.drawn.len();
@@ -192,8 +215,7 @@ impl App {
         }
     }
 
-    /// Load any model this frame draws and no frame before it has. A failed
-    /// load is cached as `None` so the warning is not repeated every frame.
+    /// Have any model this frame draws and no frame before it has loaded.
     fn load_models(&mut self, gfx: &Gfx) {
         let entities = &self.engine.entities;
         let wanted: Vec<String> = entities
@@ -201,24 +223,17 @@ impl App {
             .filter(|e| entities.registry.model_role(&e.classname).is_some())
             .filter_map(|e| e.fields.text("model"))
             .chain(self.engine.view_model().map(|held| (&*held.model).into()))
-            .filter(|name| !self.model_cache.contains_key(&**name))
+            .filter(|name| !self.models.has(name))
             .map(|name| name.into_owned())
             .collect();
-        for name in wanted {
-            if self.model_cache.contains_key(&name) {
-                continue;
-            }
-            let vfs = &self.engine.vfs;
-            let model = load_model(&gfx.device, &gfx.queue, &gfx.renderer, vfs, &name);
-            if model.is_none() {
-                self.engine.console.warn(format!("missing model: {name}"));
-            }
-            self.model_cache.insert(name, model);
+        for missing in self.models.want(wanted, gfx, &self.engine) {
+            let said = format!("missing model: {missing}");
+            self.engine.console.warn(said);
         }
     }
 
-    /// Brush and prop poses and bone palettes for this frame, uploaded.
-    /// Returns the brush models and the props to draw, and what the player is
+    /// The poses and bone palettes for this frame, uploaded. Returns what is
+    /// made of a scene's geometry, the props to draw, and what the player is
     /// holding.
     #[allow(clippy::type_complexity)]
     fn gather_models(
@@ -226,19 +241,24 @@ impl App {
         gfx: &mut Gfx,
         camera: &Camera,
         alpha: f32,
-    ) -> (Vec<(usize, Pose)>, Vec<Prop>, Option<(String, usize)>) {
-        // Where each brush entity has got to, blended between the last two
-        // ticks so a door or rotating brush sweeps smoothly instead of
-        // snapping into place each time it thinks. Collision still traces
-        // against the raw current-tick pose; only the drawn position lags by
-        // up to one tick's worth of motion, same as the camera does.
-        let brush_models = self.engine.interpolated_brush_model_poses(alpha);
-        // A brush model's slot is its number, and the props follow them.
-        let slots = brush_models.iter().map(|(model, _)| model + 1).max();
-        let mut poses = vec![ModelUniform::default(); slots.unwrap_or(1)];
-        for (model, pose) in &brush_models {
-            poses[*model] = ModelUniform::from(*pose);
-        }
+    ) -> (Vec<Placed>, Vec<Prop>, Option<(String, usize)>) {
+        let eye = camera.position;
+        // Less the scenes that are not on the GPU yet.
+        let placed = self.engine.drawn_geometry(alpha).into_iter();
+        let placed = placed.filter_map(|(scene, model, pose)| {
+            let world = self.worlds.of(self.engine.scenes.get(scene)?)?;
+            Some(Placed {
+                scene,
+                world,
+                model,
+                pose,
+            })
+        });
+        let placed: Vec<Placed> = placed.collect();
+        let mut poses: Vec<ModelUniform> = placed
+            .iter()
+            .map(|p| from_eye(&p.pose, eye).into())
+            .collect();
 
         let now = self.engine.render_time(alpha);
         let mut palettes = Vec::new();
@@ -246,28 +266,15 @@ impl App {
         let engine = &mut self.engine;
         for entity in engine.entities.iter() {
             let role = engine.entities.registry.model_role(&entity.classname);
-            let pose = match role {
-                // Physics props draw where their body is, blended from where
-                // it was last tick so motion stays smooth between the 64Hz
-                // simulation and a faster display.
-                Some(ModelRole::Physics) => {
-                    let (origin, angles) = engine
-                        .physics
-                        .previous_pose(entity.id)
-                        .unwrap_or((entity.origin, entity.angles));
-                    Pose::new(
-                        origin.lerp(entity.origin, alpha),
-                        angles.slerp(entity.angles, alpha),
-                    )
-                }
-                Some(ModelRole::Animated) => Pose::new(entity.origin, entity.angles),
-                Some(ModelRole::Drawn) => engine.drawn_pose(entity, alpha),
-                _ => continue,
+            let (Some(ModelRole::Physics | ModelRole::Animated | ModelRole::Drawn), pose) =
+                (role, engine.drawn_pose(entity, alpha))
+            else {
+                continue;
             };
             let Some(name) = entity.fields.text("model") else {
                 continue;
             };
-            let Some(model) = self.model_cache.get(&*name).and_then(Option::as_ref) else {
+            let Some(model) = self.models.get(&name) else {
                 continue;
             };
             // An animated prop has a palette too: its pose at the moment
@@ -286,7 +293,7 @@ impl App {
             }
             // The probe it reflects is the nearest one its centre can see,
             // chosen the way a world face chooses: by line of sight first.
-            let probe = match &engine.level {
+            let probe = match engine.scenes.main() {
                 Some(level) => self
                     .probes
                     .get(entity.id, pose.origin, |at| level.world.probe_for(at)),
@@ -298,16 +305,20 @@ impl App {
                 bones,
                 bounds: pose.bounds_of(bounds),
             });
-            poses.push(ModelUniform::with_probe(pose, probe));
+            poses.push(ModelUniform::with_probe(from_eye(&pose, eye), probe));
         }
         let held = engine.view_model_drawn(alpha).map(|held| {
             let fov = engine.console.float("cl_viewmodel_fov");
-            let transform = held_transform(camera, held.offset, held.angles, fov);
+            let here = Camera {
+                position: Vec3::ZERO,
+                ..*camera
+            };
+            let transform = held_transform(&here, held.offset, held.angles, fov);
             // It reflects what the player is standing in.
-            let probe = match (&engine.level, engine.player.entity) {
-                (Some(level), Some(player)) => self
-                    .probes
-                    .get(player, camera.position, |at| level.world.probe_for(at)),
+            let probe = match (engine.scenes.main(), engine.player.entity) {
+                (Some(level), Some(player)) => {
+                    self.probes.get(player, eye, |at| level.world.probe_for(at))
+                }
                 _ => kerosene_render::NO_PROBE,
             };
             poses.push(ModelUniform::with_transform(transform, probe));
@@ -317,7 +328,7 @@ impl App {
             .update_palettes(&gfx.device, &gfx.queue, &palettes);
         gfx.renderer
             .update_model_uniforms(&gfx.device, &gfx.queue, &poses);
-        (brush_models, props, held)
+        (placed, props, held)
     }
 
     /// The static props each view can see, uploaded: the camera's first, then
@@ -330,9 +341,10 @@ impl App {
         gfx: &mut Gfx,
         camera: &Camera,
         light_frame: &LightFrame,
+        alpha: f32,
     ) -> Vec<Vec<StaticRange>> {
         let mut groups: Vec<StaticGroup> = Vec::new();
-        if let Some(level) = &self.engine.level {
+        if let Some(level) = self.engine.scenes.main() {
             let entities = &self.engine.entities;
             for entity in entities.iter() {
                 if entities.registry.model_role(&entity.classname) != Some(ModelRole::Static) {
@@ -341,13 +353,15 @@ impl App {
                 let Some(name) = entity.fields.text("model") else {
                     continue;
                 };
-                let Some(model) = self.model_cache.get(&*name).and_then(Option::as_ref) else {
+                let Some(model) = self.models.get(&name) else {
                     continue;
                 };
+                // One that hangs from something goes where that does.
+                let pose = self.engine.drawn_pose(entity, alpha);
                 let probe = self
                     .probes
-                    .get(entity.id, entity.origin, |at| level.world.probe_for(at));
-                let copy = (Pose::new(entity.origin, entity.angles), probe);
+                    .get(entity.id, pose.origin, |at| level.world.probe_for(at));
+                let copy = (pose, probe);
                 match groups.iter_mut().find(|g| g.model == name) {
                     Some(group) => group.copies.push(copy),
                     None => groups.push(StaticGroup {
@@ -361,22 +375,23 @@ impl App {
         let seen = (!self.engine.console.bool("r_novis")).then(|| camera.frustum());
         let layers = light_frame.shadow_views.iter();
         let views: Vec<Option<Frustum>> = std::iter::once(seen)
-            .chain(layers.map(|(view, _)| Some(Frustum::from_view_projection(*view))))
+            .chain(layers.map(|(view, _)| Some(shadow_frustum(*view, camera.position))))
             .collect();
-        let (instances, ranges) = cull_statics(&groups, &views);
+        let (instances, ranges) = cull_statics(&groups, &views, camera.position);
         gfx.renderer
             .update_instances(&gfx.device, &gfx.queue, &instances);
         self.static_props = groups.iter().map(|g| g.copies.len()).sum();
         ranges
     }
 
-    /// The frame's dynamic lights, binned into clusters with shadow layers.
+    /// The frame's dynamic lights, where they are, and the same binned into
+    /// clusters with shadow layers as they are from the eye.
     fn gather_lights(&self, gfx: &mut Gfx, camera: &Camera) -> (Vec<DynamicLight>, LightFrame) {
         // Dynamic lights: the switched-on light_dynamics, and the flashlight
         // from where the camera is -- the interpolated eye, so it does not
         // lag the view -- binned into clusters and given shadow layers.
         let mut lights = Vec::new();
-        if self.engine.console.bool("r_dynamic") && self.engine.level.is_some() {
+        if self.engine.console.bool("r_dynamic") && self.engine.has_scene() {
             lights = crate::lights::entity_lights(&self.engine.entities);
             if self.engine.console.bool("cl_flashlight") {
                 lights.push(crate::lights::flashlight(camera.position, camera.angles));
@@ -387,7 +402,16 @@ impl App {
                 }
             }
         }
-        let light_frame = LightFrame::build(&lights, camera, gfx.config.width, gfx.config.height);
+        let mut from_eye = lights.clone();
+        for light in &mut from_eye {
+            light.origin -= camera.position;
+        }
+        let here = Camera {
+            position: Vec3::ZERO,
+            ..*camera
+        };
+        let (width, height) = (gfx.config.width, gfx.config.height);
+        let light_frame = LightFrame::build(&from_eye, &here, width, height);
         gfx.renderer
             .update_lights(&gfx.device, &gfx.queue, &light_frame);
         (lights, light_frame)
@@ -396,19 +420,20 @@ impl App {
     /// Debug overlays as a vertex buffer: the prop boxes when `phys_debug` is
     /// on, and the acoustic rooms and occlusion traces when
     /// `snd_acoustics_debug` is 2.
-    fn debug_lines(&mut self, gfx: &mut Gfx) -> (Option<wgpu::Buffer>, u32) {
+    fn debug_lines(&mut self, gfx: &mut Gfx, eye: Vec3) -> (Option<wgpu::Buffer>, u32) {
         let now = self.engine.time;
         let mut debug_lines = self.engine.debug_draw.take(now);
         if self.engine.console.int("phys_debug") >= 1 {
             debug_lines.extend(self.engine.physics.debug_lines());
         }
-        if self.engine.console.int("r_stream_debug") >= 1
-            && let Some(level) = &self.engine.level
-        {
-            debug_lines.extend(section_debug_lines(&level.streaming));
+        if self.engine.console.int("r_stream_debug") >= 1 {
+            for scene in self.engine.scenes() {
+                let pose = scene.pose(&self.engine.entities);
+                debug_lines.extend(section_debug_lines(&scene.streaming, pose));
+            }
         }
         if self.engine.console.int("snd_acoustics_debug") >= 2
-            && let Some(level) = &self.engine.level
+            && let Some(level) = self.engine.scenes.main()
         {
             debug_lines.extend(crate::acoustics::debug_lines(
                 &level.world,
@@ -422,11 +447,11 @@ impl App {
                 .flat_map(|l| {
                     [
                         LineVertex {
-                            position: l.a.to_array(),
+                            position: (l.a - eye).to_array(),
                             color: l.color,
                         },
                         LineVertex {
-                            position: l.b.to_array(),
+                            position: (l.b - eye).to_array(),
                             color: l.color,
                         },
                     ]
@@ -455,6 +480,7 @@ impl App {
         gfx: &mut Gfx,
         encoder: &mut wgpu::CommandEncoder,
         camera: &CameraUniform,
+        eye: Vec3,
     ) {
         let ui = &mut self.engine.ui;
         let atlas = &mut ui.system.fonts.atlas;
@@ -483,7 +509,7 @@ impl App {
                 );
                 panel_quads.push(PanelQuad {
                     name: p.name.clone(),
-                    corners: p.corners,
+                    corners: p.corners.map(|c| c - eye),
                     brightness: p.brightness,
                 });
             }
@@ -497,91 +523,140 @@ impl App {
             gfx.renderer.msaa_samples(),
             &panel_quads,
         );
-        if let Some(map) = &self.map {
-            cut_decals(&mut self.decal_cache, map, &ui.decals);
-            let mut draws = Vec::new();
-            for decal in &ui.decals.list {
-                let pieces = self.decal_cache.cut.get(&decal.id);
-                for (section, cut) in pieces.into_iter().flatten() {
-                    draws.push(DecalDraw {
-                        section: *section,
-                        page: cut.page,
-                        material: &decal.material,
-                        vertices: &cut.vertices,
-                    });
-                }
-            }
-            let revision = ui.decals.revision.wrapping_add(map.generation << 32);
-            gfx.decals.prepare(
-                &gfx.device,
-                &gfx.queue,
-                &gfx.renderer,
-                &self.engine.vfs,
-                revision,
-                &draws,
-            );
-            for missing in std::mem::take(&mut gfx.decals.missing) {
-                self.engine
-                    .console
-                    .warn(format!("decal material {missing} would not load"));
+        let decals = &self.engine.ui.decals;
+        self.decal_cache.update(&self.engine, &self.worlds, decals);
+        let mut draws = Vec::new();
+        for decal in &decals.list {
+            let pieces = self.decal_cache.cut.get(&decal.id);
+            for (on, cut) in pieces.into_iter().flatten() {
+                draws.push(DecalDraw {
+                    on: *on,
+                    material: &decal.material,
+                    vertices: &cut.vertices,
+                });
             }
         }
+        gfx.decals.prepare(
+            &gfx.device,
+            &gfx.queue,
+            &gfx.renderer,
+            &self.engine.vfs,
+            self.decal_cache.revision,
+            &draws,
+        );
+        for missing in std::mem::take(&mut gfx.decals.missing) {
+            let said = format!("decal material {missing} would not load");
+            self.engine.console.warn(said);
+        }
+    }
+
+    /// Whether there is a scene to draw, and it is wanted.
+    fn draws_world(&self) -> bool {
+        let main = self.worlds.list.first().and_then(LoadedWorld::base);
+        main.is_some() && self.engine.console.bool("r_drawworld")
+    }
+
+    /// The chunks each scene shows a view from `eye`, section by section, and
+    /// the entities made of scenes' geometry that are in it, all of their
+    /// chunks. Each with its model slot.
+    fn in_sight<'a>(
+        &'a self,
+        placed: &[Placed],
+        eye: Vec3,
+        frustum: Option<&Frustum>,
+    ) -> Vec<InSight<'a>> {
+        let mut out = Vec::new();
+        for (slot, p) in placed.iter().enumerate() {
+            let loaded = &self.worlds.list[p.world];
+            let world = &*loaded.world;
+            let Some(model) = world.models.get(p.model) else {
+                continue;
+            };
+            let bounds = p.pose.bounds_of(model.bounds());
+            if model.chunk_count == 0 || !in_view(frustum, &bounds) {
+                continue;
+            }
+            let here = |section, resources, chunks| InSight {
+                scene: p.scene,
+                section,
+                whole: p.model == 0,
+                world,
+                resources,
+                chunks,
+                slot,
+                eye: p.pose.to_local(eye),
+            };
+            if p.model != 0 {
+                // By the frustum only. There are a handful of them and they
+                // are what the player walks up to and presses buttons on: to
+                // leave one out wrongly costs far more than to draw it.
+                let base = loaded.base().into_iter();
+                out.extend(base.map(|r| here(0, r, model_chunks(world, p.model))));
+                continue;
+            }
+            // Asked in the scene's own space, which is where its cells are.
+            let view = match frustum {
+                Some(f) => View::new(world, p.pose.to_local(eye), f.seen_from(&p.pose)),
+                None => View::everything(),
+            };
+            for (section, resources) in loaded.loaded() {
+                let chunks = view.chunks(world, &resources.chunks);
+                out.push(here(section, resources, chunks));
+            }
+        }
+        out
     }
 
     /// Shadow maps: each layer is the world from one light's point of view,
     /// with what that light cannot see left out the way it is for the camera.
     fn shadow_passes(&self, gfx: &mut Gfx, encoder: &mut wgpu::CommandEncoder, scene: &FrameScene) {
         let FrameScene {
-            brush_models,
+            camera,
+            placed,
             props,
             statics,
             lights,
             light_frame,
             ..
         } = scene;
-        if let Some(map) = &self.map
-            && let Some(base) = map.base()
-            && self.engine.console.bool("r_drawworld")
-        {
-            let world = &*map.world;
-            for (layer, (view, light)) in light_frame.shadow_views.iter().enumerate() {
-                let frustum = Frustum::from_view_projection(*view);
-                let view = View::new(world, lights[*light].origin, frustum);
-                let mut pass = gfx.renderer.begin_shadow_pass(encoder, layer);
-                for (_, section) in map.loaded() {
-                    let seen = view.chunks(world, &section.chunks);
+        if !self.draws_world() {
+            return;
+        }
+        for (layer, (view, light)) in light_frame.shadow_views.iter().enumerate() {
+            let frustum = shadow_frustum(*view, camera.position);
+            let seen = self.in_sight(placed, lights[*light].origin, Some(&frustum));
+            let mut pass = gfx.renderer.begin_shadow_pass(encoder, layer);
+            for s in &seen {
+                gfx.renderer.draw_world_shadow(
+                    &mut pass,
+                    layer,
+                    s.world,
+                    s.resources,
+                    &s.chunks,
+                    s.slot,
+                );
+            }
+            for prop in props {
+                if in_view(Some(&frustum), &prop.bounds)
+                    && let Some(model) = self.models.get(&prop.model)
+                {
                     gfx.renderer
-                        .draw_world_shadow(&mut pass, layer, world, section, &seen, 0);
+                        .draw_studio_shadow(&mut pass, layer, model, prop.slot, prop.bones);
                 }
-                for (model, pose) in brush_models {
-                    if view.sees_model(world, *model, *pose) {
-                        let chunks = model_chunks(world, *model);
-                        gfx.renderer
-                            .draw_world_shadow(&mut pass, layer, world, base, &chunks, *model);
-                    }
-                }
-                for prop in props {
-                    if in_view(Some(&frustum), &prop.bounds)
-                        && let Some(model) = self.model(&prop.model)
-                    {
-                        gfx.renderer
-                            .draw_studio_shadow(&mut pass, layer, model, prop.slot, prop.bones);
-                    }
-                }
-                // The camera's are first.
-                for run in &statics[layer + 1] {
-                    if let Some(model) = self.model(&run.model) {
-                        gfx.renderer.draw_studio_shadow_instances(
-                            &mut pass, layer, model, run.first, run.count,
-                        );
-                    }
+            }
+            // The camera's are first.
+            for run in &statics[layer + 1] {
+                if let Some(model) = self.models.get(&run.model) {
+                    gfx.renderer.draw_studio_shadow_instances(
+                        &mut pass, layer, model, run.first, run.count,
+                    );
                 }
             }
         }
     }
 
-    /// The HDR scene pass: world, decals, brush models, props, translucent
-    /// surfaces, world panels and debug lines.
+    /// The HDR scene pass: scenes, decals, what moves in them, props,
+    /// translucent surfaces, world panels and debug lines.
     fn scene_pass(
         &mut self,
         gfx: &mut Gfx,
@@ -592,172 +667,132 @@ impl App {
     ) {
         let FrameScene {
             camera,
-            brush_models,
+            placed,
             props,
             held,
             statics,
             ..
         } = scene;
-        {
-            let mut pass = gfx.renderer.begin_scene_pass(
-                encoder,
-                wgpu::Color {
-                    r: 0.02,
-                    g: 0.02,
-                    b: 0.04,
-                    a: 1.0,
-                },
-            );
+        let mut pass = gfx.renderer.begin_scene_pass(
+            encoder,
+            wgpu::Color {
+                r: 0.02,
+                g: 0.02,
+                b: 0.04,
+                a: 1.0,
+            },
+        );
+        let Some(unlit) = self.worlds.list.first().and_then(LoadedWorld::base) else {
+            return;
+        };
+        if !self.draws_world() {
+            return;
+        }
+        let unlit = &unlit.unlit;
+        let novis = self.engine.console.bool("r_novis");
+        let frustum = camera.frustum();
+        let frustum = (!novis).then_some(&frustum);
+        let seen = self.in_sight(placed, camera.position, frustum);
+        let mut stats = FrameStats {
+            cluster: self.worlds.list[0].world.cluster_at(camera.position),
+            ..Default::default()
+        };
+        // Named groups so a RenderDoc capture reads as the frame's structure
+        // rather than a list of anonymous draws.
+        pass.push_debug_group("world");
+        for s in seen.iter().filter(|s| s.whole) {
+            stats.surfaces_total += s.resources.chunks.len();
+            stats += gfx
+                .renderer
+                .draw_world(&mut pass, s.world, s.resources, &s.chunks, s.slot);
+        }
+        pass.pop_debug_group();
 
-            if let Some(map) = &self.map
-                && let Some(base) = map.base()
-                && self.engine.console.bool("r_drawworld")
-            {
-                let world = &*map.world;
-                let novis = self.engine.console.bool("r_novis");
-                let frustum = camera.frustum();
-                let view = match novis {
-                    true => View::everything(),
-                    false => View::new(world, camera.position, frustum),
-                };
-                self.stats = FrameStats {
-                    cluster: world.cluster_at(camera.position),
-                    ..Default::default()
-                };
-                // Named groups so a RenderDoc capture reads as the frame's
-                // structure rather than a list of anonymous draws.
-                pass.push_debug_group("world");
-                // Kept for the translucent pass, after everything solid.
-                let mut in_sight = Vec::new();
-                for (_, section) in map.loaded() {
-                    let chunks = view.chunks(world, &section.chunks);
-                    self.stats.surfaces_total += section.chunks.len();
-                    self.stats += gfx
-                        .renderer
-                        .draw_world(&mut pass, world, section, &chunks, 0);
-                    in_sight.push((section, chunks));
-                }
-                pass.pop_debug_group();
+        // Decals, lit as what they were cut from is.
+        pass.push_debug_group("decals");
+        for s in seen.iter().filter(|s| s.whole) {
+            let on = (s.scene.0, s.section);
+            stats += gfx
+                .decals
+                .draw_section(&gfx.renderer, &mut pass, s.resources, on, s.slot);
+        }
+        pass.pop_debug_group();
 
-                // Decals, lit as what they were cut from is.
-                pass.push_debug_group("decals");
-                for (index, section) in map.loaded() {
-                    self.stats += gfx
-                        .decals
-                        .draw_section(&gfx.renderer, &mut pass, section, index);
-                }
-                pass.pop_debug_group();
+        // Then doors and their like, each where it has got to.
+        pass.push_debug_group("movers");
+        for s in seen.iter().filter(|s| !s.whole) {
+            stats += gfx
+                .renderer
+                .draw_world(&mut pass, s.world, s.resources, &s.chunks, s.slot);
+        }
+        pass.pop_debug_group();
 
-                // Then the brush entities, each where it has got to.
-                pass.push_debug_group("brush models");
-                let models: Vec<(usize, Pose, Vec<u32>)> = brush_models
-                    .iter()
-                    .filter(|(model, pose)| view.sees_model(world, *model, *pose))
-                    .map(|(model, pose)| (*model, *pose, model_chunks(world, *model)))
-                    .collect();
-                for (model, _, chunks) in &models {
-                    self.stats += gfx
-                        .renderer
-                        .draw_world(&mut pass, world, base, chunks, *model);
-                }
-                pass.pop_debug_group();
+        // Physics props, at the pose in their model slot.
+        pass.push_debug_group("props");
+        stats.props_total = props.len() + self.static_props;
+        for prop in props {
+            let Some(model) = self.models.get(&prop.model) else {
+                continue;
+            };
+            if !in_view(frustum, &prop.bounds) {
+                continue;
+            }
+            stats.props_drawn += 1;
+            stats += gfx
+                .renderer
+                .draw_studio_model(&mut pass, unlit, model, prop.slot, prop.bones);
+        }
+        pass.pop_debug_group();
 
-                // Physics props, at the pose in their model slot.
-                pass.push_debug_group("props");
-                self.stats.props_total = props.len() + self.static_props;
-                let seen = (!novis).then_some(&frustum);
-                for prop in props {
-                    let Some(model) = self.model_cache.get(&prop.model).and_then(Option::as_ref)
-                    else {
-                        continue;
-                    };
-                    if !in_view(seen, &prop.bounds) {
-                        continue;
-                    }
-                    let drawn = gfx.renderer.draw_studio_model(
-                        &mut pass,
-                        &base.unlit,
-                        model,
-                        prop.slot,
-                        prop.bones,
-                    );
-                    self.stats.props_drawn += 1;
-                    self.stats += drawn;
-                }
-                pass.pop_debug_group();
-
-                // Static props, one instanced draw per model.
-                pass.push_debug_group("static props");
-                for run in &statics[0] {
-                    if let Some(model) = self.model_cache.get(&run.model).and_then(Option::as_ref) {
-                        let drawn = gfx.renderer.draw_studio_instances(
-                            &mut pass,
-                            &base.unlit,
-                            model,
-                            run.first,
-                            run.count,
-                        );
-                        self.stats.props_drawn += run.count as usize;
-                        self.stats += drawn;
-                    }
-                }
-                pass.pop_debug_group();
-
-                // What the player is holding, over all of it.
-                if let Some((name, slot)) = held
-                    && let Some(model) = self.model_cache.get(name).and_then(Option::as_ref)
-                {
-                    pass.push_debug_group("view model");
-                    let drawn = gfx
-                        .renderer
-                        .draw_view_model(&mut pass, &base.unlit, model, *slot);
-                    self.stats += drawn;
-                    pass.pop_debug_group();
-                }
-
-                // Glass, water and the rest of `$translucent`, over everything
-                // solid and back to front, so what is behind it shows.
-                pass.push_debug_group("translucent");
-                for (section, chunks) in &in_sight {
-                    self.stats += gfx.renderer.draw_world_translucent(
-                        &mut pass,
-                        world,
-                        section,
-                        chunks,
-                        0,
-                        camera.position,
-                    );
-                }
-                for (model, pose, chunks) in &models {
-                    self.stats += gfx.renderer.draw_world_translucent(
-                        &mut pass,
-                        world,
-                        base,
-                        chunks,
-                        *model,
-                        pose.to_local(camera.position),
-                    );
-                }
-                pass.pop_debug_group();
-
-                pass.push_debug_group("world panels");
-                gfx.ui_renderer.draw_world_panels(&mut pass);
-                pass.pop_debug_group();
-
-                // The physics debug overlay, drawn last so it sits on top.
-                if let Some(buffer) = &line_buffer {
-                    pass.push_debug_group("debug lines");
-                    gfx.renderer
-                        .draw_lines(&mut pass, &base.unlit, buffer, line_count);
-                    pass.pop_debug_group();
-                }
+        // Static props, one instanced draw per model.
+        pass.push_debug_group("static props");
+        for run in &statics[0] {
+            if let Some(model) = self.models.get(&run.model) {
+                stats.props_drawn += run.count as usize;
+                stats += gfx
+                    .renderer
+                    .draw_studio_instances(&mut pass, unlit, model, run.first, run.count);
             }
         }
-    }
+        pass.pop_debug_group();
 
-    /// An uploaded model, if it is one that loaded.
-    fn model(&self, name: &str) -> Option<&GpuModel> {
-        self.model_cache.get(name)?.as_ref()
+        // What the player is holding, over all of it.
+        if let Some((name, slot)) = held
+            && let Some(model) = self.models.get(name)
+        {
+            pass.push_debug_group("view model");
+            stats += gfx.renderer.draw_view_model(&mut pass, unlit, model, *slot);
+            pass.pop_debug_group();
+        }
+
+        // Glass, water and the rest of `$translucent`, over everything solid
+        // and back to front, so what is behind it shows.
+        pass.push_debug_group("translucent");
+        for s in &seen {
+            stats += gfx.renderer.draw_world_translucent(
+                &mut pass,
+                s.world,
+                s.resources,
+                &s.chunks,
+                s.slot,
+                s.eye,
+            );
+        }
+        pass.pop_debug_group();
+
+        pass.push_debug_group("world panels");
+        gfx.ui_renderer.draw_world_panels(&mut pass);
+        pass.pop_debug_group();
+
+        // The physics debug overlay, drawn last so it sits on top.
+        if let Some(buffer) = &line_buffer {
+            pass.push_debug_group("debug lines");
+            gfx.renderer
+                .draw_lines(&mut pass, unlit, buffer, line_count);
+            pass.pop_debug_group();
+        }
+        drop(pass);
+        self.stats = stats;
     }
 
     /// Periodic `r_speeds` output.
@@ -790,6 +825,27 @@ impl App {
         );
         self.engine.console.print(message);
     }
+}
+
+/// Part of what a view can see.
+struct InSight<'a> {
+    scene: SceneId,
+    section: usize,
+    /// Whether it is a scene, and not something in one.
+    whole: bool,
+    world: &'a World,
+    resources: &'a MapResources,
+    chunks: Vec<u32>,
+    /// Where its pose is in the model uniforms.
+    slot: usize,
+    /// Where it is seen from, in its own space.
+    eye: Vec3,
+}
+
+/// What a shadow layer covers, in the world. The view itself is from the eye,
+/// as everything that is drawn is.
+fn shadow_frustum(view: Mat4, eye: Vec3) -> Frustum {
+    Frustum::from_view_projection(view).seen_from(&Pose::at(-eye))
 }
 
 /// The UI layer: the game's, then the console over it.

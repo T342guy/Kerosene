@@ -9,7 +9,7 @@
 
 use crate::cubemaps::decode_rgb9e5;
 use bytemuck::{Pod, Zeroable};
-use kerosene_math::{Aabb, Vec2, Vec3};
+use kerosene_math::{Aabb, Angles, Pose, Vec2, Vec3};
 
 /// One vertex of world geometry.
 #[repr(C)]
@@ -123,12 +123,21 @@ pub struct Model {
     /// Where its origin was when it was compiled, and so where it was lit.
     pub origin: [f32; 3],
     pub chunk_count: u32,
+    /// And how it was turned: pitch, yaw and roll.
+    pub angles: [f32; 3],
+    pub _pad: u32,
 }
 
 impl Model {
     /// Around everything of it, drawn or solid, in its own space.
     pub fn bounds(&self) -> Aabb {
         Aabb::new(Vec3::from_array(self.mins), Vec3::from_array(self.maxs))
+    }
+
+    /// Where it was when it was compiled.
+    pub fn pose(&self) -> Pose {
+        let [pitch, yaw, roll] = self.angles;
+        Pose::new(Vec3::from_array(self.origin), Angles::new(pitch, yaw, roll))
     }
 }
 

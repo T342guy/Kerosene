@@ -108,7 +108,7 @@ impl Game for MyGame {
 ```
 
 - `save` is called for every saved game and every level change.
-- `load` is called after the map has loaded and after `map_loaded`, so it
+- `load` is called after the map has loaded and after `scene_loaded`, so it
   overrides whatever a fresh map set up. It is not called when `save`
   returned `null`.
 

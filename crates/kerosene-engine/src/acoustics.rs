@@ -13,7 +13,9 @@
 //! how much wall is in the way. Both are map questions, and the map is the
 //! engine's, not the mixer's.
 
+use crate::scenes::{Scene, Scenes};
 use kerosene_audio::ReverbParams;
+use kerosene_entity::EntityWorld;
 use kerosene_math::{Aabb, Basis, Vec3};
 use kerosene_world::{AcousticRoom, VisKind, World, contents};
 
@@ -127,50 +129,89 @@ pub enum Reach {
     Unreachable,
 }
 
-/// How much wall lies between a sound at `source` and an ear at `eye`.
-///
-/// Three questions, cheapest first. Is the source in the listener's
-/// *potentially audible set* -- what can be seen from anywhere that can be seen
-/// from here, which Umbra works out? If not, no path exists and the sound is
-/// not heard. Otherwise, how many of three lines from the ear to the source,
-/// one straight and one to each side of it, are blocked? A wall blocks all
-/// three; a doorway lets one or two through, and the sound comes round it
-/// thinned rather than cut. Being in the same room halves the result: a pillar
-/// between two people in a hall is not a wall.
-///
-/// `here` is the cluster the eye is in, which is the same for every sound.
-pub fn reach(world: &World, eye: Vec3, here: Option<u16>, basis: &Basis, source: Vec3) -> Reach {
-    let there = world.cluster_at(source);
-    // A source inside the rock has no way out. The ear inside it -- noclip
-    // through a wall -- is left hearing everything rather than nothing.
-    if !world.visibility.is_empty() && there.is_none() {
-        return Reach::Unreachable;
-    }
-    if !world.reaches(here, there, VisKind::Pas) {
-        return Reach::Unreachable;
-    }
+/// Who is listening, and from where.
+pub struct Ear<'a> {
+    scenes: &'a Scenes,
+    entities: &'a EntityWorld,
+    eye: Vec3,
+    /// To either side, which is where a sound comes round the edge of a wall.
+    side: Vec3,
+    /// The scene the ear is in the open space of, and where in it.
+    inside: Option<(&'a Scene, Vec3)>,
+}
 
-    let mask = contents::SOLID | contents::MOVEABLE | contents::WINDOW;
-    let side = basis.right * 40.0;
-    let mut blocked = 0;
-    for end in [source, source + side, source - side] {
-        if world.trace_ray(eye, end, mask).fraction < 1.0 {
-            blocked += 1;
+impl<'a> Ear<'a> {
+    pub fn new(scenes: &'a Scenes, entities: &'a EntityWorld, eye: Vec3, basis: Basis) -> Self {
+        Ear {
+            scenes,
+            entities,
+            eye,
+            side: basis.right * 40.0,
+            inside: scenes.around(entities, eye),
         }
     }
-    if blocked == 0 {
-        return Reach::Clear;
+
+    /// How much wall lies between a sound at `source` and the ear.
+    ///
+    /// Three questions, cheapest first. Is the source in the listener's
+    /// *potentially audible set* -- what can be seen from anywhere that can be
+    /// seen from here, which Umbra works out? If not, no path exists and the
+    /// sound is not heard. Otherwise, how many of three lines from the ear to
+    /// the source, one straight and one to each side of it, are blocked? A
+    /// wall blocks all three; a doorway lets one or two through, and the sound
+    /// comes round it thinned rather than cut. Being in the same room halves
+    /// the result: a pillar between two people in a hall is not a wall.
+    ///
+    /// Where one scene was put beside another nothing was worked out, and
+    /// only the lines are asked.
+    pub fn hears(&self, source: Vec3) -> Reach {
+        let there = self.scenes.around(self.entities, source);
+        let mut same_room = false;
+        match (self.inside, there) {
+            (Some((scene, eye)), Some((other, source))) if scene.id == other.id => {
+                let world = &scene.world;
+                let (here, there) = (world.cluster_at(eye), world.cluster_at(source));
+                if !world.reaches(here, there, VisKind::Pas) {
+                    return Reach::Unreachable;
+                }
+                let room = |cluster: Option<u16>| {
+                    let acoustics = world.acoustics.as_ref()?;
+                    Some(acoustics.room_of_cluster(cluster? as usize)?.0)
+                };
+                same_room = room(here).is_some_and(|r| room(there) == Some(r));
+            }
+            // A source inside the rock has no way out. The ear inside it --
+            // noclip through a wall -- is left hearing everything rather than
+            // nothing.
+            (_, None) if self.has_cells() => return Reach::Unreachable,
+            _ => {}
+        }
+
+        let mut blocked = 0;
+        for end in [source, source + self.side, source - self.side] {
+            blocked += usize::from(self.is_blocked(end));
+        }
+        match blocked {
+            0 => Reach::Clear,
+            _ if same_room => Reach::Occluded(blocked as f32 / 6.0),
+            _ => Reach::Occluded(blocked as f32 / 3.0),
+        }
     }
-    let mut occlusion = blocked as f32 / 3.0;
-    let room = |cluster: Option<u16>| {
-        let acoustics = world.acoustics.as_ref()?;
-        Some(acoustics.room_of_cluster(cluster? as usize)?.0)
-    };
-    let same_room = room(here).is_some_and(|r| room(there) == Some(r));
-    if same_room {
-        occlusion *= 0.5;
+
+    /// Whether anything is known of where there is open space at all.
+    fn has_cells(&self) -> bool {
+        let main = self.scenes.main();
+        main.is_some_and(|s| !s.world.visibility.is_empty())
     }
-    Reach::Occluded(occlusion)
+
+    fn is_blocked(&self, end: Vec3) -> bool {
+        let mask = contents::SOLID | contents::MOVEABLE | contents::WINDOW;
+        self.scenes.iter().any(|scene| {
+            let pose = scene.pose(self.entities);
+            let (from, to) = (pose.to_local(self.eye), pose.to_local(end));
+            scene.world.trace_ray(from, to, mask).fraction < 1.0
+        })
+    }
 }
 
 /// How far from the eye room boxes are drawn, in units. Beyond it the

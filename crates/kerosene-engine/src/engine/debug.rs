@@ -296,7 +296,7 @@ impl Engine {
         let words = words(payload);
         match kind {
             requests::KILL => {
-                if self.level.is_some() && self.player_alive() {
+                if self.has_scene() && self.player_alive() {
                     self.kill_player("suicide");
                 }
             }
@@ -335,8 +335,8 @@ impl Engine {
                     self.print_entity(id);
                 }
             }
-            requests::RESTART => match self.map_name().map(str::to_string) {
-                Some(map) => self.pending_map = Some(map),
+            requests::RESTART => match self.scene_name().map(str::to_string) {
+                Some(map) => self.pending_scene = Some(map),
                 None => self.console.warn("restart: no map is loaded"),
             },
             requests::MAPS => {
@@ -367,7 +367,7 @@ impl Engine {
 
     fn give(&mut self, words: &[String]) {
         let Some(class) = words.first() else { return };
-        if self.level.is_none() {
+        if !self.has_scene() {
             self.console.warn("give: no map is loaded");
             return;
         }
@@ -381,7 +381,7 @@ impl Engine {
 
     fn ent_create(&mut self, words: &[String]) {
         let Some(class) = words.first() else { return };
-        if self.level.is_none() {
+        if !self.has_scene() {
             self.console.warn("ent_create: no map is loaded");
             return;
         }
@@ -502,7 +502,7 @@ mod tests {
 
     fn engine() -> Engine {
         let mut engine = Engine::with_game(&EngineConfig::default(), Box::new(Stock));
-        engine.load_map(crate::base::FALLBACK_MAP).unwrap();
+        engine.load_scene(crate::base::FALLBACK_MAP).unwrap();
         engine.console.execute("sv_cheats 1");
         engine
     }
@@ -586,7 +586,7 @@ mod tests {
         );
         let generation = engine.load_generation();
         run(&mut engine, "restart");
-        engine.load_pending_map();
+        engine.load_pending_scene();
         assert_ne!(engine.load_generation(), generation);
     }
 

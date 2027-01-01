@@ -9,9 +9,11 @@ mod common;
 
 use cleave::{Options, compile};
 use kerosene_audio::{ReverbParams, SoundParams};
-use kerosene_engine::acoustics::{self, Reach};
+use kerosene_engine::Scenes;
+use kerosene_engine::acoustics::{self, Ear, Reach};
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
+use kerosene_entity::EntityWorld;
 use kerosene_map::{Entity, Map, Solid};
 use kerosene_math::{Aabb, Angles, Vec3};
 use kerosene_world::World;
@@ -205,7 +207,9 @@ fn walls_occlude_and_a_sealed_box_is_unreachable() {
     let level = compiled();
     let eye = Vec3::new(384.0, 192.0, 64.0);
     let basis = Angles::ZERO.vectors();
-    let reach = |eye, source| acoustics::reach(&level, eye, level.cluster_at(eye), &basis, source);
+    let scenes = Scenes::from(level);
+    let entities = EntityWorld::new(kerosene_game::registry());
+    let reach = |eye, source| Ear::new(&scenes, &entities, eye, basis).hears(source);
 
     // Same room, nothing between: clear.
     assert_eq!(reach(eye, Vec3::new(600.0, 192.0, 64.0)), Reach::Clear);
@@ -253,7 +257,7 @@ fn engine_with(level: &World) -> (Engine, std::path::PathBuf) {
     std::fs::write(dir.join("maps/acoustics.kscene_c"), level.to_bytes()).unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
     engine
-        .load_map("acoustics")
+        .load_scene("acoustics")
         .expect("the engine should load it");
     (engine, dir)
 }

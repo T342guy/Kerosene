@@ -380,6 +380,11 @@ impl Mixer {
         self.voices.clear();
     }
 
+    /// Stop everything but these.
+    pub fn stop_all_but(&mut self, kept: &[SoundHandle]) {
+        self.voices.retain(|v| kept.contains(&v.handle));
+    }
+
     /// Move a playing sound, for something that is going somewhere.
     pub fn set_position(&mut self, handle: SoundHandle, position: Vec3) {
         if let Some(voice) = self.voices.iter_mut().find(|v| v.handle == handle) {

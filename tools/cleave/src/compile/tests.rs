@@ -394,14 +394,12 @@ fn a_texture_that_was_found_sizes_what_wears_it() {
 }
 
 #[test]
-fn a_streamed_group_keeps_its_triangles_together() {
+fn a_section_keeps_its_triangles_together() {
     let mut map = Map::new();
     room(&mut map, Vec3::ZERO, Vec3::splat(256.0));
     start(&mut map, [128.0, 128.0, 8.0]);
-    let id = map.add_visgroup("attic", None);
-    map.visgroup_mut(id).unwrap().stream = true;
     let mut crate_ = cube([32.0, 32.0, 0.0], [64.0, 64.0, 32.0]);
-    crate_.editor.add_to_visgroup(id);
+    crate_.set("section", "attic");
     map.add_world_solid(crate_);
     let w = world(&map);
     let names: Vec<&str> = w.sections.iter().map(|s| s.name.as_str()).collect();
@@ -491,4 +489,25 @@ fn an_open_side_divides_nothing() {
     let w = two_rooms(400.0, 500.0);
     let spans = |c: &&kerosene_world::Cluster| c.mins[0] < 480.0 && c.maxs[0] > 530.0;
     assert!(w.cells.clusters.iter().filter(spans).count() > 0);
+}
+
+#[test]
+fn a_prefab_is_compiled_without_space_or_light() {
+    let mut map = Map::new();
+    map.world.set("prefab", "1");
+    map.add_world_solid(cube([0.0; 3], [64.0; 3]));
+    let w = world(&map);
+    assert_eq!(w.models[0].chunk_count as usize, w.chunks.len());
+    assert!(w.cells.clusters.is_empty());
+    assert!(w.charts.is_empty() && w.lightmaps.is_empty());
+    assert!(w.chunks.iter().all(|c| c.page == NO_PAGE));
+    // All six sides, though nothing says which is the inside.
+    assert_eq!(w.indices.len(), 6 * 6);
+    assert!(w.is_solid(Vec3::splat(32.0)));
+
+    // One with nothing but entities is a prefab too; an empty one is not.
+    map.world.solids.clear();
+    assert!(compile(&map, &Options::default()).is_err());
+    start(&mut map, [0.0; 3]);
+    assert!(compile(&map, &Options::default()).is_ok());
 }

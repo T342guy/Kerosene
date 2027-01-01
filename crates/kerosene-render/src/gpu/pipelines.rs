@@ -68,17 +68,24 @@ pub(super) fn scene_pipelines(
         (Pass::World, "fs_world"),
         (Pass::Sky, "fs_sky"),
         (Pass::Unlit, "fs_unlit"),
+        (Pass::Loose, "fs_loose"),
         (Pass::Decal, "fs_world"),
         (Pass::WorldTwoSided, "fs_world"),
         (Pass::UnlitTwoSided, "fs_unlit"),
+        (Pass::LooseTwoSided, "fs_loose"),
         (Pass::Translucent, "fs_world"),
         (Pass::TranslucentUnlit, "fs_unlit"),
+        (Pass::TranslucentLoose, "fs_loose"),
     ] {
-        let two_sided = matches!(
+        let translucent = matches!(
             pass,
-            Pass::WorldTwoSided | Pass::UnlitTwoSided | Pass::Translucent | Pass::TranslucentUnlit
+            Pass::Translucent | Pass::TranslucentUnlit | Pass::TranslucentLoose
         );
-        let translucent = matches!(pass, Pass::Translucent | Pass::TranslucentUnlit);
+        let two_sided = translucent
+            || matches!(
+                pass,
+                Pass::WorldTwoSided | Pass::UnlitTwoSided | Pass::LooseTwoSided
+            );
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(entry),
             layout: Some(&scene.layout),
@@ -112,7 +119,7 @@ pub(super) fn scene_pipelines(
                 // decal lies on a surface that already wrote its depth, and
                 // glass must not hide what is behind it from later glass.
                 depth_write_enabled: Some(!matches!(pass, Pass::Sky | Pass::Decal) && !translucent),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -185,7 +192,7 @@ pub(super) fn scene_pipelines(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -229,7 +236,7 @@ pub(super) fn scene_pipelines(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -284,7 +291,7 @@ pub(super) fn scene_pipelines(
             depth_write_enabled: Some(false),
             // Lines are an overlay; draw them over the world but keep the
             // depth test so occluded props are visibly behind walls.
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),

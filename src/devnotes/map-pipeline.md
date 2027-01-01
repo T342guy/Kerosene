@@ -31,7 +31,7 @@ flowchart LR
 ```
 
 Resonance reads the portal file Umbra also needs, so it runs after Cleave and
-is otherwise independent of Umbra; the engine's `load_map` only *warns* if
+is otherwise independent of Umbra; the engine's `load_scene` only *warns* if
 any of the three data sets is missing (`bsp.visibility.is_empty()`,
 `bsp.lighting.is_empty()`, `bsp.acoustics.is_none()`), because a map is still
 playable unlit and unseen.

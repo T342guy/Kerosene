@@ -26,8 +26,8 @@
 
 use crate::io::{Connection, PendingEvent, Target};
 use crate::value::{Fields, Value};
-use crate::world::{Entity, EntityId, EntityWorld};
-use kerosene_math::{Angles, Vec3};
+use crate::world::{Entity, EntityId, EntityWorld, SceneId};
+use kerosene_math::{Angles, Pose, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -53,6 +53,7 @@ pub enum SavedTarget {
     #[serde(rename = "self")]
     Myself,
     Player,
+    Parent,
     Handle([u32; 2]),
 }
 
@@ -64,8 +65,17 @@ pub struct SavedEntity {
     pub classname: String,
     pub origin: [f32; 3],
     pub angles: [f32; 3],
+    /// The scene it belongs to; 0, the main one, is left out.
+    #[serde(default, skip_serializing_if = "is_main")]
+    pub scene: SceneId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brush_model: Option<usize>,
+    pub scene_model: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persistent: bool,
+    /// What it hangs from, and where it is from there: its place, then its
+    /// pitch, yaw and roll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<([u32; 2], [f32; 6])>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_think: Option<f32>,
     /// Sorted, so the same world always writes the same file.
@@ -108,6 +118,10 @@ pub struct WorldSnapshot {
     pub entities: Vec<SavedEntity>,
     /// In firing order.
     pub queue: Vec<SavedEvent>,
+}
+
+fn is_main(scene: &SceneId) -> bool {
+    *scene == SceneId::MAIN
 }
 
 /// A float JSON can hold. NaN and infinity have no spelling in it, and one
@@ -162,6 +176,7 @@ impl From<&Target> for SavedTarget {
             Target::Caller => SavedTarget::Caller,
             Target::Myself => SavedTarget::Myself,
             Target::Player => SavedTarget::Player,
+            Target::Parent => SavedTarget::Parent,
             Target::Handle(h) => SavedTarget::Handle(id(*h)),
         }
     }
@@ -175,6 +190,7 @@ impl From<&SavedTarget> for Target {
             SavedTarget::Caller => Target::Caller,
             SavedTarget::Myself => Target::Myself,
             SavedTarget::Player => Target::Player,
+            SavedTarget::Parent => Target::Parent,
             SavedTarget::Handle(h) => Target::Handle(handle(*h)),
         }
     }
@@ -205,7 +221,15 @@ impl EntityWorld {
                     finite(e.angles.yaw),
                     finite(e.angles.roll),
                 ],
-                brush_model: e.brush_model,
+                scene: e.scene,
+                scene_model: e.scene_model,
+                persistent: e.persistent,
+                parent: e.parent.map(|up| {
+                    let at = self.local_pose(e.id);
+                    let ([x, y, z], a) = (vec3(at.origin), at.angles);
+                    let turned = [finite(a.pitch), finite(a.yaw), finite(a.roll)];
+                    (id(up), [x, y, z, turned[0], turned[1], turned[2]])
+                }),
                 next_think: e.next_think.map(finite),
                 fields: e
                     .fields
@@ -306,7 +330,12 @@ impl EntityWorld {
                 angles: Angles::new(p, y, r),
                 connections: saved.connections.clone(),
                 next_think: saved.next_think,
-                brush_model: saved.brush_model,
+                scene: saved.scene,
+                scene_model: saved.scene_model,
+                persistent: saved.persistent,
+                parent: None,
+                hold: Default::default(),
+                previous: None,
                 pending_removal: false,
                 handle: ecs_entity,
             });
@@ -328,6 +357,14 @@ impl EntityWorld {
         self.ecs = ecs;
         self.generations = snapshot.generations.clone();
         self.free = snapshot.free.clone();
+        self.family = None;
+        for saved in &snapshot.entities {
+            let Some((up, [x, y, z, pitch, yaw, roll])) = saved.parent else {
+                continue;
+            };
+            let local = Pose::new(Vec3::new(x, y, z), Angles::new(pitch, yaw, roll));
+            self.hang(handle(saved.id), handle(up), local);
+        }
         self.by_name.clear();
         for e in self.slots.iter().flatten() {
             if let Some(name) = e.targetname() {

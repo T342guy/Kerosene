@@ -22,7 +22,7 @@ impl Game for Keeper {
     fn classes(&self, registry: &mut ClassRegistry) {
         kerosene_game::register(registry);
     }
-    fn map_loaded(&mut self, _: &mut Engine) {
+    fn scene_loaded(&mut self, _: &mut Engine) {
         // What a fresh map does; a load must undo it.
         self.coins = 0;
     }
@@ -155,7 +155,7 @@ fn setup(name: &str) -> (Engine, PathBuf) {
         &EngineConfig::default().with_content(dir.clone()),
         Box::new(Keeper { coins: 0 }),
     );
-    engine.load_map("keep").unwrap();
+    engine.load_scene("keep").unwrap();
     (engine, dir)
 }
 
@@ -170,7 +170,7 @@ fn console(engine: &mut Engine) {
     engine.console.run_buffered();
     let unclaimed = take_console_requests(engine);
     report_unhandled(engine, unclaimed);
-    engine.load_pending_map();
+    engine.load_pending_scene();
 }
 
 fn counter(engine: &Engine) -> f32 {
@@ -264,7 +264,7 @@ fn a_level_change_carries_the_player_across_the_landmark() {
 
     fire(&mut engine, "exit", "ChangeLevel");
     run(&mut engine, 1);
-    assert_eq!(engine.level().unwrap().name, "next");
+    assert_eq!(engine.scene_name().unwrap(), "next");
     assert_eq!(engine.player.health, 64.0);
     assert_eq!(
         engine.player.movement.origin,
@@ -284,7 +284,7 @@ fn a_level_change_carries_the_player_across_the_landmark() {
     // A map that does not exist leaves the player where they are.
     engine.console.execute_user("changelevel nowhere");
     console(&mut engine);
-    assert_eq!(engine.level().unwrap().name, "next");
+    assert_eq!(engine.scene_name().unwrap(), "next");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -333,7 +333,7 @@ fn bad_saves_are_refused_and_the_running_level_kept() {
     let e = engine.load_game("twisted").unwrap_err().to_string();
     assert!(e.contains("would not restore"), "{e}");
     assert_eq!(engine.entities.len(), before, "the level is untouched");
-    assert_eq!(engine.level().unwrap().name, "keep");
+    assert_eq!(engine.scene_name().unwrap(), "keep");
 
     // A save from a newer engine is not guessed at.
     save.format = 99;
@@ -493,7 +493,7 @@ fn saves_go_to_the_player_directory_and_old_ones_are_still_found() {
             .with_user_dir(Some(user.clone())),
         Box::new(Keeper { coins: 0 }),
     );
-    engine.load_map("keep").unwrap();
+    engine.load_scene("keep").unwrap();
     run(&mut engine, 2);
     engine.save_game("new").unwrap();
 

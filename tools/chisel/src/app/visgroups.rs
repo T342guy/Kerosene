@@ -2,8 +2,7 @@
 //! The VisGroups tab.
 //!
 //! Two lists. The user's own visgroups, a tree with a checkbox on each row,
-//! a colour, a member count and a mark for the ones that are streamed
-//! sections; and the automatic ones -- every entity, every tool brush, one
+//! a colour and a member count; and the automatic ones -- every entity, every tool brush, one
 //! per class -- that exist because "hide all the lights" should be one
 //! click and not a selection exercise.
 
@@ -16,7 +15,6 @@ use kerosene_toolui::widgets;
 /// borrowed while it is being changed.
 enum Request {
     Show(u32, bool),
-    Stream(u32, bool),
     Rename(u32, String),
     Colour(u32, [u8; 3]),
     NewChild(u32),
@@ -117,7 +115,6 @@ impl ChiselApp {
         for request in requests {
             match request {
                 Request::Show(id, on) => self.document.set_visgroup_visible(id, on),
-                Request::Stream(id, on) => self.document.set_visgroup_stream(id, on),
                 Request::Rename(id, name) => self.document.rename_visgroup(id, &name),
                 Request::Colour(id, c) => self.document.set_visgroup_color(id, c),
                 Request::NewChild(parent) => {
@@ -147,8 +144,7 @@ impl ChiselApp {
         let Some(group) = self.document.map.visgroup(id) else {
             return;
         };
-        let (name, mut visible, mut stream, color) =
-            (group.name.clone(), group.visible, group.stream, group.color);
+        let (name, mut visible, color) = (group.name.clone(), group.visible, group.color);
         let members = self.document.map.visgroup_members(id).len();
         let shown = self.document.map.is_visgroup_visible(id);
         let renaming = self
@@ -246,17 +242,6 @@ impl ChiselApp {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::icon_toggle(
-                    ui,
-                    icons::STACK,
-                    "Streamed section: the engine loads and unloads this visgroup's \
-                     geometry around the player.",
-                    &mut stream,
-                )
-                .clicked()
-                {
-                    out.push(Request::Stream(id, stream));
-                }
                 ui.label(theme::caption(members.to_string()));
             });
         });

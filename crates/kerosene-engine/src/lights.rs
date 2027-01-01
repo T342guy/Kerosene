@@ -35,15 +35,19 @@ pub fn entity_lights(entities: &EntityWorld) -> Vec<DynamicLight> {
                 light_value(entities.keyvalue_text(e.id, "_light").as_deref())?;
             let cone = f("_cone", 0.0);
             let spot = (cone > 0.0).then(|| {
-                let mut angles = e.angles;
-                // Upward-positive, the opposite of the engine's pitch, as
-                // on a baked light_spot.
+                // Upward-positive, the opposite of the engine's pitch, as on a
+                // baked light_spot, and from where the light was drawn: one
+                // that hangs from something is tipped with it.
                 let pitch = f("pitch", 0.0);
-                if pitch != 0.0 {
+                let direction = if pitch != 0.0 {
+                    let mut angles = entities.local_pose(e.id).angles;
                     angles.pitch = -pitch;
-                }
+                    entities.direction_of(e.id, angles.forward())
+                } else {
+                    e.angles.forward()
+                };
                 Spot {
-                    direction: angles.forward(),
+                    direction,
                     outer: cone.min(89.0),
                     inner: f("_inner_cone", cone * 0.5).min(cone),
                     exponent: f("_exponent", 1.0),
@@ -121,7 +125,7 @@ mod tests {
 
     fn world(src: &str) -> EntityWorld {
         let mut w = EntityWorld::new(kerosene_game::registry());
-        w.load_from_kv(&KeyValues::parse(src).unwrap()).unwrap();
+        w.load_from_kv(&KeyValues::parse(src).unwrap());
         w.run(1.0 / 64.0);
         w
     }

@@ -9,6 +9,7 @@ use cleave::{Options, compile};
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
 use kerosene_engine::streaming::SectionState;
+use kerosene_entity::SceneId;
 use kerosene_map::{Entity, Map, Solid};
 use kerosene_math::{Aabb, Vec3};
 use kerosene_world::World;
@@ -17,7 +18,7 @@ const TICK: f32 = 1.0 / 64.0;
 
 /// A long hall cut into four rooms by walls with offset doorways, so the far
 /// end is out of the PAS from the start. The crates in the far room are in a
-/// streamed visgroup.
+/// streamed section.
 fn hall() -> Map {
     let mut map = Map::new();
     let t = 16.0;
@@ -55,14 +56,12 @@ fn hall() -> Map {
             }
         }
     }
-    let far = map.add_visgroup("Far", None);
-    map.visgroup_mut(far).unwrap().stream = true;
     for slab in [
         Aabb::new(Vec3::new(1200.0, 96.0, 0.0), Vec3::new(1264.0, 160.0, 64.0)),
         Aabb::new(Vec3::new(1400.0, 32.0, 0.0), Vec3::new(1464.0, 96.0, 48.0)),
     ] {
         let mut crate_ = Solid::cube(slab, "dev/grid");
-        crate_.editor.add_to_visgroup(far);
+        crate_.set("section", "Far");
         map.add_world_solid(crate_);
     }
     let id = map.next_id();
@@ -84,7 +83,7 @@ fn engine_on(level: &World) -> Engine {
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::write(dir.join("maps/hall.kscene_c"), level.to_bytes()).unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir));
-    engine.load_map("hall").expect("loads");
+    engine.load_scene("hall").expect("loads");
     engine
 }
 
@@ -122,7 +121,7 @@ fn the_far_section_loads_as_the_player_approaches_and_unloads_after_they_leave()
     );
 
     // The host reports the upload; the section is loaded.
-    engine.section_loaded(far);
+    engine.section_loaded(SceneId::MAIN, far);
     assert!(engine.streaming().unwrap().is_loaded(far));
 
     // Back to the start: it lingers, then goes, hulls and all.

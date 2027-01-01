@@ -82,6 +82,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let entities = world
         .entities_kv()
         .with_context(|| format!("reading the entities of {}", args.map.display()))?;
+    if world.is_prefab() {
+        println!("radiance: {}", args.map.display());
+        println!("  nothing to do: this is a prefab, and is lit where it is put");
+        return Ok(());
+    }
     let lights = LightSet::from_kv(&entities);
     println!(
         "radiance: {} ({} surfaces, {} lights)",

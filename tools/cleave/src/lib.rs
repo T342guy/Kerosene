@@ -8,17 +8,19 @@
 //! without a temporary file in between.
 
 pub mod charts;
+pub mod classes;
 mod cli;
 pub mod compile;
 pub mod faces;
 pub mod hidden;
 pub mod material;
+pub mod prefabs;
 pub mod sections;
 pub mod shape;
 pub mod space;
 pub mod textures;
 
-pub use cli::run;
+pub use cli::{run, run_for};
 pub use compile::{Error, Options, Output, Stats, Texture, compile};
 
 /// Something a designer should be told about, which does not stop a compile.

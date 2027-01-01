@@ -11,7 +11,7 @@ const TICK: f32 = 1.0 / 64.0;
 
 fn in_the_room() -> Engine {
     let mut engine = common::stock(&EngineConfig::default());
-    engine.load_map("kerosene_room").unwrap();
+    engine.load_scene("kerosene_room").unwrap();
     still(&mut engine, 64);
     engine
 }

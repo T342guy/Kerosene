@@ -23,10 +23,13 @@
 //! surface would leave the next sweep to start inside it.
 
 mod build;
+mod turned;
+
+pub use turned::Turned;
 
 use crate::flags::contents as content_flags;
 use bytemuck::{Pod, Zeroable};
-use kerosene_math::{Aabb, DIST_EPSILON, Plane, Vec3, Winding};
+use kerosene_math::{Aabb, DIST_EPSILON, Plane, Pose, Vec3, Winding};
 
 /// A closed convex solid.
 #[repr(C)]
@@ -984,11 +987,51 @@ impl crate::World {
                 mask,
             },
         );
+        self.label(&mut trace, model);
+        trace
+    }
+
+    /// Trace against one model where it has been put. Everything is in the
+    /// world's space, the plane it hit too. `turned` is for this model at this
+    /// pose, and is best kept while it stays there.
+    pub fn trace_placed(
+        &self,
+        model: usize,
+        pose: &Pose,
+        sweep: &Sweep,
+        turned: &mut Turned,
+    ) -> Trace {
+        let Some(m) = self.models.get(model) else {
+            return Trace::miss(sweep.end);
+        };
+        let is_point = sweep.mins == Vec3::ZERO && sweep.maxs == Vec3::ZERO;
+        let mut trace = if pose.is_rotated() && !is_point {
+            self.collision.trace_turned(m.tree, pose, sweep, turned)
+        } else {
+            // It can be brought to the model instead.
+            let local = Sweep {
+                start: pose.to_local(sweep.start),
+                end: pose.to_local(sweep.end),
+                ..*sweep
+            };
+            let mut trace = self.collision.trace(m.tree, &local);
+            trace.endpos = sweep.start + (sweep.end - sweep.start) * trace.fraction;
+            trace.plane = trace.plane.map(|plane| {
+                let normal = pose.direction_to_world(plane.normal);
+                Plane::new(normal, plane.dist + normal.dot(pose.origin))
+            });
+            trace
+        };
+        self.label(&mut trace, model);
+        trace
+    }
+
+    /// Say what a trace of a model's solids hit.
+    fn label(&self, trace: &mut Trace, model: usize) {
         trace.model = model;
         if let Some(material) = trace.material {
             trace.surface_flags = self.materials.get(material as usize).map_or(0, |m| m.flags);
         }
-        trace
     }
 
     /// Whether a straight line between two points is unobstructed.

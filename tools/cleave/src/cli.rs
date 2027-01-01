@@ -7,11 +7,13 @@
 //! ```
 
 use crate::compile::{Options, UNKNOWN_TEXTURE, compile};
+use crate::{classes, prefabs};
 use anyhow::{Context, Result};
 use clap::Parser;
+use kerosene_map::Map;
 use kerosene_math::{Aabb, Vec3};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 #[derive(Parser, Debug)]
@@ -74,15 +76,40 @@ fn parse_cordon(text: &str) -> Result<Aabb> {
     Ok(Aabb::new(a.min(b), a.max(b)))
 }
 
+/// Read a scene's source.
+fn read(path: &Path) -> Result<Map> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Map::parse(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// Structural problems are worth reporting all at once: a designer would
+/// rather fix five shapes in one pass than five compiles.
+fn check(map: &Map) -> Result<()> {
+    let problems = map.validate();
+    for p in &problems {
+        println!("  error: {p}");
+    }
+    anyhow::ensure!(
+        problems.is_empty(),
+        "{} shape or entity problems must be fixed first",
+        problems.len()
+    );
+    Ok(())
+}
+
 /// Entry point for the `cleave` subcommand of the unified toolset.
 pub fn run(args: Vec<String>) -> Result<()> {
+    run_for(args, &[])
+}
+
+/// [`run`], for a game with classes of its own: `schema` is their `.kdef`
+/// text.
+pub fn run_for(args: Vec<String>, schema: &[&str]) -> Result<()> {
     let args = Args::parse_from(std::iter::once("cleave".to_string()).chain(args));
     let started = Instant::now();
 
-    let text = std::fs::read_to_string(&args.map)
-        .with_context(|| format!("reading {}", args.map.display()))?;
-    let map = kerosene_map::Map::parse(&text)
-        .with_context(|| format!("parsing {}", args.map.display()))?;
+    let map = read(&args.map)?;
     println!(
         "cleave: {} ({} shapes, {} entities)",
         args.map.display(),
@@ -90,20 +117,36 @@ pub fn run(args: Vec<String>) -> Result<()> {
         map.entities.len()
     );
 
-    // Structural problems are worth reporting all at once: a designer would
-    // rather fix five shapes in one pass than five compiles.
-    let problems = map.validate();
-    if !problems.is_empty() {
-        for p in &problems {
-            println!("  error: {p}");
-        }
-        anyhow::bail!(
-            "{} shape or entity problems must be fixed first",
-            problems.len()
-        );
-    }
+    check(&map)?;
 
     let content = kerosene_vfs::root::find(args.content.as_deref(), Some(&args.map));
+    // Prefabs are named from the folder levels are in.
+    let beside = args.map.parent().unwrap_or(Path::new("")).to_path_buf();
+    let (maps, classes) = match &content {
+        Some(found) => (
+            found.root.join("maps"),
+            classes::load_with(&found.root, schema),
+        ),
+        None => (beside.clone(), classes::load_with(&beside, schema)),
+    };
+    for e in &classes.errors {
+        println!("  warning: {e}");
+    }
+    let classes = classes.schema;
+    let expanded = prefabs::expand(&map, &classes, |name| {
+        let path = maps.join(format!("{name}.{}", kerosene_vfs::ext::MAP));
+        let prefab = read(&path).map_err(|e| format!("{e:#}"))?;
+        check(&prefab).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(prefab)
+    })?;
+    if !expanded.scenes.is_empty() {
+        println!(
+            "  prefabs   {} baked in: {}",
+            expanded.scenes.len(),
+            expanded.scenes.join(", ")
+        );
+    }
+    let map = expanded.map;
     let textures = match &content {
         Some(found) => crate::textures::of_map(&map, &found.root),
         None => {
@@ -134,12 +177,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
             textures,
             cordon,
             keep_outside: args.keep_outside,
+            classes,
         },
     )?;
     for w in &output.warnings {
         match w.id {
             0 => println!("  warning: {}", w.message),
-            id => println!("  warning: shape {id}: {}", w.message),
+            id => match expanded.from.get(&id) {
+                Some((scene, id)) => {
+                    println!("  warning: {scene}, shape {id}: {}", w.message)
+                }
+                None => println!("  warning: shape {id}: {}", w.message),
+            },
         }
     }
 

@@ -177,7 +177,7 @@ impl Engine {
                 // menu is how this one pauses, and it stays open after the
                 // overlay closes so the player comes back to a choice rather
                 // than to whatever was shooting at them.
-                if *open && self.level.is_some() && !self.ui_wants_input() {
+                if *open && self.has_scene() && !self.ui_wants_input() {
                     self.toggle_pause_menu();
                 }
             }

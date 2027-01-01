@@ -91,3 +91,23 @@ fn the_matrix_agrees_with_the_point_transform() {
     let by_matrix = pose.to_mat4() * point.extend(1.0);
     assert!(close(by_matrix.truncate(), pose.to_world(point)));
 }
+
+#[test]
+fn placing_and_locating_undo_each_other() {
+    let train = Pose::new(Vec3::new(64.0, -8.0, 16.0), Angles::new(10.0, 90.0, 0.0));
+    let seat = Pose::new(Vec3::new(8.0, 4.0, 2.0), Angles::new(0.0, 30.0, 5.0));
+    let back = train.locate(train.place(seat));
+    assert!(close(back.origin, seat.origin), "{back:?}");
+    for (a, b) in [
+        (back.angles.pitch, seat.angles.pitch),
+        (back.angles.yaw, seat.angles.yaw),
+        (back.angles.roll, seat.angles.roll),
+    ] {
+        assert!((a - b).abs() < 1e-3, "{back:?}");
+    }
+    // Only moved, or not turned itself, nothing is rounded.
+    let moved = Pose::at(Vec3::new(1.5, 2.0, 3.0));
+    assert_eq!(moved.place(seat).angles, seat.angles);
+    assert_eq!(train.place(Pose::IDENTITY), train);
+    assert_eq!(train.locate(train), Pose::IDENTITY);
+}

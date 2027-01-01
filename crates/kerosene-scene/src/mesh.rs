@@ -35,11 +35,30 @@ pub fn is_sky(world: &World, chunk: &Chunk) -> bool {
     material.is_some_and(|m| m.flags & surf::SKY != 0)
 }
 
-/// Whether a chunk has baked light. One without, whether because it takes
-/// none or because Radiance has not run, is drawn at full brightness.
-pub fn is_lit(world: &World, chunk: &Chunk) -> bool {
+/// Where the light on a chunk comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    /// It was baked: see [`Chunk::page`].
+    Baked,
+    /// From nowhere, and it is drawn at full brightness: its material takes
+    /// none, or Radiance has yet to run.
+    None,
+    /// From wherever it has been put, as on a prop: it is part of a prefab.
+    AsProp,
+}
+
+/// Where the light on a chunk comes from.
+pub fn light_of(world: &World, chunk: &Chunk) -> Light {
     let page = world.lightmaps.get(chunk.page as usize);
-    page.is_some_and(|p| !p.texels.is_empty())
+    if page.is_some_and(|p| !p.texels.is_empty()) {
+        return Light::Baked;
+    }
+    let material = world.materials.get(chunk.material as usize);
+    let takes_it = material.is_some_and(|m| m.flags & surf::NOLIGHT == 0);
+    match world.is_prefab() && takes_it {
+        true => Light::AsProp,
+        false => Light::None,
+    }
 }
 
 /// What can be seen from somewhere, looking some way.

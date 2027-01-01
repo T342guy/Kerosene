@@ -214,7 +214,8 @@ impl Cells {
             clusters: Vec::new(),
             links: Vec::new(),
         };
-        if !cells.size.is_normal() || cells.size < 0.0 {
+        // A prefab has none, and nothing to say how big they are.
+        if count > 0 && !(cells.size.is_normal() && cells.size > 0.0) {
             return Err("the cells have no size".into());
         }
         Ok(cells)

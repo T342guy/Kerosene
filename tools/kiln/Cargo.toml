@@ -25,7 +25,12 @@ alchemy.workspace = true
 # Same reasoning: Timbre's window and this build must not be able to
 # disagree about what compiling a sound means.
 timbre.workspace = true
+# Which prefabs went into a level, and so what makes it out of date. Cleave
+# itself is run as its own process, like every other stage.
+cleave.workspace = true
 kerosene-vfs.workspace = true
+# What version of a compiled level is the one this engine reads.
+kerosene-world.workspace = true
 kerosene-kv.workspace = true
 anyhow.workspace = true
 clap.workspace = true

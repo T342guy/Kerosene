@@ -13,9 +13,9 @@
 //! sound. The trade for that power is one rule: the engine holds the game
 //! outside itself while a hook runs, so a hook that makes the engine call
 //! *another* hook on the same game finds nobody home and the inner call is
-//! skipped. Concretely, `tick` must not call `engine.load_map` (use
-//! [`Engine::request_map`], which loads at the start of the next frame and
-//! then calls `map_loaded` properly). Every other engine method is fine.
+//! skipped. Concretely, `tick` must not call `engine.load_scene` (use
+//! [`Engine::request_scene`], which loads at the start of the next frame and
+//! then calls `scene_loaded` properly). Every other engine method is fine.
 //!
 //! Handlers on entity classes get `&mut EntityWorld` and nothing more, as
 //! before; when one of them needs the rest of the engine it leaves a
@@ -64,10 +64,16 @@ pub trait Game: 'static {
     /// from any of them.
     fn setup(&mut self, engine: &mut Engine) {}
 
-    /// A map has loaded: its entities are spawned, the player is placed, the
-    /// map script has run its `on_map_start`. Also called when a saved game
-    /// or a level change loads one, followed by [`load`](Game::load).
-    fn map_loaded(&mut self, engine: &mut Engine) {}
+    /// A scene has loaded for the game to be in: its entities are spawned, the
+    /// player is placed, its script has run its `on_map_start`. Also called
+    /// when a saved game or a level change loads one, followed by
+    /// [`load`](Game::load).
+    fn scene_loaded(&mut self, engine: &mut Engine) {}
+
+    /// Another scene has come in beside the one the game is in: one that was
+    /// [added](Engine::add_scene), or a [prefab](Engine::spawn_prefab) that
+    /// was put down. Its entities are spawned.
+    fn scene_added(&mut self, engine: &mut Engine, scene: kerosene_entity::SceneId) {}
 
     /// The start of a tick, before the player moves. The place to change
     /// how they move -- speed, gravity, whether they may jump -- since the
@@ -124,7 +130,7 @@ pub trait Game: 'static {
     }
 
     /// Take back what [`save`](Game::save) returned, after a saved game or
-    /// a level change has loaded its map. [`map_loaded`](Game::map_loaded)
+    /// a level change has loaded its map. [`scene_loaded`](Game::scene_loaded)
     /// has already run, so this overrides whatever a fresh map would have
     /// set up. Not called when there was nothing saved.
     fn load(&mut self, engine: &mut Engine, data: &serde_json::Value) {}
@@ -168,7 +174,7 @@ pub trait Game: 'static {
 
     /// The current map is about to go: a new one has been read and is
     /// replacing it. Its entities are still there to look at.
-    fn map_unloading(&mut self, engine: &mut Engine) {}
+    fn scene_unloading(&mut self, engine: &mut Engine) {}
 
     /// The engine is exiting, from `quit`, a closed window or the end of a
     /// headless run. The last hook: flush what the game keeps outside the
@@ -242,7 +248,7 @@ mod tests {
             );
             self.note("setup");
         }
-        fn map_loaded(&mut self, engine: &mut Engine) {
+        fn scene_loaded(&mut self, engine: &mut Engine) {
             self.note(format!("map_loaded {}", engine.entities.len()));
             // The rule: this must not reach a nested hook. It must also not
             // hang or panic.
@@ -288,7 +294,7 @@ mod tests {
     fn a_custom_class_spawns_and_its_request_reaches_the_game() {
         let (mut engine, log) = engine_with_diary();
         let kv = kerosene_kv::KeyValues::parse(r#"entity { "classname" "widget" }"#).unwrap();
-        engine.entities.load_from_kv(&kv).unwrap();
+        engine.entities.load_from_kv(&kv);
         let id = engine.entities.find_by_class("widget")[0];
         assert!(
             engine
@@ -337,8 +343,8 @@ mod tests {
     #[test]
     fn a_nested_hook_is_skipped_rather_than_looped() {
         let (mut engine, log) = engine_with_diary();
-        // `map_loaded` tries to re-enter; the outer call still completes.
-        engine.with_game_mut(|g, e| g.map_loaded(e));
+        // `scene_loaded` tries to re-enter; the outer call still completes.
+        engine.with_game_mut(|g, e| g.scene_loaded(e));
         assert!(log.borrow().iter().any(|l| l.starts_with("map_loaded")));
         assert!(engine.game().is_some(), "the game was put back");
     }

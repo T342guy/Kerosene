@@ -15,9 +15,11 @@ use crate::Warning;
 use crate::charts::{self, Group, Page};
 use crate::faces::{self, Fragment};
 use crate::hidden;
+use crate::prefabs::{self, is_world};
 use crate::sections::SectionTable;
 use crate::shape::{Placing, Shape};
 use crate::space::{Facing, Space};
+use kerosene_entity::Schema;
 use kerosene_kv::KeyValues;
 use kerosene_map::{Entity, Map, Mesh, WalkmapRule};
 use kerosene_math::{Aabb, Vec3, Winding};
@@ -58,6 +60,8 @@ pub struct Options {
     pub cordon: Option<Aabb>,
     /// Keep the surfaces that face outside. For looking at what goes.
     pub keep_outside: bool,
+    /// The game's classes, whose schema says which keys hold names.
+    pub classes: Schema,
 }
 
 /// Numbers, printed after a compile.
@@ -120,8 +124,11 @@ pub fn compile(map: &Map, options: &Options) -> Result<Output, Error> {
     };
 
     let mut world = World::default();
+    // To be put in other scenes while the game runs, and lit where it is put:
+    // there is no outside to it, nothing to bake, and it need not be seen.
+    let prefab = map.world.get("prefab").is_some_and(|v| v.trim() == "1");
     let (mut shapes, owners) = gather(map, &mut world, options, &mut warnings);
-    if shapes.is_empty() {
+    if shapes.is_empty() && !(prefab && !map.entities.is_empty()) {
         return Err(Error::Nothing);
     }
     if world.materials.len() > usize::from(u16::MAX) {
@@ -135,6 +142,10 @@ pub fn compile(map: &Map, options: &Options) -> Result<Output, Error> {
 
     let pivots = pivots(map, &owners, &shapes);
     build_collision(&mut world, &shapes, &pivots);
+    for (model, &owner) in world.models[1..].iter_mut().zip(&owners) {
+        let a = map.entities[owner].angles();
+        model.angles = [a.pitch, a.yaw, a.roll];
+    }
     stats.convex = world.collision.hulls.len();
     stats.solid_triangles = world.collision.triangles.len();
     clock.lap("collision", &mut stats);
@@ -147,26 +158,32 @@ pub fn compile(map: &Map, options: &Options) -> Result<Output, Error> {
         .entities
         .iter()
         .filter(|e| !has_geometry(e))
+        // A prefab stands on the floor, and its corner may well be in it.
+        .filter(|e| !e.classname().eq_ignore_ascii_case(prefabs::INSTANCE))
         .filter_map(|e| e.get_vec3("origin"))
         .collect();
-    let space = Space::measure(&world, around, &entities);
-    for p in &space.buried {
-        warnings.push(Warning {
-            id: 0,
-            message: format!("an entity at {} {} {} is inside something", p.x, p.y, p.z),
-        });
+    let space = (!prefab).then(|| Space::measure(&world, around, &entities));
+    if let Some(space) = &space {
+        for p in &space.buried {
+            warnings.push(Warning {
+                id: 0,
+                message: format!("an entity at {} {} {} is inside something", p.x, p.y, p.z),
+            });
+        }
+        stats.open = space.open;
+        stats.clusters = space.cells.clusters.len();
+        stats.voxel = space.cells.size;
     }
-    stats.open = space.open;
-    stats.clusters = space.cells.clusters.len();
-    stats.voxel = space.cells.size;
     clock.lap("space", &mut stats);
 
     let mut fragments = faces::collect(&shapes);
     let before = fragments.len();
-    fragments
-        .par_iter_mut()
-        .filter(|f| shapes[f.shape as usize].slot == 0)
-        .for_each(|f| f.cells = faced(&world, &space, &shapes, f));
+    if let Some(space) = &space {
+        fragments
+            .par_iter_mut()
+            .filter(|f| shapes[f.shape as usize].slot == 0)
+            .for_each(|f| f.cells = faced(&world, space, &shapes, f));
+    }
     if !options.keep_outside {
         fragments.retain(|f| shapes[f.shape as usize].slot != 0 || f.cells != [OUTSIDE]);
     }
@@ -186,12 +203,12 @@ pub fn compile(map: &Map, options: &Options) -> Result<Output, Error> {
     stats.surfaces = fragments.len();
     clock.lap("joining", &mut stats);
 
-    let (groups, pages) = charts::lay_out(&shapes, &fragments);
+    let (groups, pages) = charts::lay_out(&shapes, &fragments, !prefab);
     clock.lap("charts", &mut stats);
 
-    world.cells = space.cells;
+    world.cells = space.map(|s| s.cells).unwrap_or_default();
     emit(&mut world, &shapes, &fragments, groups, &pages, &pivots);
-    world.entities = entity_text(map, &owners, &pivots);
+    world.entities = entity_text(map, &owners, &pivots, &options.classes);
     stats.triangles = world.indices.len() / 3;
     stats.chunks = world.chunks.len();
     stats.charts = world.charts.len();
@@ -235,12 +252,6 @@ fn has_geometry(e: &Entity) -> bool {
     !e.solids.is_empty() || !e.meshes.is_empty()
 }
 
-/// `detail` was for geometry that should not cut up visibility. Nothing does
-/// now, so it is simply part of the world.
-fn is_world(e: &Entity) -> bool {
-    e.classname().eq_ignore_ascii_case("detail")
-}
-
 /// Every mesh of the map as a shape, and which entity each slot after the
 /// first is.
 fn gather(
@@ -249,7 +260,7 @@ fn gather(
     options: &Options,
     warnings: &mut Vec<Warning>,
 ) -> (Vec<Shape>, Vec<usize>) {
-    let mut sections = SectionTable::of(map);
+    let mut sections = SectionTable::default();
     let mut shapes: Vec<Shape> = Vec::new();
     let mut owners: Vec<usize> = Vec::new();
 
@@ -284,7 +295,7 @@ fn gather(
                 continue;
             }
             let section = match slot {
-                0 => sections.assign(&mesh, warnings),
+                0 => sections.assign(&mesh),
                 _ => 0,
             };
             let placing = Placing {
@@ -724,7 +735,7 @@ fn tangent(u: Vec3, v: Vec3, normal: Vec3) -> [f32; 4] {
 
 /// The entities, as the engine reads them. One with geometry is given its
 /// model and where that model is.
-fn entity_text(map: &Map, owners: &[usize], pivots: &[Vec3]) -> String {
+fn entity_text(map: &Map, owners: &[usize], pivots: &[Vec3], classes: &Schema) -> String {
     let mut root = KeyValues::new("");
     let mut world = KeyValues::new("entity");
     for (k, v) in &map.world.properties {
@@ -749,6 +760,11 @@ fn entity_text(map: &Map, owners: &[usize], pivots: &[Vec3]) -> String {
             let p = pivots[slot + 1];
             kv.set("model", format!("*{}", slot + 1));
             kv.set("origin", format!("{} {} {}", f(p.x), f(p.y), f(p.z)));
+        }
+        // For when this scene is itself put in another while the game runs.
+        let names = prefabs::name_keys(classes, entity);
+        if !names.is_empty() {
+            kv.set("namekeys", names.join(" "));
         }
         if !entity.connections.is_empty() {
             let mut connections = KeyValues::new("connections");

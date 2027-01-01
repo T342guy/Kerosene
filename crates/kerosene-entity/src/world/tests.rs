@@ -2,6 +2,7 @@
 use super::*;
 use crate::io::Connection;
 use crate::registry::ClassDef;
+use kerosene_kv::KeyValues;
 
 /// Records deliveries on the receiving entity rather than in a global.
 ///
@@ -381,7 +382,7 @@ entity { "classname" "door" "targetname" "gate" "model" "*1" }
 "#;
     let mut w = world();
     let kv = KeyValues::parse(src).unwrap();
-    let count = w.load_from_kv(&kv).unwrap();
+    let count = w.load_from_kv(&kv);
     assert_eq!(count, 3);
 
     let relay = w.find_by_name("gate_relay")[0];
@@ -393,11 +394,11 @@ entity { "classname" "door" "targetname" "gate" "model" "*1" }
     assert_eq!(e.connections[0].delay, 0.25);
 
     let door = w.find_by_name("gate")[0];
-    assert_eq!(w.get(door).unwrap().brush_model, Some(1));
+    assert_eq!(w.get(door).unwrap().scene_model, Some(1));
     assert_eq!(
         w.get(w.first_of_class("worldspawn").unwrap())
             .unwrap()
-            .brush_model,
+            .scene_model,
         Some(0)
     );
 }
@@ -409,7 +410,7 @@ fn an_unregistered_class_loads_inert_rather_than_failing() {
     let kv = KeyValues::parse(r#"entity { "classname" "prop_from_another_mod" "origin" "0 0 0" }"#)
         .unwrap();
     let mut w = world();
-    assert_eq!(w.load_from_kv(&kv).unwrap(), 1);
+    assert_eq!(w.load_from_kv(&kv), 1);
     assert_eq!(w.len(), 1);
 }
 

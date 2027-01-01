@@ -126,7 +126,8 @@ pub struct Mover {
     /// Played when something tries it while it is locked.
     #[reflect(@Key("noise_locked"))]
     pub noise_locked: String,
-    /// Where it is when it is closed: where the map put it. Set at spawn.
+    /// Where it is when it is closed: where the map put it, as seen from its
+    /// parent if it has one. Set at spawn.
     pub closed: Vec3,
     /// How far it travels, from its geometry. Set at spawn.
     pub travel: f32,
@@ -355,7 +356,8 @@ fn think_rotating(world: &mut EntityWorld, id: EntityId) {
     let elapsed = (world.time - rotating.last_move).max(0.0);
     // Source's numbering: 2 turns about forward, 4 about left, otherwise up.
     let turned = speed * elapsed;
-    let mut angles = entity.angles;
+    let mut at = world.local_pose(id);
+    let angles = &mut at.angles;
     if entity.has_spawnflag(SF_ROTATE_X) {
         angles.roll += turned;
     } else if entity.has_spawnflag(SF_ROTATE_Y) {
@@ -365,11 +367,8 @@ fn think_rotating(world: &mut EntityWorld, id: EntityId) {
     }
     // Wrapped every think, so a fan left running for an hour does not lose
     // precision to a number that only ever grows.
-    let angles = angles.normalized();
-
-    if let Some(e) = world.get_mut(id) {
-        e.angles = angles
-    }
+    at.angles = at.angles.normalized();
+    world.set_local_pose(id, at);
     let now = world.time;
     if let Some(r) = world.component_mut::<Rotating>(id) {
         r.last_move = now;
@@ -405,7 +404,8 @@ pub fn travel(size: Vec3, movedir: Vec3, lip: f32) -> (Vec3, f32) {
 /// That is what lets a designer resize a door and have it still work.
 fn spawn_mover(world: &mut EntityWorld, id: EntityId) {
     let Some(entity) = world.get(id) else { return };
-    let closed = entity.origin;
+    let mut at = world.local_pose(id);
+    let closed = at.origin;
     // The brush's bounds, which the loader puts on every brush entity.
     let mins = entity.fields.vec3("model_mins", Vec3::ZERO);
     let maxs = entity.fields.vec3("model_maxs", Vec3::ZERO);
@@ -431,8 +431,9 @@ fn spawn_mover(world: &mut EntityWorld, id: EntityId) {
     // entity sound reads, and it defaults to on for the ambient classes.
     world.set_keyvalue(id, "looping", Value::Bool(false));
 
-    if start_open && let Some(e) = world.get_mut(id) {
-        e.origin = closed + dir * travel;
+    if start_open {
+        at.origin += dir * travel;
+        world.set_local_pose(id, at);
     }
 }
 
@@ -540,9 +541,9 @@ fn think_mover(world: &mut EntityWorld, id: EntityId) {
         m.last_move = now;
         m.door_state = next_state;
     }
-    if let Some(e) = world.get_mut(id) {
-        e.origin = mover.closed + mover.movedir * (mover.travel * progress);
-    }
+    let mut at = world.local_pose(id);
+    at.origin = mover.closed + mover.movedir * (mover.travel * progress);
+    world.set_local_pose(id, at);
 
     if next_state != mover.door_state {
         let outputs = outputs_of(world, id);

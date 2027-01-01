@@ -296,12 +296,12 @@ yours, not Kerosene's — is what `version` in the console and the log print
 beside Kerosene's own.
 
 The hooks, in the order the engine calls them: `classes` (once, at
-construction), `setup`, `map_loaded` and `player_spawned`, then per tick
+construction), `setup`, `scene_loaded` and `player_spawned`, then per tick
 `pre_tick` (before the player moves — change movement convars here), `tick`
 (after entities have thought), with `entity_request` and `console_request`
 answering anything the engine did not understand; each frame `frame`
 (paused or not, with the real time elapsed) and `ui` while `wants_ui` says
-so. `map_unloading` comes before a map is replaced and `shutdown` as the
+so. `scene_unloading` comes before a map is replaced and `shutdown` as the
 engine exits. `save` and `load` keep the game's own state in saved games and
 carry it across level changes, and `can_save` can refuse one; see [Saving
 and level changes](saving.md). `player_damaged` decides how much a hit
@@ -309,7 +309,7 @@ takes, and `player_died` can take a death over -- a death screen, reloading
 the last save -- instead of the instant respawn: return `true` and the
 player stays down until `engine.respawn_player()`.
 One rule: a hook must not make the engine call another hook on the same
-game, so `tick` uses `engine.request_map(..)` rather than `load_map` (the
+game, so `tick` uses `engine.request_scene(..)` rather than `load_scene` (the
 inner hook would be skipped and logged, not run). Everything else on
 `&mut Engine` is yours: the fields `console`, `entities`, `player`, `ui`,
 `audio`, `platform` and `input`, and methods such as `vfs()`, `time()`,

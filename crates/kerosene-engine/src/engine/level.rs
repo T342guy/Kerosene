@@ -3,182 +3,198 @@
 //! for the next one.
 
 use super::*;
+use crate::save::Arrival;
+use crate::scenes::SceneFile;
+use kerosene_entity::{Placing, SceneId};
+
+/// How many prefabs deep a scene is filled before the game starts. Whatever is
+/// further in comes as it runs.
+const MAX_NESTED: usize = 16;
 
 impl Engine {
-    /// Where each brush entity's model is, as `(model, pose)`.
+    /// Where an entity is drawn, `alpha` of the way through the tick: blended
+    /// from where it was when the tick began to where it is now.
     ///
-    /// The renderer and the collision system both need this, and they must
-    /// agree: a door drawn where it is not is worse than a door that does not
-    /// move at all, because the second is obvious. Model 0 is the static
-    /// world and never appears here.
-    pub fn brush_model_poses(&self) -> Vec<(usize, Pose)> {
-        self.entities
-            .iter()
-            .filter_map(|e| {
-                let model = e.brush_model?;
-                // A disabled `brush` or `wall_toggle` is not
-                // there to see, as it is not there to walk into.
-                if model == 0 || self.entities.is_disabled(e.id) {
-                    return None;
-                }
-                Some((model, Pose::new(e.origin, e.angles)))
-            })
-            .collect()
-    }
-
-    /// [`Self::brush_model_poses`], blended `alpha` of the way from where each
-    /// brush model stood at the start of this tick to where it stands now.
-    ///
-    /// Brush movers (doors, rotating brushes) only update on their own think
-    /// schedule, coarser than the render frame rate, so drawing the raw
-    /// current pose makes them visibly snap into a new position each time
-    /// they think. This mirrors [`Self::interpolated_eye`]'s treatment of the
-    /// camera, extended to brush geometry.
-    pub fn interpolated_brush_model_poses(&self, alpha: f32) -> Vec<(usize, Pose)> {
-        let alpha = alpha.clamp(0.0, 1.0);
-        self.entities
-            .iter()
-            .filter_map(|e| {
-                let model = e.brush_model?;
-                if model == 0 || self.entities.is_disabled(e.id) {
-                    return None;
-                }
-                let (prev_origin, prev_angles) = self
-                    .previous_brush_poses
-                    .get(&model)
-                    .copied()
-                    .unwrap_or((e.origin, e.angles));
-                let origin = prev_origin.lerp(e.origin, alpha);
-                let angles = prev_angles.slerp(e.angles, alpha);
-                Some((model, Pose::new(origin, angles)))
-            })
-            .collect()
-    }
-
-    /// Note where the models that are only drawn are, before the game moves
-    /// them this tick.
-    pub(super) fn remember_drawn_poses(&mut self) {
-        let entities = &self.entities;
-        let drawn = entities.iter().filter(|e| {
-            entities.registry.model_role(&e.classname) == Some(kerosene_entity::ModelRole::Drawn)
-        });
-        self.previous_drawn_poses = drawn.map(|e| (e.id, (e.origin, e.angles))).collect();
-    }
-
-    /// Where a model that is only drawn is, `alpha` of the way through the
-    /// tick.
+    /// The game moves things sixty-four times a second and a display draws
+    /// more often than that, so a door drawn where it is would be seen to
+    /// take steps. This is [`Self::interpolated_eye`]'s treatment of the
+    /// camera, for everything else.
     ///
     /// One that has gone further than anything flies in a tick was put
     /// somewhere else, and is not seen on the way there.
     pub(crate) fn drawn_pose(&self, entity: &kerosene_entity::Entity, alpha: f32) -> Pose {
         const JUMP: f32 = 128.0;
-        let now = (entity.origin, entity.angles);
-        let (origin, angles) = self
-            .previous_drawn_poses
-            .get(&entity.id)
-            .copied()
-            .filter(|(origin, _)| origin.distance(now.0) < JUMP)
-            .unwrap_or(now);
-        Pose::new(origin.lerp(now.0, alpha), angles.slerp(now.1, alpha))
+        let (before, now) = (entity.previous_pose(), entity.pose());
+        if before == now || before.origin.distance(now.origin) >= JUMP {
+            return now;
+        }
+        let alpha = alpha.clamp(0.0, 1.0);
+        Pose::new(
+            before.origin.lerp(now.origin, alpha),
+            before.angles.slerp(now.angles, alpha),
+        )
     }
 
-    /// Load a map by name, e.g. `kerosene_room`.
-    pub fn load_map(&mut self, name: &str) -> anyhow::Result<()> {
-        self.load_level(name, None)
-    }
-
-    /// Load a map, fresh from its file or as a saved game left it.
+    /// The loaded scenes and every entity that is made of one's geometry, as
+    /// `(scene, model, pose)`: where each is drawn, `alpha` of the way through
+    /// the tick. The scenes are first, each its own model 0.
     ///
-    /// One path for both, so a restored level is built exactly the way a
+    /// Collision traces against where things are at the end of the tick. Only
+    /// what is drawn lags behind that, as the camera does.
+    pub fn drawn_geometry(&self, alpha: f32) -> Vec<(SceneId, usize, Pose)> {
+        let scenes = self.scenes.iter().map(|scene| {
+            let root = scene.root.and_then(|id| self.entities.get(id));
+            let pose = root.map_or(Pose::IDENTITY, |root| self.drawn_pose(root, alpha));
+            (scene.id, 0, pose)
+        });
+        let made = self.entities.iter().filter_map(|e| {
+            let model = e.scene_model.filter(|&m| m != 0)?;
+            // One that is switched off is not there to see, as it is not there
+            // to walk into.
+            let there = !self.entities.is_disabled(e.id);
+            there.then(|| (e.scene, model, self.drawn_pose(e, alpha)))
+        });
+        scenes.chain(made).collect()
+    }
+
+    /// What the sky is tinted: the colour of the scene's sun.
+    pub fn sky_color(&self) -> Vec3 {
+        self.sky_color
+    }
+
+    /// The scene's fog, or `None` for clear air.
+    pub fn fog(&self) -> Option<kerosene_render::Fog> {
+        self.fog
+    }
+
+    /// Load a scene by name, e.g. `kerosene_room`, in place of the one the
+    /// game is in. Whatever was set to stay does: see
+    /// [`set_persistent`](Engine::set_persistent).
+    pub fn load_scene(&mut self, name: &str) -> anyhow::Result<()> {
+        self.load_level(name, Arrival::Start)
+    }
+
+    /// Load a scene, fresh from its file or as a saved game left it.
+    ///
+    /// One path for both, so a restored scene is built exactly the way a
     /// fresh one is -- geometry, physics, streaming, the UI's reset -- and
     /// differs only where the save has something to say: which entities
     /// exist, where the player is, what the scripts remember.
-    pub(crate) fn load_level(
-        &mut self,
-        name: &str,
-        save: Option<&crate::save::SaveGame>,
-    ) -> anyhow::Result<()> {
-        let path = map_path(name);
-        let bytes = match self.vfs.read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) => anyhow::bail!("{}", explain_missing_map(&self.vfs, name, &e)),
+    pub(crate) fn load_level(&mut self, name: &str, arrival: Arrival) -> anyhow::Result<()> {
+        let save = match arrival {
+            Arrival::Saved(save) => Some(save),
+            _ => None,
         };
-        let mut level =
-            World::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("{path} would not load: {e}"))?;
+        let path = map_path(name);
+        let mut file = SceneFile::read(&self.vfs, name).map_err(anyhow::Error::msg)?;
+        let level = &file.world;
 
         self.console.print(format!("loading {path}"));
         for (name, count) in level.stats() {
             self.console.developer(format!("  {name}: {count}"));
         }
-        if level.visibility.is_empty() {
-            self.console
-                .warn("this map has no visibility data; run Umbra on it");
-        }
-        if level.lightmaps.iter().all(|page| page.texels.is_empty()) {
-            self.console
-                .warn("this map has no lighting; run Radiance on it");
-        }
-        if level.acoustics.is_none() {
-            self.console
-                .warn("this map has no acoustics; run Resonance on it");
+        let lacks = [
+            (level.visibility.is_empty(), "visibility data; run Umbra"),
+            (
+                level.lightmaps.iter().all(|page| page.texels.is_empty()),
+                "lighting; run Radiance",
+            ),
+            (level.acoustics.is_none(), "acoustics; run Resonance"),
+        ];
+        // A prefab is given all of those where it is put.
+        for (_, what) in lacks.iter().filter(|l| l.0 && !level.is_prefab()) {
+            self.console.warn(format!("this map has no {what} on it"));
         }
 
-        // A fresh entity world per map: nothing from the last one should
-        // survive, and a stale handle must not resolve. Built beside the old
-        // one, because a map or a save whose entities will not load must
-        // leave the level that is running untouched.
-        // t3; this part appears to carefully reset and load map data.
-        let mut world = EntityWorld::new(self.registry.clone());
-        world.set_trace(self.console.int("developer") >= 2);
-        let loaded = match save {
-            None => {
-                let lump = level.entities_kv().map_err(SpawnError::from)?;
-                let count = world.load_from_lump(&lump, &level.model_bounds())?;
-                format!("{count} entities")
-            }
+        // A save's entities are made beside the ones that are there, because
+        // a save whose entities will not load must leave the scene that is
+        // running untouched.
+        let restored = match save {
+            None => None,
             Some(save) => {
+                let mut world = EntityWorld::new(self.registry.clone());
                 let count = world
                     .restore(&save.world)
                     .map_err(|e| anyhow::anyhow!("the save's entities would not restore: {e}"))?;
-                format!("{count} entities restored")
+                Some((world, count))
             }
         };
 
         self.demo_level_leaving();
-        // The game's last look at the old map, now that the new one is known
+        // The game's last look at the old scene, now that the new one is known
         // to load.
-        if self.level.is_some() {
-            self.with_game_mut(|game, engine| game.map_unloading(engine));
+        if self.has_scene() {
+            self.with_game_mut(|game, engine| game.scene_unloading(engine));
         }
-        self.entities = world;
+        // A demo starts from nothing but the scene it is of, and a save says
+        // itself what there was.
+        let keep = save.is_none() && !self.recording_demo() && !self.playing_demo();
+        // t3; this part appears to carefully reset and load map data.
+        let motion = self.physics.prop_motion();
+        self.leave_scene(keep);
+        let stayed = self.entities.ids();
+        let loaded = match restored {
+            Some((world, count)) => {
+                self.entities = world;
+                format!("{count} entities restored")
+            }
+            None => {
+                let bounds = file.world.model_bounds();
+                let how = Placing {
+                    model_bounds: &bounds,
+                    ..Default::default()
+                };
+                let made = self.entities.load(&file.entities, &how);
+                if let Arrival::Past(mark, was) = arrival
+                    && let Some(now) = self.landmark(mark)
+                {
+                    self.move_by(&stayed, now - was);
+                }
+                format!("{} entities", made.len())
+            }
+        };
+        self.entities.set_trace(self.console.int("developer") >= 2);
         self.console.print(loaded);
-        self.hang_sky(&mut level);
+
+        self.hang_sky(Arc::make_mut(&mut file.world));
+        self.scenes.set_main(name, file.world.clone());
+        // What its `live` instances are of comes with it rather than after it.
+        self.read_what_it_wants(&file);
+        if let Some(save) = save {
+            self.restore_scenes(save);
+        }
 
         // Static world geometry, so rigid-body props have something to land
-        // on. Built before `level` moves into the engine.
+        // on.
         self.physics = PhysicsProps::new(); // t3; this wipes the phys entity data. But brushes were not wiped
         // Models may have been recompiled since the last map.
         self.animations = crate::animation::Animations::new();
-        self.previous_brush_poses.clear(); // t3; Now they get cleared. Fixes a bug.
         // Shakes and punches are timed by the game clock, which the new map
         // (or the save) sets back: left alone, a shake started late in the
         // last map would last until this one caught up with it.
         self.view = Default::default();
-        self.entity_voices.clear();
 
         // Only the world section's solids now; the streamed sections' come
         // and go with them.
-        self.physics.build_static_world(&level, &self.entities);
+        self.physics.sync_scenes(&self.scenes, &self.entities);
         self.console.developer(format!(
             "  physics: {} static bodies, {} movers",
             self.physics.static_body_count(),
             self.physics.mover_count()
         ));
+        // A prop that stayed goes on as it was going.
+        if keep && !motion.is_empty() {
+            let vfs = self.vfs.clone();
+            self.physics.adopt_props(&self.entities, &vfs);
+            for (id, linear, angular, awake) in motion {
+                self.physics.set_prop_motion(id, linear, angular, awake);
+            }
+        }
 
-        let sky_color = self.sky_color_from_map();
-        let fog = self.fog_from_map();
-        let streaming = crate::streaming::Streaming::new(&level);
-        if !streaming.is_static() {
+        self.sky_color = self.sky_color_from_map();
+        self.fog = self.fog_from_map();
+        let level = &file.world;
+        if level.section_count() > 1 {
             self.console.print(format!(
                 "{} streamed sections: {}",
                 level.section_count() - 1,
@@ -191,24 +207,21 @@ impl Engine {
                     .join(", ")
             ));
         }
-        let nav = crate::nav::Nav::of(&level);
-        self.level = Some(Level {
-            name: name.to_string(),
-            world: Arc::new(level),
-            streaming,
-            sky_color,
-            fog,
-            nav,
-        });
+        self.rebuild_nav();
         self.load_generation += 1;
         self.resources.collect();
         // Before the entities' spawn requests are taken: an `infodecal`
         // places its decal there, and clearing the old map's after would
         // take the new one with them.
-        self.ui_map_loaded();
+        self.ui_scene_loaded();
         self.accumulator = 0.0;
-        // Whatever the last level was playing is not playing any more.
-        self.audio.stop_all();
+        // Whatever the last scene was playing is not playing any more, less
+        // what stayed: music that plays on through a doorway.
+        let entities = &self.entities;
+        self.entity_voices
+            .retain(|&id, _| keep && entities.exists(id));
+        let playing: Vec<_> = self.entity_voices.values().copied().collect();
+        self.audio.stop_all_but(&playing);
 
         let Some(save) = save else {
             // Seeded by the map, so a fresh start of a map rolls the same way
@@ -220,12 +233,18 @@ impl Engine {
             // A map's script loads after every entity exists, so
             // `on_map_start` can find them. A map without one is the normal
             // case and is silent.
-            self.load_map_script(name);
+            self.load_scene_script(name);
             // ...and any `logic_script` that named a file of its own got its
-            // request in during spawn.
-            self.take_entity_requests();
+            // request in during spawn. An `instance` got one in for a scene,
+            // which may have both in it.
+            for _ in 0..MAX_NESTED {
+                if self.entities.pending_requests() == 0 {
+                    break;
+                }
+                self.take_entity_requests();
+            }
             self.call_script_hook(kerosene_script::hooks::MAP_START, vec![]);
-            self.with_game_mut(|game, engine| game.map_loaded(engine));
+            self.with_game_mut(|game, engine| game.scene_loaded(engine));
             self.demo_level_loaded(true);
             return Ok(());
         };
@@ -238,13 +257,14 @@ impl Engine {
     }
 
     /// Put the sky the map names, `worldspawn`'s `skyname`, on the faces that
-    /// have `tools/skybox` to say where it shows.
-    fn hang_sky(&mut self, level: &mut World) {
+    /// have `tools/skybox` to say where it shows: its own, or those of a scene
+    /// that is added to it.
+    pub(crate) fn hang_sky(&mut self, level: &mut World) {
         const SKY: u32 = kerosene_world::surf::SKY;
         if !level.materials.iter().any(|m| m.flags & SKY != 0) {
             return;
         }
-        let world = self.entities.first_of_class("worldspawn");
+        let world = self.in_main_scene("worldspawn");
         let name = world.and_then(|id| self.entities.keyvalue_text(id, "skyname"));
         let name = name.filter(|name| !name.is_empty());
         let name = name.as_deref().unwrap_or("dev/sky_kero");
@@ -256,6 +276,26 @@ impl Engine {
         }
     }
 
+    /// Move what came from another scene to where that is in this one.
+    fn move_by(&mut self, stayed: &[EntityId], by: Vec3) {
+        for &id in stayed {
+            if let Some(e) = self.entities.get_mut(id).filter(|e| e.parent().is_none()) {
+                e.origin += by;
+            }
+        }
+        // And what hangs from it, without having been seen on the way.
+        self.entities.follow_parents();
+        self.entities.begin_tick();
+    }
+
+    /// The first entity of a class that came with the scene the game is in.
+    fn in_main_scene(&self, class: &str) -> Option<EntityId> {
+        let mut entities = self.entities.iter();
+        let found =
+            entities.find(|e| e.scene == SceneId::MAIN && e.classname.eq_ignore_ascii_case(class));
+        found.map(|e| e.id)
+    }
+
     /// The sun's colour, which is also what the sky is tinted.
     ///
     /// Radiance reads the same `_light` value to bake the lighting, so a map
@@ -263,12 +303,7 @@ impl Engine {
     /// White when a map has no `light_environment`, since a tint of nothing
     /// is the same as no tint.
     pub(super) fn sky_color_from_map(&self) -> Vec3 {
-        let Some(id) = self
-            .entities
-            .find_by_class("light_environment")
-            .first()
-            .copied()
-        else {
+        let Some(id) = self.in_main_scene("light_environment") else {
             return Vec3::ONE;
         };
         let Some(entity) = self.entities.get(id) else {
@@ -291,7 +326,7 @@ impl Engine {
     /// The fog `worldspawn` asks for: `fogenable`, and the keys that say what
     /// it looks like, which have the schema's defaults when they are missing.
     pub(super) fn fog_from_map(&self) -> Option<kerosene_render::Fog> {
-        let world = self.entities.first_of_class("worldspawn")?;
+        let world = self.in_main_scene("worldspawn")?;
         if !self.entities.keyvalue_bool(world, "fogenable", false) {
             return None;
         }
@@ -318,12 +353,8 @@ impl Engine {
     /// Put the player at an `info_player_start`, or somewhere sane if there is
     /// none.
     pub(super) fn spawn_player(&mut self) {
-        let spawn = self
-            .entities
-            .find_by_class("info_player_start")
-            .first()
-            .copied()
-            .and_then(|id| self.entities.get(id).map(|e| (e.origin, e.angles)));
+        let spawn = self.in_main_scene("info_player_start");
+        let spawn = spawn.and_then(|id| self.entities.get(id).map(|e| (e.origin, e.angles)));
 
         let (origin, angles) = match spawn {
             Some(found) => found,
@@ -341,16 +372,17 @@ impl Engine {
             self.physics.launch_prop(held.id, Vec3::ZERO);
         }
 
-        // The old body goes before the new one arrives: a respawn that
-        // spawned a second `player` entity left the first behind, at the
-        // place of death, for `find_by_class` and scripts to trip over.
-        if let Some(old) = self.player.entity.take() {
-            self.entities.remove(old);
-        }
         let player = self.entities.spawn("player");
         self.entities.player = Some(player);
         if let Some(e) = self.entities.get_mut(player) {
             e.origin = origin;
+        }
+        // The old body goes as the new one arrives: a respawn that left the
+        // first behind, at the place of death, gave `find_by_class` and scripts
+        // something to trip over. What hung from it goes on with the player.
+        if let Some(old) = self.player.entity.take() {
+            self.entities.hand_over(old, player);
+            self.entities.remove(old);
         }
 
         self.player = PlayerState {
@@ -385,7 +417,7 @@ impl Engine {
     ///
     /// [`Game::player_died`]: crate::Game::player_died
     pub fn respawn_player(&mut self) {
-        if self.level.is_some() {
+        if self.has_scene() {
             self.spawn_player();
         }
     }
@@ -427,33 +459,33 @@ impl Engine {
         self.player.health = self.player.health.min(self.max_health);
     }
 
-    /// Queue a map change for the start of the next frame.
+    /// Queue a change of scene for the start of the next frame.
     ///
-    /// Deferred rather than immediate because a map change unloads everything
+    /// Deferred rather than immediate because a change of scene unloads everything
     /// the current tick is standing on.
-    pub fn request_map(&mut self, name: &str) {
-        self.pending_map = Some(name.to_string());
+    pub fn request_scene(&mut self, name: &str) {
+        self.pending_scene = Some(name.to_string());
         self.pending_change = None;
     }
 
-    pub fn has_pending_map(&self) -> bool {
-        self.pending_map.is_some() || self.pending_change.is_some()
+    pub fn has_pending_scene(&self) -> bool {
+        self.pending_scene.is_some() || self.pending_change.is_some()
     }
 
-    /// Take the requested map without loading it, for a host that wants to
+    /// Take the requested scene without loading it, for a host that wants to
     /// handle the error itself.
-    pub fn take_pending_map(&mut self) -> Option<String> {
-        self.pending_map.take()
+    pub fn take_pending_scene(&mut self) -> Option<String> {
+        self.pending_scene.take()
     }
 
-    /// Load the map the console asked for, if it asked for one.
+    /// Load the scene the console asked for, if it asked for one.
     ///
     /// `frame` does this on its own; a host that drives `tick` directly --
     /// the headless runner -- calls it between ticks, or `map` typed from a
     /// script or a `+map` on the command line is set and never read.
-    pub fn load_pending_map(&mut self) {
-        if let Some(map) = self.pending_map.take()
-            && let Err(e) = self.load_map(&map)
+    pub fn load_pending_scene(&mut self) {
+        if let Some(map) = self.pending_scene.take()
+            && let Err(e) = self.load_scene(&map)
         {
             self.load_failed(format!("{e}"));
             self.stop_demo();

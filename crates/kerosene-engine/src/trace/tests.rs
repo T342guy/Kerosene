@@ -7,7 +7,7 @@ use crate::input::InputState;
 fn room() -> Engine {
     let mut engine = Engine::new(&EngineConfig::default());
     engine
-        .load_map(crate::base::FALLBACK_MAP)
+        .load_scene(crate::base::FALLBACK_MAP)
         .expect("the base room loads");
     // Props get their bodies on the first tick.
     engine.tick(1.0 / 64.0, &InputState::default());

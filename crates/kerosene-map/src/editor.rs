@@ -125,19 +125,13 @@ pub fn format_color(c: [u8; 3]) -> String {
 
 /// A named set of objects that can be hidden together.
 ///
-/// VisGroups nest: hiding a parent hides everything under it. A visgroup
-/// marked `stream` is also a *section* -- Cleave tags its brushes with it
-/// and the engine loads and unloads the section's geometry around the
-/// player. That is the one thing here the game does care about, and it
-/// reaches the game through the compiled map, never through this block.
+/// VisGroups nest: hiding a parent hides everything under it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisGroup {
     pub id: u32,
     pub name: String,
     pub color: [u8; 3],
     pub visible: bool,
-    /// Whether this visgroup is a streamed section.
-    pub stream: bool,
     pub children: Vec<VisGroup>,
 }
 
@@ -148,7 +142,6 @@ impl VisGroup {
             name: name.to_string(),
             color: color_for_id(id),
             visible: true,
-            stream: false,
             children: Vec::new(),
         }
     }
@@ -189,7 +182,6 @@ impl VisGroup {
             group.color = color;
         }
         group.visible = kv.get_or("visible", true);
-        group.stream = kv.get_or("stream", false);
         for child in kv.blocks("visgroup") {
             group.children.push(VisGroup::from_kv(child));
         }
@@ -203,9 +195,6 @@ impl VisGroup {
         kv.push("color", format_color(self.color));
         if !self.visible {
             kv.push("visible", "0");
-        }
-        if self.stream {
-            kv.push("stream", "1");
         }
         for child in &self.children {
             kv.push_block(child.to_kv());

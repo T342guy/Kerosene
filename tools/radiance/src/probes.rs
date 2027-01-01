@@ -81,7 +81,7 @@ pub fn assign(world: &mut World) {
     let chosen: Vec<(Vec<usize>, u32)> = surfaces(world)
         .into_par_iter()
         .map(|(model, base, indices)| {
-            let origin = Vec3::from(world.models[model as usize].origin);
+            let pose = world.models[model as usize].pose();
             let mut votes: HashMap<u32, f32> = HashMap::new();
             let corners: Vec<usize> = world.indices[indices]
                 .iter()
@@ -90,7 +90,8 @@ pub fn assign(world: &mut World) {
             for t in corners.as_chunks::<3>().0 {
                 let [a, b, c] = t.map(|i| Vec3::from(world.vertices[i].position));
                 let across = (b - a).cross(c - a);
-                let middle = origin + (a + b + c) / 3.0;
+                let middle = pose.to_world((a + b + c) / 3.0);
+                let across = pose.direction_to_world(across);
                 // Judged from just off the surface, or it would be in the way.
                 let probe = world.probe_for(middle + across.normalize_or_zero() * 2.0);
                 *votes.entry(probe).or_default() += across.length();

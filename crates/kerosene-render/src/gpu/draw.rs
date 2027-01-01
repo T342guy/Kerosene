@@ -3,6 +3,7 @@
 use kerosene_rhi::wgpu;
 
 use super::*;
+use crate::mesh::Light;
 
 impl Renderer {
     pub fn update_camera(&self, queue: &wgpu::Queue, uniform: &CameraUniform) {
@@ -16,8 +17,10 @@ impl Renderer {
     /// whichever value was written last, and the doors would all move
     /// together.
     ///
-    /// Index 0 is the world and is always the identity; a caller may pass it
-    /// or not.
+    /// What they are relative to is the caller's to choose, so long as the
+    /// camera, the lights and everything else a frame has is relative to the
+    /// same. The engine has the eye at the origin: what is near it is then
+    /// where it should be to the last bit, however large the world is.
     pub fn update_models(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, poses: &[Pose]) {
         let entries: Vec<ModelUniform> = poses.iter().map(|&p| p.into()).collect();
         self.update_model_uniforms(device, queue, &entries);
@@ -64,12 +67,9 @@ impl Renderer {
         let mut current_material = u32::MAX;
         for &(first, count, material) in &gpu_model.meshes {
             if material != current_material
-                && let Some(group) = gpu_model
-                    .material_bind_groups
-                    .get(material as usize)
-                    .and_then(|g| g.as_ref())
+                && let Some(m) = gpu_model.materials.get(material as usize)
             {
-                pass.set_bind_group(1, group, &[]);
+                pass.set_bind_group(1, &m.group, &[]);
                 current_material = material;
             }
             pass.draw_indexed(first..first + count, 0, 0..1);
@@ -96,7 +96,7 @@ impl Renderer {
             return FrameStats::default();
         };
         let (width, height) = (targets.width as f32, targets.height as f32);
-        pass.set_viewport(0.0, 0.0, width, height, 0.0, 0.1);
+        pass.set_viewport(0.0, 0.0, width, height, 0.9, 1.0);
         let stats = self.draw_studio_model(pass, frame_bind_group, gpu_model, slot, 0);
         pass.set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
         stats
@@ -176,8 +176,7 @@ impl Renderer {
     }
 
     /// Draw `chunks` of a section, at the pose in model slot `model`, less
-    /// those that can be seen through. The world itself is slot 0, which
-    /// never moves.
+    /// those that can be seen through.
     ///
     /// They should be in the order the file has them, which is by material:
     /// those that are neighbours in it are one draw call.
@@ -246,22 +245,21 @@ impl Renderer {
 
         for index in chunks {
             let chunk = &world.chunks[index as usize];
-            let Some(material) = resources.material_bind_group(chunk.material) else {
+            let Some(material) = resources.material(chunk.material) else {
                 continue;
             };
-            let mode = resources.material_mode(chunk.material);
-            let lit = mesh::is_lit(world, chunk);
-            let how = if mesh::is_sky(world, chunk) {
-                Pass::Sky
-            } else {
-                match (mode.translucent, mode.two_sided, lit) {
-                    (true, _, true) => Pass::Translucent,
-                    (true, _, false) => Pass::TranslucentUnlit,
-                    (false, true, true) => Pass::WorldTwoSided,
-                    (false, true, false) => Pass::UnlitTwoSided,
-                    (false, false, true) => Pass::World,
-                    (false, false, false) => Pass::Unlit,
-                }
+            let mode = material.mode;
+            let how = match (mesh::light_of(world, chunk), mode) {
+                _ if mesh::is_sky(world, chunk) => Pass::Sky,
+                (Light::Baked, m) if m.translucent => Pass::Translucent,
+                (Light::Baked, m) if m.two_sided => Pass::WorldTwoSided,
+                (Light::Baked, _) => Pass::World,
+                (Light::None, m) if m.translucent => Pass::TranslucentUnlit,
+                (Light::None, m) if m.two_sided => Pass::UnlitTwoSided,
+                (Light::None, _) => Pass::Unlit,
+                (Light::AsProp, m) if m.translucent => Pass::TranslucentLoose,
+                (Light::AsProp, m) if m.two_sided => Pass::LooseTwoSided,
+                (Light::AsProp, _) => Pass::Loose,
             };
             let wanted = (how, chunk.page, chunk.material);
             if bound != Some(wanted) || run.end != chunk.first_index {
@@ -279,7 +277,7 @@ impl Renderer {
                 pass.set_bind_group(0, resources.lit_by(chunk.page), &[]);
             }
             if bound.is_none_or(|(.., m)| m != chunk.material) {
-                pass.set_bind_group(1, material, &[]);
+                pass.set_bind_group(1, &material.group, &[]);
             }
             bound = Some(wanted);
             if run.is_empty() {

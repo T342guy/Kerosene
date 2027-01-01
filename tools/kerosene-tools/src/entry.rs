@@ -159,6 +159,9 @@ pub fn main_with(options: Options) -> Result<()> {
         // The game this toolset is for, when it names one, not the
         // project file's guess.
         "play" => crate::play::run(args[1..].to_vec(), options.runtime()),
+        // The one stage that reads the classes: prefabs are copied by what
+        // their keys mean.
+        "cleave" => cleave::run_for(args[1..].to_vec(), options.schema),
         other => run_subcommand(other, args[1..].to_vec()),
     }
 }

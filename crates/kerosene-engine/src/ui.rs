@@ -24,8 +24,8 @@
 //! test can hand it any size it likes.
 
 use crate::engine::Engine;
-use kerosene_entity::EntityId;
-use kerosene_math::Vec3;
+use kerosene_entity::{EntityId, SceneId};
+use kerosene_math::{Pose, Vec3};
 use kerosene_ui::{LogLevel, UiAction, UiInput, UiStore, UiSystem, Value};
 use kerosene_world::contents;
 use std::collections::VecDeque;
@@ -54,6 +54,9 @@ pub struct DecalRequest {
     /// Unique for the engine's lifetime, so the host can remember which it
     /// has already cut out of the world.
     pub id: u64,
+    /// The scene it is on. Where it is and which way it faces are as seen
+    /// from there.
+    pub scene: SceneId,
     pub material: String,
     pub origin: Vec3,
     pub normal: Vec3,
@@ -87,6 +90,13 @@ impl Decals {
     pub fn clear(&mut self) {
         self.list.clear();
         self.revision += 1;
+    }
+
+    /// A scene has gone, and what was on it with it.
+    pub fn forget_scene(&mut self, scene: SceneId) {
+        let before = self.list.len();
+        self.list.retain(|d| d.scene != scene);
+        self.revision += u64::from(self.list.len() != before);
     }
 }
 
@@ -208,7 +218,7 @@ impl Engine {
             self.ui.system.hide(MENU_LAYER);
             return true;
         }
-        if self.level.is_none() {
+        if !self.has_scene() {
             return false;
         }
         let path = self.console.string("ui_pausemenu").to_string();
@@ -225,15 +235,30 @@ impl Engine {
         if cap == 0 || size <= 0.0 {
             return;
         }
+        // It lies on whatever is there, and if that is a scene that was added
+        // it goes where that goes.
+        let out = normal.normalize_or_zero() * 4.0;
+        let point = Vec3::ZERO;
+        let world = self.collision();
+        let (_, on) = world.trace_on(
+            origin + out,
+            origin - out,
+            point,
+            point,
+            contents::MASK_SOLID,
+        );
+        let on = on.filter(|mover| mover.entity.is_none());
+        let (scene, pose) = on.map_or((SceneId::MAIN, Pose::IDENTITY), |m| (m.scene, m.pose));
         // Turned a little each time, so a spray of bullet holes does not look
         // stamped.
         let rotation = (self.ui.decals.placed as f32 * 137.5) % 360.0;
         self.ui.decals.push(
             DecalRequest {
                 id: 0,
+                scene,
                 material: material.to_string(),
-                origin,
-                normal,
+                origin: pose.to_local(origin),
+                normal: pose.direction_to_local(normal),
                 size,
                 rotation,
             },
@@ -250,10 +275,7 @@ impl Engine {
         size: f32,
         reach: f32,
     ) -> bool {
-        let Some(level) = &self.level else {
-            return false;
-        };
-        let world = crate::LevelCollision::new(&level.world, &self.entities);
+        let world = self.collision();
         let mut best: Option<(f32, Vec3, Vec3)> = None;
         for dir in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
             let t = world.trace(
@@ -287,11 +309,7 @@ impl Engine {
             (v.x * v.x + v.y * v.y).sqrt()
         };
         let origin = self.player.movement.origin;
-        let map = self
-            .level
-            .as_ref()
-            .map(|l| l.name.clone())
-            .unwrap_or_default();
+        let map = self.scene_name().unwrap_or_default().to_string();
         let store = &mut self.ui.store;
         store.set("player.health", self.player.health.max(0.0).round());
         store.set("player.alive", alive);
@@ -323,7 +341,7 @@ impl Engine {
     pub fn ui_frame(&mut self, dt: f32, viewport: (u32, u32)) {
         self.ui.system.debug = self.console.bool("ui_debug");
         self.ui.system.hot_reload = self.console.bool("ui_hotreload");
-        if self.level.is_some() {
+        if self.has_scene() {
             self.ensure_hud();
         } else {
             self.ui.system.hide(HUD_LAYER);
@@ -488,9 +506,8 @@ impl Engine {
             }
         }
         // A wall between the eye and the panel hides it.
-        if let (Some((t, _, _)), Some(level)) = (&best, &self.level) {
-            let world = crate::LevelCollision::new(&level.world, &self.entities);
-            let trace = world.trace(
+        if let Some((t, _, _)) = &best {
+            let trace = self.collision().trace(
                 eye,
                 eye + dir * *t,
                 Vec3::ZERO,
@@ -563,19 +580,14 @@ impl Engine {
     }
 
     /// A new map: its decals and panels were the old map's.
-    pub(crate) fn ui_map_loaded(&mut self) {
+    pub(crate) fn ui_scene_loaded(&mut self) {
         self.ui.decals.clear();
         self.ui.aimed_panel = None;
         self.ui.system.clear_panels();
         self.ui.failed_panels.clear();
         self.ui.system.hide(MENU_LAYER);
-        self.ui_emit(
-            "map_loaded",
-            self.level
-                .as_ref()
-                .map(|l| l.name.clone())
-                .unwrap_or_default(),
-        );
+        let name = self.scene_name().unwrap_or_default().to_string();
+        self.ui_emit("map_loaded", name);
     }
 
     /// Handle one of the UI's console requests. `false` if it is not one.
@@ -802,6 +814,7 @@ mod tests {
             d.push(
                 DecalRequest {
                     id: 0,
+                    scene: SceneId(i as u32 % 2),
                     material: format!("d{i}"),
                     origin: Vec3::ZERO,
                     normal: Vec3::Z,
@@ -815,6 +828,13 @@ mod tests {
         assert_eq!(d.list[0].material, "d2");
         assert_eq!(d.placed, 5);
         assert_eq!(d.list[2].id, 4);
+
+        // A scene goes, and what was on it.
+        let before = d.revision;
+        d.forget_scene(SceneId(1));
+        assert_eq!(d.list.len(), 2);
+        assert!(d.list.iter().all(|d| d.scene == SceneId(0)));
+        assert_ne!(d.revision, before);
     }
 
     #[test]

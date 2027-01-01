@@ -46,7 +46,7 @@ reclaimed at the end of the tick, so handlers mid-dispatch never find it
 vanished underneath them.
 
 `Entity` carries `origin`, `angles`, `fields`, `connections`, `next_think`,
-`brush_model` and `pending_removal`. `brush_model: Option<usize>` is set from a
+`scene_model` and `pending_removal`. `scene_model: Option<usize>` is set from a
 `"model" "*N"` key; anything else stays a plain field (a studio model path).
 
 ## Fields are a bag, not a struct

@@ -76,7 +76,7 @@ fn play(name: &str, map: &Map) -> (Engine, std::path::PathBuf) {
     )
     .unwrap();
     let mut engine = common::stock(&EngineConfig::default().with_content(dir.clone()));
-    engine.load_map(name).expect("the room loads");
+    engine.load_scene(name).expect("the room loads");
     (engine, dir)
 }
 
@@ -183,11 +183,11 @@ fn a_toggled_wall_stops_the_player_and_then_does_not() {
         engine.player.movement.origin.x < 200.0,
         "stopped by the wall"
     );
-    let model_count = engine.brush_model_poses().len();
+    let model_count = engine.drawn_geometry(1.0).len();
 
     fire(&mut engine, "wall", "Hide", "");
     assert_eq!(
-        engine.brush_model_poses().len(),
+        engine.drawn_geometry(1.0).len(),
         model_count - 1,
         "and not drawn"
     );
@@ -303,7 +303,7 @@ fn game_end_goes_back_to_no_map() {
     let (mut engine, dir) = play("gameend", &map);
     fire(&mut engine, "end", "EndGame", "");
     run(&mut engine, 0.1, &still());
-    assert!(!engine.has_level());
+    assert!(!engine.has_scene());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -424,9 +424,9 @@ fn a_map_whose_entities_do_not_parse_leaves_the_running_level_alone() {
     bad.entities = "entity { \"classname\" ".into();
     std::fs::write(dir.join("maps/bad.kscene_c"), bad.to_bytes()).unwrap();
 
-    assert!(engine.load_map("bad").is_err());
+    assert!(engine.load_scene("bad").is_err());
     assert_eq!(
-        engine.level().map(|l| l.name.as_str()),
+        engine.scene_name(),
         Some("good"),
         "the old level is still the level"
     );

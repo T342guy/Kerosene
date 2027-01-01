@@ -585,16 +585,6 @@ impl Map {
             .filter(|&o| self.editor_data(o).is_some_and(|d| d.group == Some(id)))
             .collect()
     }
-
-    /// The visgroups marked as streamed sections, depth first -- the order
-    /// the compiler numbers sections in, so section `n` is `sections()[n - 1]`
-    /// (section 0 is the unassigned world).
-    pub fn sections(&self) -> Vec<&VisGroup> {
-        self.walk_visgroups()
-            .into_iter()
-            .filter_map(|(g, _)| g.stream.then_some(g))
-            .collect()
-    }
 }
 
 /// Helper used by the KeyValues readers to pull an id, defaulting to 0.
@@ -784,7 +774,6 @@ world { "id" "1" "classname" "worldspawn"
 
         let cave = map.add_visgroup("Cave", None);
         let pool = map.add_visgroup("Pool", Some(cave));
-        map.visgroup_mut(pool).unwrap().stream = true;
         map.visgroup_mut(cave).unwrap().visible = false;
         let solid = map.world.solids[0].id;
         map.editor_data_mut(ObjectId::Solid(solid))
@@ -822,7 +811,6 @@ world { "id" "1" "classname" "worldspawn"
 
         assert_eq!(again.visgroup_members(pool), vec![ObjectId::Solid(solid)]);
         assert_eq!(again.group_members(group), vec![ObjectId::Entity(9)]);
-        assert_eq!(again.sections().len(), 1);
         assert!(
             !again.is_visgroup_visible(pool),
             "a child is hidden by its hidden parent"

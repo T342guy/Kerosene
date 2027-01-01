@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Reloading the map when it is rebuilt: `map_autoreload`.
+//! Reloading a scene when it is rebuilt: `map_autoreload`.
 //!
 //! What `kerosene-tools play --watch` turns on, so a map saved in the editor
 //! is rebuilt by Kiln and walked into without restarting the game. The
-//! engine looks at the loaded map's file once a second; when it changes, the
-//! map loads again and the player is put back where they stood.
+//! engine looks at the files of the loaded scenes once a second. When the one
+//! the game is in changes it loads again, and the player is put back where
+//! they stood; when a scene that was added does, its copies are made again
+//! where they are.
 //!
 //! Kiln writes a map's build stamp (`.kbuild`) after the last compiler is
 //! done with it, so where there is one that is what is watched: the `.kscene_c`
@@ -12,18 +14,17 @@
 //! the map unlit, then lit.
 
 use crate::engine::Engine;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 /// How often the file is looked at, in seconds of real time.
 const INTERVAL: f32 = 1.0;
 
-/// The file being watched and when it was last written.
+/// The files being watched, and when each was last written.
 #[derive(Default, Debug)]
 pub(crate) struct MapWatch {
-    map: String,
-    file: Option<PathBuf>,
-    written: Option<SystemTime>,
+    files: BTreeMap<String, (Option<PathBuf>, Option<SystemTime>)>,
     since: f32,
 }
 
@@ -32,53 +33,57 @@ fn written(file: &std::path::Path) -> Option<SystemTime> {
 }
 
 impl Engine {
-    /// Once a frame: reload the map if `map_autoreload` is on and its file
-    /// has been rebuilt since it was loaded.
+    /// Once a frame: reload what has been rebuilt since it was loaded, if
+    /// `map_autoreload` is on.
     pub(crate) fn watch_map(&mut self, real_dt: f32) {
         if self.console.int("map_autoreload") == 0 {
             return;
         }
-        let Some(name) = self.map_name().map(str::to_string) else {
+        let Some(main) = self.scene_name().map(str::to_string) else {
             return;
         };
-        let watch = &mut self.map_watch;
-        watch.since += real_dt;
-        if watch.map != name {
-            // A map loaded since the last look: start watching it, as it is.
-            let vfs = &self.vfs;
-            let stamp = vfs.disk_path(&format!("maps/{name}.{}", kerosene_vfs::ext::BUILD_STAMP));
-            let file = stamp.or_else(|| {
-                vfs.disk_path(&format!(
-                    "maps/{name}.{}",
-                    kerosene_vfs::ext::SCENE_COMPILED
-                ))
-            });
-            *watch = MapWatch {
-                written: file.as_deref().and_then(written),
-                map: name,
-                file,
-                since: 0.0,
-            };
-            return;
+        let (watch, scenes, vfs) = (&mut self.map_watch, &self.scenes, &self.vfs);
+        watch
+            .files
+            .retain(|name, _| scenes.iter().any(|s| s.name == *name));
+        for scene in scenes.iter() {
+            if watch.files.contains_key(&scene.name) {
+                continue;
+            }
+            // Loaded since the last look: start watching it, as it is.
+            let path = |ext| vfs.disk_path(&format!("maps/{}.{ext}", scene.name));
+            let file = path(kerosene_vfs::ext::BUILD_STAMP)
+                .or_else(|| path(kerosene_vfs::ext::SCENE_COMPILED));
+            let when = file.as_deref().and_then(written);
+            watch.files.insert(scene.name.clone(), (file, when));
         }
+        watch.since += real_dt;
         if watch.since < INTERVAL {
             return;
         }
         watch.since = 0.0;
-        let Some(file) = &watch.file else { return };
-        let now = written(file);
-        if now.is_none() || now == watch.written {
+        let mut rebuilt = Vec::new();
+        for (name, (file, when)) in &mut watch.files {
+            let now = file.as_deref().and_then(written);
+            if now.is_some() && now != *when {
+                *when = now;
+                rebuilt.push(name.clone());
+            }
+        }
+
+        for name in &rebuilt {
+            self.console
+                .print(format!("{name} was rebuilt; reloading it"));
+        }
+        if !rebuilt.contains(&main) {
+            rebuilt.iter().for_each(|name| self.rebuild_scene(name));
             return;
         }
-        watch.written = now;
-
         let origin = self.player.movement.origin;
         let angles = self.player.view_angles;
-        self.console
-            .print(format!("{name} was rebuilt; reloading it"));
-        match self.load_map(&name) {
+        match self.load_scene(&main) {
             Ok(()) => self.teleport_player(origin, Some(angles)),
-            Err(e) => self.console.error(format!("reloading {name}: {e:#}")),
+            Err(e) => self.console.error(format!("reloading {main}: {e:#}")),
         }
     }
 }
@@ -108,7 +113,7 @@ mod tests {
         };
         let mut engine = Engine::new(&config);
         engine.console.set("map_autoreload", "1");
-        engine.load_map(name).unwrap();
+        engine.load_scene(name).unwrap();
         engine.frame(0.0, &Default::default());
         let spot = engine.player.movement.origin + Vec3::new(16.0, 0.0, 0.0);
         engine.teleport_player(spot, Some(Angles::new(0.0, 45.0, 0.0)));

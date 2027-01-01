@@ -337,8 +337,8 @@ impl ChiselApp {
                                 "World geometry is a wall: the compiler builds it into the \
                              level itself. Give it a type above to make it a door, a trigger \
                              or a platform. Its own keys are for the compiler and for you: \
-                             `detail` keeps it out of the vis tree, `section` names the \
-                             streamed section it belongs to.",
+                             `section` puts it with everything else of that name, to be \
+                             streamed in and out as one.",
                             )
                             .size(11.0)
                             .weak(),

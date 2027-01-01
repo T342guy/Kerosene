@@ -2,14 +2,14 @@
 //! Traces for a game: what a line or a box meets, entities included.
 //!
 //! [`LevelCollision`](crate::LevelCollision) answers for the movement
-//! solver, which only needs to know where to stop: the world and the brush
-//! entities moving through it. A game asks a different question -- *what*
+//! solver, which only needs to know where to stop: the world and whatever is
+//! made of geometry and moves through it. A game asks a different question -- *what*
 //! did the shot hit, what is the player looking at, is anything between
 //! the guard and the player -- and the answer has to include the props, and
 //! say which entity it was.
 
 use crate::engine::Engine;
-use kerosene_entity::EntityId;
+use kerosene_entity::{EntityId, SceneId};
 use kerosene_math::Vec3;
 use kerosene_world::contents;
 
@@ -29,12 +29,20 @@ pub struct TraceHit {
     /// The entity it hit: a door, a prop, anything with a body. `None` for
     /// the world.
     pub entity: Option<EntityId>,
+    /// The scene it is part of: the one the game is in, or one that was added
+    /// to it.
+    pub scene: SceneId,
 }
 
 impl Engine {
+    /// Everything solid that is made of geometry, where it is now.
+    pub fn collision(&self) -> crate::LevelCollision<'_> {
+        crate::LevelCollision::new(&self.scenes, &self.entities)
+    }
+
     /// Sweep a box from `start` to `end` and say what it hit first: the
-    /// world, a brush entity (a door, a platform), or a prop's body. `None`
-    /// when nothing was in the way, or no map is loaded.
+    /// world, a door or a platform, or a prop's body. `None` when nothing was
+    /// in the way, or no scene is loaded.
     ///
     /// `mins`/`maxs` are the box around the trace's point; zero for a ray.
     /// `mask` says which contents stop it -- `contents::MASK_SOLID` for what
@@ -47,10 +55,10 @@ impl Engine {
         maxs: Vec3,
         mask: u32,
     ) -> Option<TraceHit> {
-        let level = self.level.as_ref()?;
+        self.scenes.main()?;
         let length = (end - start).length();
-        let world = crate::LevelCollision::new(&level.world, &self.entities);
-        let t = world.trace(start, end, mins, maxs, mask);
+        let world = self.collision();
+        let (t, on) = world.trace_on(start, end, mins, maxs, mask);
 
         let mut hit = (t.fraction < 1.0).then(|| TraceHit {
             pos: t.endpos,
@@ -59,15 +67,8 @@ impl Engine {
                 .map_or(-(end - start).normalize_or_zero(), |p| p.normal),
             fraction: t.fraction,
             distance: t.fraction * length,
-            // A brush model other than the world is an entity's.
-            entity: (t.model != 0)
-                .then(|| {
-                    self.entities
-                        .iter()
-                        .find(|e| e.brush_model == Some(t.model))
-                        .map(|e| e.id)
-                })
-                .flatten(),
+            entity: on.and_then(|mover| mover.entity),
+            scene: on.map_or(SceneId::MAIN, |mover| mover.scene),
         });
 
         if let Some((fraction, id, normal)) = self.physics.trace_bodies(start, end, mins, maxs)
@@ -79,6 +80,7 @@ impl Engine {
                 fraction,
                 distance: fraction * length,
                 entity: Some(id),
+                scene: self.entities.get(id).map_or(SceneId::MAIN, |e| e.scene),
             });
         }
         hit

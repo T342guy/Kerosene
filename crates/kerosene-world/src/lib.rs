@@ -29,9 +29,13 @@ mod format;
 pub mod geometry;
 pub mod vis;
 
+/// What version of the format this reads and writes. A scene compiled by an
+/// engine with another has to be compiled again.
+pub const FORMAT: u32 = 2;
+
 pub use acoustics::{AcousticPath, AcousticRoom, Acoustics, NO_ROOM, room_flags};
 pub use cells::{Cells, Cluster, Link};
-pub use collide::{Collision, NO_TREE, Sweep, Trace, Triangle, triangle_flags};
+pub use collide::{Collision, NO_TREE, Sweep, Trace, Triangle, Turned, triangle_flags};
 pub use cubemaps::{Cubemaps, Probe, decode_rgb9e5, encode_rgb9e5};
 pub use flags::{contents, surf};
 pub use format::WorldError;
@@ -84,6 +88,13 @@ impl World {
     /// `model` key (`*1`, `*2`...) indexes them. Model 0 is the world.
     pub fn model_bounds(&self) -> Vec<Aabb> {
         self.models.iter().map(Model::bounds).collect()
+    }
+
+    /// Whether this was made to be put down in other scenes, and not to be
+    /// played in: `prefab` is set on its `worldspawn`. Nothing is known of
+    /// what can be seen from where in it, and it has no light of its own.
+    pub fn is_prefab(&self) -> bool {
+        self.charts.is_empty() && self.cells.clusters.is_empty()
     }
 
     pub fn bounds(&self) -> Aabb {

@@ -8,6 +8,7 @@
 //! |---|---|
 //! | `world` | Every entity's fields, wires and pose, and the I/O queue |
 //! | `player` | Where they stand, how they move, their health |
+//! | `scenes` | Which scenes had been added, and where they hang |
 //! | `props` | Each physics prop's velocity (its pose is in `world`) |
 //! | `script` | Which script files were loaded, and their plain variables |
 //! | `ui` | The UI store, the layers showing, the decals placed |
@@ -26,11 +27,13 @@
 //! A level change (`changelevel`, `trigger_changelevel`) is a smaller
 //! version of the same thing: the player's health, and the game's own state,
 //! carried into a fresh map, placed relative to a shared `info_landmark` so
-//! a corridor that crosses the seam is walked straight through.
+//! a corridor that crosses the seam is walked straight through. What was set
+//! to stay, with [`set_persistent`](Engine::set_persistent), comes along, and
+//! is moved by as much as the landmark is.
 
 use crate::engine::Engine;
 use crate::ui::{DecalRequest, MENU_LAYER};
-use kerosene_entity::{EntityId, WorldSnapshot};
+use kerosene_entity::{EntityId, SceneId, WorldSnapshot};
 use kerosene_math::{Angles, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -42,7 +45,7 @@ pub const SAVE_DIR: &str = "save";
 pub const EXTENSION: &str = "ksav";
 /// The layout this engine writes. A save from a newer engine is refused
 /// rather than half-read.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 /// The name `quicksave` and `quickload` use.
 pub const QUICK: &str = "quick";
 /// The name a level change saves under, when `sv_autosave` is on.
@@ -74,6 +77,9 @@ pub struct SaveGame {
     pub tick: u64,
     pub player: SavedPlayer,
     pub world: WorldSnapshot,
+    /// The scenes that had been added to the map.
+    #[serde(default)]
+    pub scenes: Vec<SavedScene>,
     #[serde(default)]
     pub props: Vec<SavedMotion>,
     #[serde(default)]
@@ -102,6 +108,21 @@ pub struct SavedPlayer {
     pub ducked: bool,
 }
 
+/// A scene that had been added. Its entities are in `world`, with the rest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedScene {
+    /// What its entities are marked with.
+    pub id: u32,
+    pub name: String,
+    /// The entity it hangs from.
+    pub root: [u32; 2],
+    /// As [`SaveGame::map_hash`]. Empty if the scene had not come yet.
+    #[serde(default)]
+    pub hash: String,
+    #[serde(default)]
+    pub persistent: bool,
+}
+
 /// A physics prop's motion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedMotion {
@@ -128,6 +149,9 @@ pub struct SavedUi {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedDecal {
+    /// The number of the scene it is on.
+    #[serde(default)]
+    pub scene: u32,
     pub material: String,
     pub origin: [f32; 3],
     pub normal: [f32; 3],
@@ -155,13 +179,26 @@ pub enum PendingChange {
     },
 }
 
+/// How a scene is come into.
+#[derive(Clone, Copy)]
+pub(crate) enum Arrival<'a> {
+    /// From its start.
+    Start,
+    /// By a level change, past the `info_landmark` of this name, which was
+    /// here in the scene that was left.
+    Past(&'a str, Vec3),
+    /// Where a game that was saved in it had got to.
+    Saved(&'a SaveGame),
+}
+
 /// What a level change carries across.
 struct Carry {
     health: f32,
     game: Json,
     view: Angles,
-    /// Where the player stood relative to the landmark, and how they moved.
-    landmark: Option<(String, Vec3, Vec3, bool)>,
+    /// Where the landmark was, where the player stood relative to it, and how
+    /// they moved.
+    landmark: Option<(String, Vec3, Vec3, Vec3, bool)>,
 }
 
 /// Whether a name is fit to be a file name everywhere a game runs.
@@ -242,7 +279,7 @@ impl Engine {
                 "`{name}` is not a save name: letters, digits, `_`, `-` and `.`, up to 64"
             );
         }
-        if self.level.is_none() {
+        if !self.has_scene() {
             anyhow::bail!("nothing to save: no map is loaded");
         }
         if self.player.health <= 0.0 {
@@ -251,11 +288,29 @@ impl Engine {
         if let Some(Err(why)) = self.with_game_mut(|game, engine| game.can_save(engine)) {
             anyhow::bail!("cannot save now: {why}");
         }
-        let Some(level) = &self.level else {
+        let Some(level) = self.scenes.main() else {
             anyhow::bail!("nothing to save: no map is loaded");
         };
         let map = level.name.clone();
         let map_hash = fingerprint(&level.world.entities);
+        let here = self.scenes.added().filter_map(|s| {
+            let root = s.root?;
+            Some(SavedScene {
+                id: s.id.0,
+                name: s.name.clone(),
+                root: [root.index, root.generation],
+                hash: fingerprint(&s.world.entities),
+                persistent: s.persistent,
+            })
+        });
+        let coming = self.scenes_coming().map(|(id, name, root)| SavedScene {
+            id: id.0,
+            name: name.to_string(),
+            root: [root.index, root.generation],
+            hash: String::new(),
+            persistent: false,
+        });
+        let scenes = here.chain(coming).collect();
 
         let game = self
             .with_game_mut(|game, engine| game.save(engine))
@@ -279,6 +334,7 @@ impl Engine {
                 ducked: self.player.movement.ducked,
             },
             world: self.entities.snapshot(),
+            scenes,
             props: {
                 let mut props: Vec<SavedMotion> = self
                     .physics
@@ -320,6 +376,7 @@ impl Engine {
                     .list
                     .iter()
                     .map(|d| SavedDecal {
+                        scene: d.scene.0,
                         material: d.material.clone(),
                         origin: v3(d.origin),
                         normal: v3(d.normal),
@@ -409,21 +466,11 @@ impl Engine {
     /// Load a saved game now. The running level is left alone if it will
     /// not load.
     ///
-    /// Not from inside a game hook -- the same rule as `load_map`; use
+    /// Not from inside a game hook -- the same rule as `load_scene`; use
     /// [`request_load`](Engine::request_load) there.
     pub fn load_game(&mut self, name: &str) -> anyhow::Result<()> {
         let save = self.read_save(name)?;
-        if let Ok(bytes) = self.vfs.read(&crate::engine::map_path(&save.map))
-            && let Ok(level) = kerosene_world::World::from_bytes(&bytes)
-            && !save.map_hash.is_empty()
-            && fingerprint(&level.entities) != save.map_hash
-        {
-            self.console.warn(format!(
-                "load: {} has been rebuilt since `{name}` was saved; things may be out of place",
-                save.map
-            ));
-        }
-        self.load_level(&save.map, Some(&save))?;
+        self.load_level(&save.map, Arrival::Saved(&save))?;
         self.ui_set("save.last", name);
         self.ui_emit("game_loaded", name);
         self.console.print(format!("loaded {name}"));
@@ -495,18 +542,23 @@ impl Engine {
                 };
                 Some((
                     name,
+                    mark,
                     self.player.movement.origin - mark,
                     self.player.movement.velocity,
                     self.player.movement.ducked,
                 ))
             }),
         };
-        if let Err(e) = self.load_map(map) {
+        let arrival = match &carry.landmark {
+            Some((name, mark, ..)) => Arrival::Past(name, *mark),
+            None => Arrival::Start,
+        };
+        if let Err(e) = self.load_level(map, arrival) {
             self.console.error(format!("changelevel: {e}"));
             return;
         }
         self.player.health = carry.health;
-        if let Some((name, offset, velocity, ducked)) = carry.landmark {
+        if let Some((name, _, offset, velocity, ducked)) = carry.landmark {
             match self.landmark(&name) {
                 Some(mark) => {
                     let origin = mark + offset;
@@ -542,13 +594,49 @@ impl Engine {
     }
 
     /// Where the `info_landmark` of this name stands.
-    fn landmark(&self, name: &str) -> Option<Vec3> {
+    pub(crate) fn landmark(&self, name: &str) -> Option<Vec3> {
         self.entities
             .find_by_name(name)
             .into_iter()
             .filter_map(|id| self.entities.get(id))
             .find(|e| e.classname.eq_ignore_ascii_case("info_landmark"))
             .map(|e| e.origin)
+    }
+
+    /// Put back the scenes that had been added, whose entities are already
+    /// there. Called by `load_level` for a save, which waits for them.
+    pub(crate) fn restore_scenes(&mut self, save: &SaveGame) {
+        let main = self.scenes.main().map(|s| fingerprint(&s.world.entities));
+        self.warn_if_rebuilt(&save.map, &save.map_hash, &main.unwrap_or_default());
+        self.read_scenes_now(save.scenes.iter().map(|s| s.name.clone()));
+        for scene in &save.scenes {
+            let (id, root) = (SceneId(scene.id), handle(scene.root));
+            if scene.hash.is_empty() {
+                self.resume_scene(id, &scene.name, root);
+                continue;
+            }
+            let Some(file) = self.scene_file(&scene.name).cloned() else {
+                self.console.error(format!(
+                    "load: {} was part of this game, and is not there any more",
+                    scene.name
+                ));
+                self.entities.remove_scene(id);
+                continue;
+            };
+            let now = fingerprint(&file.world.entities);
+            self.warn_if_rebuilt(&scene.name, &scene.hash, &now);
+            self.scenes
+                .restore(id, &scene.name, root, scene.persistent, &file);
+        }
+    }
+
+    fn warn_if_rebuilt(&mut self, scene: &str, then: &str, now: &str) {
+        if !then.is_empty() && then != now {
+            self.console.warn(format!(
+                "load: {scene} has been rebuilt since the game was saved; \
+                 things may be out of place"
+            ));
+        }
     }
 
     /// Everything after the entities: the player, the scripts, the props'
@@ -644,6 +732,7 @@ impl Engine {
             self.ui.decals.push(
                 DecalRequest {
                     id: 0,
+                    scene: SceneId(d.scene),
                     material: d.material.clone(),
                     origin: Vec3::from_array(d.origin),
                     normal: Vec3::from_array(d.normal),
@@ -656,7 +745,7 @@ impl Engine {
 
         // What restore handlers asked for: a looping sound, mostly.
         self.take_entity_requests();
-        self.with_game_mut(|game, engine| game.map_loaded(engine));
+        self.with_game_mut(|game, engine| game.scene_loaded(engine));
         if !save.game.is_null() {
             self.with_game_mut(|game, engine| game.load(engine, &save.game));
         }

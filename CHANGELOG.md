@@ -63,8 +63,58 @@ with what to do about them.
   two of its faces that meet are shaded as one curve. Without it they are flat.
 - A mesh in a level is solid, lit and hides what is behind it, as it is. It
   collided as a stack of 8-unit slabs, and hid nothing.
+- **Scenes in scenes.** Any number can be loaded beside the one the game is in:
+  `Engine::add_scene`, `remove_scene`, `scenes` and `preload_scene`. Files are
+  read on the worker threads, so bringing one in does not stop the game, and
+  `Game::scene_added` says when it is there. What is in one is solid, drawn,
+  walked over by NPCs, saved, recorded in demos and reloaded when it is rebuilt,
+  like anything else.
+- **Prefabs.** A scene with `prefab` set on its `worldspawn` can be put down as
+  often as it is wanted, with the new `instance` entity. Each copy has names and
+  wiring of its own: what the prefab calls `door` is `gate1-door` in the copy
+  called `gate1`. Keys of what is in it are set from outside as `door.speed`,
+  and it reaches out by firing `FireUser1` at `!parent`, which comes out of the
+  `instance` as `OnUser1`. One in a map is built and lit as part of it, unless
+  its `mode` is `live` or the game made it with `Engine::spawn_prefab`.
+- **Parents.** Any entity hangs from another with the `parent` key, the
+  `SetParent` and `ClearParent` inputs or `EntityWorld::set_parent`, and goes
+  where that goes. `origin` and `angles` are still where it is in the world;
+  `local_pose` is where it is from its parent. What hangs from something that is
+  removed goes with it.
+- `Engine::set_persistent` keeps an entity, or the whole of a scene that was
+  added, when the game moves on to another scene. `new_game` keeps nothing.
+- All of it from scripts, as `load_scene`, `add_scene`, `spawn_prefab`,
+  `remove_scene` and an entity's `set_persistent`, and from the console, as
+  `scene_add`, `prefab`, `scene_remove` and `scenes`.
+- `Pose::place`, `locate` and `direction_to_local`.
 
 ### Changed
+- **The engine has scenes, not a map**, and its Rust API says so. Rename these:
+
+  | Was | Is |
+  |---|---|
+  | `Engine::load_map`, `request_map`, `unload_map` | `load_scene`, `request_scene`, `unload_scene` |
+  | `Engine::has_level`, `map_name` | `has_scene`, `scene_name` |
+  | `Engine::level` | `main_scene`, `sky_color`, `fog` and `nav` |
+  | `Engine::brush_model_poses`, `interpolated_brush_model_poses` | `drawn_geometry` |
+  | `Game::map_loaded`, `map_unloading` | `scene_loaded`, `scene_unloading` |
+  | `Entity::brush_model` | `scene_model` |
+
+  What a player or a map sees keeps its name: `map` and `changelevel`, the
+  `map_loaded` UI event, `on_map_start`.
+- Compiled levels, saved games and demos are in a new format each. Build maps
+  again with `kerosene-tools kiln`, which now does so by itself when the engine
+  has moved on; old saves and demos are refused.
+- A visgroup cannot be streamed any more. Give what should be loaded apart from
+  the rest a `section`, or put it in a prefab whose `mode` is `streamed`.
+- `EntityWorld::load_from_kv` returns how many entities it made, and cannot
+  fail: `SpawnError` and `load_from_lump` are gone. `EntityWorld::load`, with a
+  `Placing`, puts a scene's entities anywhere, under any prefix.
+- `TraceHit` and `DecalRequest` say which scene was hit.
+- In `kerosene::internals`: the GPU is told where things are from the camera,
+  and not from the middle of the world, so nothing shakes a long way out. Depth
+  runs from 1 at the eye to 0 far off. Materials are shared by everything that
+  wears them, in `Renderer::materials`, and levels upload from any thread.
 - **A level is no longer a BSP.** Cleave compiles a `.kmap` to a `.kscene_c`,
   which holds its triangles in chunks, its collision as convex solids and
   triangles in a bounding-box tree, and its open space as cells. The `.kbsp`,
@@ -132,6 +182,9 @@ with what to do about them.
   0.2 to 0.5.
 
 ### Fixed
+- A trigger that has been turned is touched where it is. The box around it was.
+- A map whose textures, models or prefabs are read while the game runs does not
+  stop it: they are read on the worker threads.
 - Loading a large level is quick. Working out where NPCs can walk compared
   every piece of floor with every other.
 - A small mesh face a long way from the middle of the map faces the way it

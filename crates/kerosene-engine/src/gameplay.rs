@@ -14,7 +14,7 @@
 
 use crate::engine::Engine;
 use kerosene_entity::{EntityId, Value, host_requests};
-use kerosene_math::{Aabb, Pose, Vec3};
+use kerosene_math::{Aabb, Vec3};
 
 /// Half the size of a point entity's touch box, unless it sets
 /// `touch_size`: about a pickup's.
@@ -48,7 +48,6 @@ impl Engine {
 
     /// Run touch handlers for what the player walked into this tick.
     pub(crate) fn update_touchers(&mut self) {
-        let Some(level) = &self.level else { return };
         let Some(player) = self.player.entity else {
             return;
         };
@@ -70,8 +69,8 @@ impl Engine {
             let Some(entity) = self.entities.get(id) else {
                 continue;
             };
-            let bounds = match entity.brush_model.and_then(|m| level.world.models.get(m)) {
-                Some(model) => Pose::new(entity.origin, entity.angles).bounds_of(model.bounds()),
+            let bounds = match self.scenes.model_of(entity) {
+                Some(model) => entity.pose().bounds_of(model.bounds()),
                 None => {
                     let half = self
                         .entities

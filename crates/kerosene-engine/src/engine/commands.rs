@@ -789,7 +789,7 @@ pub fn take_console_requests(engine: &mut Engine) -> Vec<(String, String)> {
     let mut unhandled = Vec::new();
     for (kind, payload) in engine.console.take_requests() {
         match kind.as_str() {
-            requests::MAP => engine.request_map(&payload),
+            requests::MAP => engine.request_scene(&payload),
             requests::QUIT => engine.should_quit = true,
             kerosene_console::requests::BIND => {
                 let mut words = payload.splitn(2, char::is_whitespace);
@@ -897,6 +897,7 @@ pub fn take_console_requests(engine: &mut Engine) -> Vec<(String, String)> {
             kind if engine.frontend_console_request(kind) => {}
             kind if engine.ui_console_request(kind, &payload) => {}
             kind if engine.platform_console_request(kind, &payload) => {}
+            kind if engine.scene_console_request(kind, &payload) => {}
             kind if engine.save_console_request(kind, &payload) => {}
             kind if engine.demo_console_request(kind, &payload) => {}
             // Not ours. The console can ask for things the *host* owns --

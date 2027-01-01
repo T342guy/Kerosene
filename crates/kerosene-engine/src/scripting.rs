@@ -22,6 +22,7 @@
 
 use crate::engine::Engine;
 use kerosene_entity::{EntityId, Target};
+use kerosene_math::{Angles, Pose};
 use kerosene_script::rhai;
 use kerosene_script::{EntityView, ScriptAction, ScriptLevel, WorldView};
 
@@ -55,11 +56,7 @@ impl Engine {
         let mut view = WorldView {
             time: self.time,
             tick: self.tick_count,
-            map: self
-                .level
-                .as_ref()
-                .map(|l| l.name.clone())
-                .unwrap_or_default(),
+            map: self.scene_name().unwrap_or_default().to_string(),
             platform: self.platform.view(),
             ..Default::default()
         };
@@ -149,7 +146,7 @@ impl Engine {
     /// Load the script belonging to a map, if it has one.
     ///
     /// A map without one is the normal case and says nothing.
-    pub fn load_map_script(&mut self, map: &str) {
+    pub fn load_scene_script(&mut self, map: &str) {
         self.script.clear();
         let path = script_path(map);
         let Ok(source) = self.vfs.read_string(&path) else {
@@ -237,6 +234,30 @@ impl Engine {
                     normal,
                     size,
                 } => self.place_decal(&material, origin, normal, size),
+                ScriptAction::LoadScene(name) => self.request_scene(&name),
+                ScriptAction::AddScene { scene, origin, yaw } => {
+                    let pose = Pose::new(origin, Angles::new(0.0, yaw, 0.0));
+                    if let Err(e) = self.add_scene(&scene, pose) {
+                        self.console.error(format!("script: add_scene: {e}"));
+                    }
+                }
+                ScriptAction::SpawnPrefab {
+                    scene,
+                    name,
+                    origin,
+                    yaw,
+                } => {
+                    let pose = Pose::new(origin, Angles::new(0.0, yaw, 0.0));
+                    if let Err(e) = self.spawn_prefab_as(&scene, &name, pose, None) {
+                        self.console.error(format!("script: spawn_prefab: {e}"));
+                    }
+                }
+                ScriptAction::RemoveScene(name) => {
+                    self.remove_scenes_called(&name);
+                }
+                ScriptAction::SetPersistent { entity, on } => {
+                    self.set_persistent(unpack(entity), on);
+                }
                 // Applied now; what comes of it is dispatched at the end of
                 // the tick, or the frame, with everything else the store said.
                 ScriptAction::Platform(action) => self.platform_request(&action),
@@ -320,6 +341,7 @@ impl Engine {
                     };
                     self.pending_save = Some(name.to_string());
                 }
+                kind if self.scene_entity_request(kind, &request.payload, request.caller) => {}
                 kind if self.gameplay_entity_request(kind, &request.payload, request.caller) => {}
                 kind if self.ui_entity_request(kind, &request.payload, request.caller) => {}
                 kind if self.platform_entity_request(kind, &request.payload, request.caller) => {}
@@ -352,21 +374,7 @@ impl Engine {
         };
         let world = &self.entities;
         let everywhere = entity.has_spawnflag(crate::audio::SF_EVERYWHERE);
-        // What a door turns about can be out at its edge. Its sound comes from
-        // the middle of it.
-        let origin = match entity.brush_model {
-            Some(_) => {
-                let vec = |key| {
-                    world
-                        .keyvalue(id, key)
-                        .and_then(|v| v.as_vec3())
-                        .unwrap_or(kerosene_math::Vec3::ZERO)
-                };
-                let (mins, maxs) = (vec("model_mins"), vec("model_maxs"));
-                entity.origin + (mins + maxs) * 0.5
-            }
-            None => entity.origin,
-        };
+        let origin = self.sound_origin(id);
         // `volume` is what it is called. `health` is what Source calls it, and
         // is still read so a map that says so is not silently ignored.
         let volume = world
@@ -410,6 +418,34 @@ impl Engine {
 
         let handle = self.audio.start(sound, params);
         self.entity_voices.insert(id, handle);
+    }
+
+    /// Where a sound an entity makes comes from. What a door turns about can
+    /// be out at its edge, and its sound comes from the middle of it.
+    fn sound_origin(&self, id: kerosene_entity::EntityId) -> kerosene_math::Vec3 {
+        let Some(entity) = self.entities.get(id) else {
+            return kerosene_math::Vec3::ZERO;
+        };
+        match self.scenes.model_of(entity) {
+            Some(model) => entity.pose().to_world(model.bounds().center()),
+            None => entity.origin,
+        }
+    }
+
+    /// Have the sounds of things that are going somewhere go with them.
+    pub(crate) fn move_entity_sounds(&mut self) {
+        let moved: Vec<_> = self
+            .entity_voices
+            .iter()
+            .filter(|(id, _)| {
+                let entity = self.entities.get(**id);
+                entity.is_some_and(|e| e.previous_pose() != e.pose())
+            })
+            .map(|(&id, &voice)| (voice, self.sound_origin(id)))
+            .collect();
+        for (voice, origin) in moved {
+            self.audio.move_voice(voice, origin);
+        }
     }
 
     /// Stop whatever an entity started.

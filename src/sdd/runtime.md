@@ -68,7 +68,7 @@ game implements only what it needs.
 | Group | Hooks |
 |---|---|
 | Registration | `classes`, `schema`, `setup` |
-| Map lifecycle | `map_loaded`, `map_unloading` |
+| Map lifecycle | `scene_loaded`, `scene_unloading` |
 | Per tick | `pre_tick`, `tick` |
 | Host requests | `entity_request`, `console_request` |
 | UI | `wants_ui`, `ui`, `ui_event` |
@@ -77,7 +77,7 @@ game implements only what it needs.
 
 **Design constraint:** the engine takes the game out of itself while a hook
 runs (`Engine::with_game_mut`), so a hook cannot trigger another hook on the
-same game. A game changes map with `Engine::request_map`, not `load_map`; a
+same game. A game changes map with `Engine::request_scene`, not `load_scene`; a
 nested call is logged and skipped rather than deadlocking.
 
 ## Requests
