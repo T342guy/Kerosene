@@ -35,10 +35,12 @@ The architecture refactor (studied from Source 2; see
 | Steam (achievements, stats, cloud, Workshop) | Done, optional feature |
 | Unified tools app, Chisel on GPU | Done |
 | MSAA, CI | Done |
-| Demo record and playback | Not started |
+| Bloom, fog, drawing only the props in sight | Done |
+| Demo record and playback | Done |
+| Footstep and impact sounds | Done |
+| Parkour movement (wallrun, double jump, slide) | Done, off by default |
+| Weapons (hitscan, ammo, decals, a held model) | A stub: nothing takes damage |
 | Chisel instances | Not started |
-| Weapons and damage (hitscan, ammo, decals) | Not started |
-| Impact sounds | Not started |
 | Animation-driven NPCs | Not started |
 | Networking (protocol, replication, prediction) | Not started |
 
@@ -52,7 +54,7 @@ may lag it.
 - Decide the stable API surface (the `internals` boundary) with at least one
   real game depending on it.
 - Pick the next feature work from [Missing features](../docs/missing-features.md).
-- Bring the demo game up to date with the current formats.
+- Bring the published demo game up to date with the current formats.
 - Resolve [open issues](open-issues.md).
 
 Networking is the largest unbuilt piece. The design groundwork is the headless

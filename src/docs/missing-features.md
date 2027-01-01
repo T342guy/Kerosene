@@ -137,11 +137,11 @@ for completeness.
   turns to face the player as they turn, shoves what it can move, and hangs
   back short of the hold point when it meets what it cannot, rather than
   being driven through it. `.kmdl` models render at their simulated pose,
-  and `phys_debug` draws the collision boxes. What is not there:
-  **convex-hull props** (see the callout below -- the solver does hulls, props
-  do not use them), joints, per-surface-material friction, a launch-beams
-  gravity gun, turning a prop while carrying it (Source's use-plus-mouselook),
-  and any sound or effect when a prop hits something.
+  and `phys_debug` draws the collision shapes. A prop is the convex hull of
+  its model, and one that hits something is heard. What is not there: joints,
+  per-surface-material friction, a launch-beams gravity gun, turning a prop
+  while carrying it (Source's use-plus-mouselook), and any effect to see when
+  a prop hits something.
 - **Ragdoll / skeletal physics.** None. Box3D has joints, but no skeleton
   attachment.
 - **Vehicles / wheeled physics.** None. Box3D has wheel joints, but no vehicle
@@ -471,13 +471,17 @@ The runtime:
 - **Video.** ~~Fullscreen, `-w`/`-h`/`-fullscreen`, a clamped `cl_fov`,
   `screenshot`~~ are in. Still no render scale, texture-quality or
   anisotropy settings, and no UI text scale.
-- **Feel.** ~~Ducking snaps the view.~~ Still no head bob, landing punch or
-  step smoothing, and the view rolls only in a wallrun; crouch-jumping does not tuck the feet; no underwater
-  tint, fog or muffling; no drowning, though `WaterLevel::Eyes` is there to
-  drive it.
+- **Feel.** ~~Ducking snaps the view.~~ Wallruns, double jumps and slides are
+  in, off until a convar turns them on; there is no mantling onto a ledge, and
+  no grapple. Still no head bob, landing punch or step smoothing, and the view
+  rolls only in a wallrun; crouch-jumping does not tuck the feet; no
+  underwater tint, fog or muffling; no drowning, though `WaterLevel::Eyes` is
+  there to drive it.
 - **Rendering.** ~~Fog~~ is in, set on a map's `worldspawn`; it is the same
   everywhere in the map and does not change while it runs. The sky is one
-  equirectangular texture: no cubemap or 3D skybox.
+  equirectangular texture, the map's `skyname`: no cubemap or 3D skybox, and
+  always tinted by the sun. A glowing material (`$selfillumscale`) blooms, and
+  lights nothing: give it a light of its own.
 - **Audio.** No music system (playlists, crossfades), no `env_soundscape`,
   no subtitles or closed captions, no per-sound priority, and animated props
   make no sound. ~~Doors and buttons~~ do now: `noise_move`, `noise_stop`
@@ -729,12 +733,9 @@ Deliberately not:
    used to miss, leaving a real floor with no links at all) and
    `Engine::find_path` answers with waypoints; `Engine::debug_line` can draw
    them. What is missing is the NPC that walks them.
-2. **The solver already does convex hulls; props do not use them.**
-   `PhysicsWorld` exposes `add_dynamic_hull`, and world brushes and
-   `detail` go in as static hulls, and a prop is the convex hull of its
-   model, so a barrel rolls. One hull each: a prop with a hole in it, such as
-   a tyre or a table, is filled in. To the player's movement every prop is
-   still its box.
+2. **A prop is one convex hull, and only to other bodies.** A barrel rolls,
+   but a prop with a hole in it, such as a tyre or a table, is filled in, and
+   to the player's movement every prop is still its box.
 3. **`$surfaceprop` is driven at runtime.** Traces now report the texinfo they
    hit, the engine resolves that to a material and its `$surfaceprop`, and
    footsteps and impacts emit from it.
