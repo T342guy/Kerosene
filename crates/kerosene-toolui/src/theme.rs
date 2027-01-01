@@ -87,7 +87,7 @@ pub fn install(ctx: &egui::Context) {
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
 
-    ctx.style_mut(|style| {
+    ctx.global_style_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
             (TextStyle::Body, FontId::proportional(13.0)),
@@ -138,11 +138,12 @@ fn visuals() -> egui::Visuals {
     v.menu_corner_radius = CornerRadius::same(RADIUS + 1);
     v.extreme_bg_color = BG_FIELD;
     v.faint_bg_color = Color32::from_rgb(29, 32, 38);
-    v.code_bg_color = BG_FIELD;
+    v.code.bg_color = BG_FIELD;
     v.hyperlink_color = INFO;
     v.warn_fg_color = WARN;
     v.error_fg_color = ERR;
-    v.striped = true;
+    v.grid.striped = true;
+    v.table.striped = true;
     v.selection.bg_fill = ACCENT.gamma_multiply(0.32);
     v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
     v.text_cursor.stroke = Stroke::new(2.0_f32, ACCENT);
@@ -254,8 +255,8 @@ mod tests {
         let ctx = egui::Context::default();
         install(&ctx);
         install(&ctx); // and again, because the toolset may be re-entered.
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let output = crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label(title("Kerosene"));
                 ui.label(subtitle("a project"));
                 ui.label(heading("Build"));
@@ -265,6 +266,23 @@ mod tests {
             });
         });
         assert!(!output.shapes.is_empty());
+    }
+
+    #[test]
+    fn letters_and_icons_have_glyphs_rather_than_boxes() {
+        // egui's own fonts are an optional feature. Without them everything
+        // still lays out and every other test passes, in empty boxes.
+        let ctx = egui::Context::default();
+        install(&ctx);
+        crate::run_undrawn(&ctx, egui::RawInput::default(), |_| {});
+        ctx.fonts_mut(|fonts| {
+            for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                let font = FontId::new(13.0, family);
+                assert!(fonts.has_glyphs(&font, "maps/Arena_01.kmap"), "{font:?}");
+            }
+            let font = FontId::proportional(15.0);
+            assert!(fonts.has_glyphs(&font, icons::HAMMER));
+        });
     }
 
     #[test]

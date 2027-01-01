@@ -108,12 +108,12 @@ impl StartPage {
     /// so the page can offer the way back.
     pub fn ui(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         recent: &Recent,
         current: Option<&str>,
     ) -> Option<Action> {
         let mut action = None;
-        widgets::page(ctx, 980.0, |ui| {
+        widgets::page(ui, 980.0, |ui| {
             hero(ui, current, &mut action);
             ui.add_space(theme::SPACE_XL);
             ui.columns(2, |columns| {
@@ -489,8 +489,8 @@ mod tests {
                 form,
                 ..Default::default()
             };
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                assert_eq!(page.ui(ctx, &recent, Some("Current")), None);
+            let output = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+                assert_eq!(page.ui(ui, &recent, Some("Current")), None);
             });
             assert!(!output.shapes.is_empty());
         }

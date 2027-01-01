@@ -376,21 +376,21 @@ impl kerosene_toolui::App for Timbre {
         self.playing.is_some()
     }
 
-    fn ui(&mut self, ctx: &egui::Context) {
+    fn ui(&mut self, ui: &mut egui::Ui) {
         // Playback finishing is not an event anyone sends us, so it is noticed
         // here rather than waited for.
         if self.playing.is_some() && self.playhead().is_none() {
             self.stop();
         }
 
-        egui::TopBottomPanel::top("bar")
-            .exact_height(32.0)
+        egui::Panel::top("bar")
+            .exact_size(32.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(8, 4)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(theme::icon(icons::SPEAKER_HIGH).color(colors::ACCENT));
                     ui.label(egui::RichText::new("Timbre").strong());
@@ -415,14 +415,14 @@ impl kerosene_toolui::App for Timbre {
                 });
             });
 
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(24.0)
+        egui::Panel::bottom("status")
+            .exact_size(24.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_HEADER)
                     .inner_margin(egui::Margin::symmetric(8, 3)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(theme::mono(if self.status.is_empty() {
                         "ready"
@@ -432,22 +432,22 @@ impl kerosene_toolui::App for Timbre {
                 });
             });
 
-        self.file_list(ctx);
-        self.detail(ctx);
+        self.file_list(ui);
+        self.detail(ui);
     }
 }
 
 impl Timbre {
-    fn file_list(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("files")
+    fn file_list(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("files")
             .resizable(true)
-            .default_width(260.0)
+            .default_size(260.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(8, 6)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(theme::icon(icons::MAGNIFYING_GLASS).color(colors::TEXT_MUTED));
                     ui.add(
@@ -491,8 +491,8 @@ impl Timbre {
             });
     }
 
-    fn detail(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    fn detail(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui, |ui| {
             let Some(index) = self.selected else {
                 ui.centered_and_justified(|ui| {
                     ui.label("No sound selected.");

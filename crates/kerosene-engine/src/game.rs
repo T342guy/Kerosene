@@ -105,7 +105,10 @@ pub trait Game: 'static {
     /// the console. While the mouse is captured the pointer never reaches
     /// this layer, so a HUD is display-only during play and a menu drawn
     /// after the mouse is released is clickable.
-    fn ui(&mut self, engine: &mut Engine, ctx: &egui::Context) {}
+    ///
+    /// `ui` is the whole window. Panels go in it; anything that floats --
+    /// an [`egui::Area`], an [`egui::Window`] -- is shown on `ui.ctx()`.
+    fn ui(&mut self, engine: &mut Engine, ui: &mut egui::Ui) {}
 
     /// An event a UI document emitted: a menu button, a keypad code, a
     /// choice in a dialogue. `source` is the layer (`hud`, `menu`) or world

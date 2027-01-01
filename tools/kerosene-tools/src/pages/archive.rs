@@ -106,7 +106,7 @@ impl ArchivePage {
         });
     }
 
-    pub fn ui(&mut self, ctx: &egui::Context, index: &Index) -> Option<Action> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, index: &Index) -> Option<Action> {
         let mut action = None;
         let busy = self.running();
         if !busy {
@@ -116,7 +116,7 @@ impl ArchivePage {
         let written = meta.as_ref().and_then(|m| m.modified().ok());
         let behind = written.map(|w| newer_than(index, w)).unwrap_or(0);
 
-        widgets::page(ctx, 900.0, |ui| {
+        widgets::page(ui, 900.0, |ui| {
             widgets::page_header(
                 ui,
                 icons::ARCHIVE,
@@ -304,8 +304,8 @@ mod tests {
             .join("../../crates/kerosene-engine/base/base.vault");
         for archive in [PathBuf::from("/nowhere/game.vault"), base] {
             let mut page = ArchivePage::new(PathBuf::from("/nowhere"), archive);
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                assert_eq!(page.ui(ctx, &Index::default()), None);
+            let output = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+                assert_eq!(page.ui(ui, &Index::default()), None);
             });
             assert!(!output.shapes.is_empty());
         }

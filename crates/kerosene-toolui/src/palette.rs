@@ -277,7 +277,7 @@ impl Palette {
             return None;
         }
 
-        let id = egui::Id::new("kerosene-palette");
+        let id = egui::Id::unique("kerosene-palette");
         let modal = egui::Modal::new(id)
             .area(egui::Modal::default_area(id).anchor(Align2::CENTER_TOP, Vec2::new(0.0, 90.0)))
             .backdrop_color(Color32::from_black_alpha(110))
@@ -286,7 +286,7 @@ impl Palette {
                     .fill(colors::BG_ELEVATED)
                     .stroke(egui::Stroke::new(1.0_f32, colors::BORDER_STRONG))
                     .corner_radius(egui::CornerRadius::same(10))
-                    .shadow(ctx.style().visuals.window_shadow),
+                    .shadow(ctx.global_style().visuals.window_shadow),
             )
             .show(ctx, |ui| {
                 ui.set_width(620.0);
@@ -330,7 +330,7 @@ impl Palette {
                                     .color(colors::TEXT_FAINT),
                             )
                             .font(FontId::proportional(16.0))
-                            .frame(false)
+                            .frame(egui::Frame::NONE)
                             .desired_width(f32::INFINITY),
                     );
                     response.request_focus();
@@ -436,7 +436,7 @@ fn row(
             },
         );
     }
-    let title = ui.fonts(|f| f.layout_job(job));
+    let title = ui.fonts_mut(|f| f.layout_job(job));
     let text_left = rect.left() + 42.0;
     let title_y = if command.detail.is_empty() {
         rect.center().y - title.size().y / 2.0
@@ -445,7 +445,7 @@ fn row(
     };
     painter.galley(egui::pos2(text_left, title_y), title, colors::TEXT);
     if !command.detail.is_empty() {
-        let detail = ui.fonts(|f| {
+        let detail = ui.fonts_mut(|f| {
             f.layout(
                 command.detail.clone(),
                 FontId::proportional(11.0),
@@ -585,7 +585,7 @@ mod tests {
             ..Default::default()
         };
         let mut chosen = None;
-        let _ = ctx.run(input, |ctx| chosen = palette.ui(ctx, &list));
+        let _ = crate::run_undrawn(&ctx, input, |ui| chosen = palette.ui(ui.ctx(), &list));
         let ranked = rank("build", &list);
         assert_eq!(chosen.as_deref(), Some(list[ranked[1].index].id.as_str()));
         assert!(!palette.is_open(), "running a command closes the palette");
@@ -602,7 +602,7 @@ mod tests {
             ..Default::default()
         };
         let mut chosen = Some(String::new());
-        let _ = ctx.run(input, |ctx| chosen = palette.ui(ctx, &list));
+        let _ = crate::run_undrawn(&ctx, input, |ui| chosen = palette.ui(ui.ctx(), &list));
         assert_eq!(chosen, None);
         assert!(!palette.is_open());
     }
@@ -614,14 +614,14 @@ mod tests {
         let list = commands();
         let mut palette = Palette::default();
         palette.toggle();
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            assert_eq!(palette.ui(ctx, &list), None);
+        let output = crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            assert_eq!(palette.ui(ui.ctx(), &list), None);
         });
         assert!(!output.shapes.is_empty());
         assert!(palette.is_open());
         palette.set_query("nothing like it");
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            palette.ui(ctx, &list);
+        let _ = crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            palette.ui(ui.ctx(), &list);
         });
     }
 }

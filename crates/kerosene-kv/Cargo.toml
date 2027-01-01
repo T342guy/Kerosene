@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "KeyValues text: parsing, writing and typed reads, as Kerosene's formats use it."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

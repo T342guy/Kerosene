@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Forge: the Kerosene model compiler, from OBJ and glTF."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -26,7 +25,6 @@ kerosene-math.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
-env_logger.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 thiserror.workspace = true

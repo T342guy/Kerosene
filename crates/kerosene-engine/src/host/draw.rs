@@ -33,14 +33,8 @@ impl App {
 
     fn render_frame(&mut self, gfx: &mut Gfx, real_dt: f32) {
         self.apply_display_settings(gfx);
-        let frame = match gfx.surface.get_current_texture() {
-            Ok(frame) => frame,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                gfx.surface.configure(&gfx.device, &gfx.config);
-                return;
-            }
-            Err(wgpu::SurfaceError::OutOfMemory) => return,
-            Err(_) => return,
+        let Some(frame) = kerosene_rhi::acquire(&gfx.surface, &gfx.device, &gfx.config) else {
+            return;
         };
         let view = frame
             .texture
@@ -151,7 +145,7 @@ impl App {
                 Err(e) => self.engine.console.error(format!("screenshot: {e}")),
             }
         }
-        frame.present();
+        gfx.queue.present(frame);
 
         self.report_speeds(real_dt);
     }
@@ -781,23 +775,27 @@ pub(super) fn draw_ui(
     engine: &mut Engine,
 ) {
     let input = gfx.egui_state.take_egui_input(&gfx.window);
-    let output = gfx.egui.run(input, |ctx| {
+    let mut output = gfx.egui.run_ui(input, |ui| {
         engine.with_game_mut(|game, engine| {
             if game.wants_ui() {
-                game.ui(engine, ctx);
+                game.ui(engine, ui);
             }
         });
         if console_ui.open {
-            crate::console_ui::draw(ctx, console_ui, &mut engine.console);
+            crate::console_ui::draw(ui, console_ui, &mut engine.console);
         }
     });
     gfx.egui_state
         .handle_platform_output(&gfx.window, output.platform_output);
 
     let triangles = gfx.egui.tessellate(output.shapes, output.pixels_per_point);
-    for (id, delta) in &output.textures_delta.set {
-        gfx.egui_renderer
-            .update_texture(&gfx.device, &gfx.queue, *id, delta);
+    // Taken out rather than read: egui panics in a debug build over an update
+    // still in the list when it is dropped.
+    for (id, deltas) in output.textures_delta.set.drain() {
+        for delta in &deltas {
+            gfx.egui_renderer
+                .update_texture(&gfx.device, &gfx.queue, id, delta);
+        }
     }
     let descriptor = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [gfx.config.width, gfx.config.height],
@@ -812,6 +810,7 @@ pub(super) fn draw_ui(
                 label: Some("ui"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
+                    depth_slice: None,
                     resolve_target: None,
                     // Load, not clear: the game is behind it.
                     ops: wgpu::Operations {
@@ -822,12 +821,13 @@ pub(super) fn draw_ui(
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             })
             .forget_lifetime();
         gfx.egui_renderer.render(&mut pass, &triangles, &descriptor);
     }
 
-    for id in &output.textures_delta.free {
-        gfx.egui_renderer.free_texture(id);
+    for id in output.textures_delta.free.drain() {
+        gfx.egui_renderer.free_texture(&id);
     }
 }

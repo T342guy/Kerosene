@@ -12,7 +12,7 @@ pub async fn request_device(
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits::default(),
             memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
+            ..Default::default()
         })
         .await
 }
@@ -49,11 +49,37 @@ pub fn surface_config(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | (capabilities.usages & wgpu::TextureUsages::COPY_SRC),
         format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
         width: width.max(1),
         height: height.max(1),
         present_mode: present_mode(vsync),
         alpha_mode: capabilities.alpha_modes[0],
         view_formats: vec![],
         desired_maximum_frame_latency: 2,
+    }
+}
+
+/// The next frame to draw to, or `None` when there is none to be had and
+/// this frame should be skipped: the window is hidden, or its surface has
+/// gone out of date and has just been configured again for the next one.
+pub fn acquire(
+    surface: &wgpu::Surface<'_>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Option<wgpu::SurfaceTexture> {
+    use wgpu::CurrentSurfaceTexture as Frame;
+    match surface.get_current_texture() {
+        // A suboptimal frame still shows. The resize that made it so brings
+        // its own configure.
+        Frame::Success(frame) | Frame::Suboptimal(frame) => Some(frame),
+        Frame::Lost | Frame::Outdated => {
+            surface.configure(device, config);
+            None
+        }
+        Frame::Timeout | Frame::Occluded => None,
+        Frame::Validation => {
+            log::warn!("the window's surface could not give a frame");
+            None
+        }
     }
 }

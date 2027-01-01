@@ -54,6 +54,9 @@ pub fn format_float(v: f32) -> String {
     }
 }
 
+/// Camera matrices in wgpu's conventions: a right-handed view looking down -Z,
+/// and a projection with depth in `0..1`.
+pub use glam::camera::rh::{proj::directx::perspective, view::look_to_mat4};
 pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4, vec2, vec3, vec4};
 
 /// Half-extent of the legal world, in inches. Matches Source's `MAX_COORD`.

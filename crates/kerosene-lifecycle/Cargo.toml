@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Kerosene's start/stop manager: ordered module lifecycle, managed threads, and memory tracking."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

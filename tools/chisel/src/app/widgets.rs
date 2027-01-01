@@ -576,7 +576,7 @@ pub(super) fn editor_data_rows(ui: &mut egui::Ui, salt: &str, edit: &mut Propert
 /// entity you have not placed is a normal way to work.
 pub(super) fn combo_or_text(
     ui: &mut egui::Ui,
-    id: impl std::hash::Hash + Clone,
+    id: impl egui::AsIdSalt + Clone,
     value: &mut String,
     options: &[String],
     width: f32,

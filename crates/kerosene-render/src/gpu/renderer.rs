@@ -266,8 +266,12 @@ impl Renderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("world"),
-            bind_group_layouts: &[&frame_layout, &materials.layout, &model_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[
+                Some(&frame_layout),
+                Some(&materials.layout),
+                Some(&model_layout),
+            ],
+            immediate_size: 0,
         });
 
         // ---- skinning ----
@@ -313,12 +317,12 @@ impl Renderer {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("model"),
                 bind_group_layouts: &[
-                    &frame_layout,
-                    &materials.layout,
-                    &model_layout,
-                    &bones_layout,
+                    Some(&frame_layout),
+                    Some(&materials.layout),
+                    Some(&model_layout),
+                    Some(&bones_layout),
                 ],
-                push_constant_ranges: &[],
+                immediate_size: 0,
             });
 
         // ---- dynamic lights and shadows ----
@@ -414,14 +418,18 @@ impl Renderer {
         });
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow"),
-            bind_group_layouts: &[&shadow_view_layout, &model_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&shadow_view_layout), Some(&model_layout)],
+            immediate_size: 0,
         });
         let shadow_skinned_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("shadow skinned"),
-                bind_group_layouts: &[&shadow_view_layout, &model_layout, &bones_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[
+                    Some(&shadow_view_layout),
+                    Some(&model_layout),
+                    Some(&bones_layout),
+                ],
+                immediate_size: 0,
             });
         // `skinned` builds the studio model's: bones as well as position.
         let shadow_pipeline = |label: &str, stride: usize, instanced: bool, skinned: bool| {
@@ -456,18 +464,18 @@ impl Renderer {
                 ],
             };
             let buffers = if skinned {
-                vec![skinned_position]
+                vec![Some(skinned_position)]
             } else if instanced {
                 vec![
-                    position,
-                    wgpu::VertexBufferLayout {
+                    Some(position),
+                    Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<ModelInstance>() as wgpu::BufferAddress,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &INSTANCE_ATTRIBUTES,
-                    },
+                    }),
                 ]
             } else {
-                vec![position]
+                vec![Some(position)]
             };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -499,8 +507,8 @@ impl Renderer {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: SHADOW_FORMAT,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: wgpu::StencilState::default(),
                     // Pushes the stored depth back a little, more on slopes,
                     // so a lit surface does not shadow itself in stripes.
@@ -511,7 +519,7 @@ impl Renderer {
                     },
                 }),
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         };
@@ -538,8 +546,8 @@ impl Renderer {
         // colour straight through. Only the camera is bound.
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("line"),
-            bind_group_layouts: &[&frame_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&frame_layout)],
+            immediate_size: 0,
         });
 
         let scene = SceneShaders {
@@ -585,8 +593,8 @@ impl Renderer {
         let tonemap_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("tonemap"),
-                bind_group_layouts: &[&tonemap_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&tonemap_layout)],
+                immediate_size: 0,
             });
         let tonemap_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("tonemap"),
@@ -610,7 +618,7 @@ impl Renderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let tonemap_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -645,7 +653,7 @@ impl Renderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
 

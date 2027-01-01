@@ -19,6 +19,18 @@ use kerosene_physics::{MoveInput, MoveParams, MoveState, player_move};
 
 const TICK: f32 = 1.0 / 64.0;
 
+/// Lay out one frame of interface that nobody will draw. egui panics over
+/// textures that are dropped without being dealt with.
+fn undrawn(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    ui: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let mut output = ctx.run_ui(input, ui);
+    output.textures_delta.clear();
+    output
+}
+
 /// A sealed corridor 512 long, with a gap in the middle wall.
 ///
 /// `with_door` fills the gap with a `door`; `with_trigger` wires a
@@ -1629,8 +1641,8 @@ fn the_console_draws_a_long_log_and_scrolls_back_through_it() {
         )),
         ..Default::default()
     };
-    let output = ctx.run(screen.clone(), |ctx| {
-        kerosene_engine::console_ui::draw(ctx, &mut ui, &mut engine.console)
+    let output = undrawn(&ctx, screen.clone(), |root| {
+        kerosene_engine::console_ui::draw(root, &mut ui, &mut engine.console)
     });
     assert!(!output.shapes.is_empty(), "the console drew nothing");
 
@@ -1647,8 +1659,8 @@ fn the_console_draws_a_long_log_and_scrolls_back_through_it() {
         "scrolling back showed the same lines: {newest:?} then {older:?}"
     );
 
-    let _ = ctx.run(screen, |ctx| {
-        kerosene_engine::console_ui::draw(ctx, &mut ui, &mut engine.console)
+    let _ = undrawn(&ctx, screen, |root| {
+        kerosene_engine::console_ui::draw(root, &mut ui, &mut engine.console)
     });
     assert!(ui.open, "drawing must not close the console");
 }
@@ -1682,11 +1694,11 @@ fn the_newest_console_line_is_drawn_above_the_prompt_rather_than_under_it() {
     };
     // Twice, and only the second is measured: the first frame is where egui
     // works out the layout, and the sizes it reports before that are guesses.
-    let _ = ctx.run(screen.clone(), |ctx| {
-        kerosene_engine::console_ui::draw(ctx, &mut ui, &mut engine.console)
+    let _ = undrawn(&ctx, screen.clone(), |root| {
+        kerosene_engine::console_ui::draw(root, &mut ui, &mut engine.console)
     });
-    let output = ctx.run(screen, |ctx| {
-        kerosene_engine::console_ui::draw(ctx, &mut ui, &mut engine.console)
+    let output = undrawn(&ctx, screen, |root| {
+        kerosene_engine::console_ui::draw(root, &mut ui, &mut engine.console)
     });
 
     // Every line of scrollback that was drawn, with the box it was drawn in

@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Kerosene's reflection: each entity field declared once, for the map loader, saves, the network and the editor."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

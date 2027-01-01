@@ -13,9 +13,9 @@ use super::{Action, Tab, Toolset};
 const WIDTH: f32 = 72.0;
 
 impl Toolset {
-    pub(super) fn sidebar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        egui::SidePanel::left("kerosene-sidebar")
-            .exact_width(WIDTH)
+    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::left("kerosene-sidebar")
+            .exact_size(WIDTH)
             .resizable(false)
             .show_separator_line(false)
             .frame(
@@ -23,7 +23,7 @@ impl Toolset {
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(0, 10)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 // A line on the right edge, where the sidebar meets the page.
                 let edge = ui.max_rect().right() + 0.5;
                 ui.painter().vline(

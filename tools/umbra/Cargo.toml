@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Umbra: the Kerosene potentially-visible-set compiler."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -25,7 +24,5 @@ kerosene-bsp.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
-env_logger.workspace = true
-rayon.workspace = true
 glam.workspace = true
 thiserror.workspace = true

@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Loupe: an inspector for Kerosene's compiled files."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

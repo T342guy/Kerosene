@@ -26,8 +26,8 @@
 //! ```no_run
 //! struct Hello;
 //! impl kerosene_toolui::App for Hello {
-//!     fn ui(&mut self, ctx: &egui::Context) {
-//!         egui::CentralPanel::default().show(ctx, |ui| ui.label("hello"));
+//!     fn ui(&mut self, ui: &mut egui::Ui) {
+//!         egui::CentralPanel::default().show(ui, |ui| ui.label("hello"));
 //!     }
 //! }
 //! kerosene_toolui::run("Hello", (1024, 768), Hello).unwrap();
@@ -48,8 +48,10 @@ use winit::window::{Window, WindowId};
 
 /// What a tool has to provide to get a window.
 pub trait App {
-    /// Build one frame of interface.
-    fn ui(&mut self, ctx: &egui::Context);
+    /// Build one frame of interface. `ui` is the whole window: panels go in
+    /// it, and windows and dialogs float over it from its
+    /// [`ctx`](egui::Ui::ctx).
+    fn ui(&mut self, ui: &mut egui::Ui);
 
     /// What the title bar says, asked once a frame.
     ///
@@ -97,6 +99,20 @@ pub trait App {
     fn gpu_ready(&mut self, target: wgpu::TextureFormat) {
         let _ = target;
     }
+}
+
+/// Lay out one frame that nobody will draw, for a test.
+///
+/// egui expects every texture it hands out to be uploaded, and panics in a
+/// debug build when one is dropped instead. A test has nowhere to upload it.
+pub fn run_undrawn(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    ui: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let mut output = ctx.run_ui(input, ui);
+    output.textures_delta.clear();
+    output
 }
 
 /// Open a window and run `app` in it until it is closed.
@@ -198,13 +214,8 @@ impl Host {
             return Ok(());
         };
 
-        let frame = match gfx.surface.get_current_texture() {
-            Ok(frame) => frame,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                gfx.surface.configure(&gfx.device, &gfx.config);
-                return Ok(());
-            }
-            Err(e) => return Err(anyhow::anyhow!("{e}")),
+        let Some(frame) = kerosene_rhi::acquire(&gfx.surface, &gfx.device, &gfx.config) else {
+            return Ok(());
         };
         let view = frame
             .texture
@@ -212,7 +223,7 @@ impl Host {
 
         let raw_input = gfx.egui_state.take_egui_input(&gfx.window);
         let context = gfx.egui_state.egui_ctx().clone();
-        let output = context.run(raw_input, |ctx| self.app.ui(ctx));
+        let mut output = context.run_ui(raw_input, |ui| self.app.ui(ui));
 
         let Some(gfx) = &mut self.gfx else {
             return Ok(());
@@ -236,9 +247,13 @@ impl Host {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ui") });
 
-        for (id, delta) in &output.textures_delta.set {
-            gfx.egui_renderer
-                .update_texture(&gfx.device, &gfx.queue, *id, delta);
+        // Taken out rather than read: egui panics in a debug build over an
+        // update still in the list when it is dropped.
+        for (id, deltas) in output.textures_delta.set.drain() {
+            for delta in &deltas {
+                gfx.egui_renderer
+                    .update_texture(&gfx.device, &gfx.queue, id, delta);
+            }
         }
         gfx.egui_renderer
             .update_buffers(&gfx.device, &gfx.queue, &mut encoder, &jobs, &descriptor);
@@ -248,6 +263,7 @@ impl Host {
                 label: Some("egui"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
+                    depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(clear_colour()),
@@ -257,17 +273,18 @@ impl Host {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             let mut pass = pass.forget_lifetime();
             gfx.egui_renderer.render(&mut pass, &jobs, &descriptor);
         }
 
-        for id in &output.textures_delta.free {
-            gfx.egui_renderer.free_texture(id);
+        for id in output.textures_delta.free.drain() {
+            gfx.egui_renderer.free_texture(&id);
         }
 
         gfx.queue.submit(std::iter::once(encoder.finish()));
-        frame.present();
+        gfx.queue.present(frame);
 
         // Only redraw when something asks to, or when the app says it is in
         // the middle of something worth watching.
@@ -325,42 +342,17 @@ async fn create_gfx(event_loop: &ActiveEventLoop, title: &str, size: (u32, u32))
     let gpu = kerosene_rhi::gpu::open(
         kerosene_config::Renderer::default(),
         wgpu::PowerPreference::LowPower,
-        |instance| instance.create_surface(window.clone()).ok(),
+        &window,
     )
     .await
     .ok_or_else(|| anyhow::anyhow!("no suitable GPU adapter"))?;
     let surface = gpu.surface;
     let adapter = gpu.adapter;
 
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor {
-            label: Some("kerosene-toolui"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-        })
-        .await?;
-
-    let physical = window.inner_size();
-    let capabilities = surface.get_capabilities(&adapter);
-    let format = capabilities
-        .formats
-        .iter()
-        .copied()
-        .find(|f| f.is_srgb())
-        .unwrap_or(capabilities.formats[0]);
-
-    let config = wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        format,
-        width: physical.width.max(1),
-        height: physical.height.max(1),
-        present_mode: wgpu::PresentMode::AutoVsync,
-        alpha_mode: capabilities.alpha_modes[0],
-        view_formats: vec![],
-        desired_maximum_frame_latency: 2,
-    };
+    let (device, queue) = kerosene_rhi::request_device(&adapter).await?;
+    let size = window.inner_size();
+    let config = kerosene_rhi::surface_config(&surface, &adapter, size.width, size.height, true);
+    let format = config.format;
     surface.configure(&device, &config);
 
     let context = egui::Context::default();
@@ -373,7 +365,7 @@ async fn create_gfx(event_loop: &ActiveEventLoop, title: &str, size: (u32, u32))
         None,
         None,
     );
-    let egui_renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
+    let egui_renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
 
     Ok(Gfx {
         window,

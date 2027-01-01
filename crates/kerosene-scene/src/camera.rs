@@ -50,7 +50,7 @@ impl Camera {
     /// World-to-view transform.
     pub fn view_matrix(&self) -> Mat4 {
         let basis = self.angles.vectors();
-        Mat4::look_to_rh(self.position, basis.forward, basis.up)
+        kerosene_math::look_to_mat4(self.position, basis.forward, basis.up)
     }
 
     /// Vertical field of view in radians, derived from the horizontal one.
@@ -60,7 +60,7 @@ impl Camera {
 
     /// View-to-clip transform, with depth in `0..1` as wgpu expects.
     pub fn projection_matrix(&self) -> Mat4 {
-        Mat4::perspective_rh(
+        kerosene_math::perspective(
             vertical_fov(self.fov, self.aspect),
             self.aspect,
             self.near,

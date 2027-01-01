@@ -1,10 +1,11 @@
 # Build, lint and test on every push and pull request.
 #
-# Four jobs, each answering one question:
+# Five jobs, each answering one question:
 #
 # - check:     does the workspace pass fmt, clippy, the layering rules, its
 #              tests and its docs? (Linux, where everything is linted.)
 # - platforms: does it still compile on Windows and macOS?
+# - msrv:      does it still compile on the oldest Rust the manifest allows?
 # - bundle:    does the one crate crates.io gets build, package, and make a
 #              game that plays?
 # - book:      does every relative link lead to a page, and does mdBook
@@ -84,6 +85,23 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Check
         run: cargo check --workspace --all-targets --locked
+
+  # Cargo.toml promises the crate builds on `rust-version`, which is older
+  # than the toolchain everything else here uses. Compiled, not linted: an
+  # older clippy has older opinions.
+  msrv:
+    name: build (oldest supported rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: msrv
+      - name: Check
+        run: |
+          msrv="$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --locked
 
   # The one crate crates.io gets: the workspace folded into `kerosene` by
   # `cargo xtask bundle`. Built with and without the tools, packaged the way

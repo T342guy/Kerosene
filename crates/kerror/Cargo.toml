@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Kerosene's custom errors, health counters and graceful abort/shutdown."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

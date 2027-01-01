@@ -85,7 +85,7 @@ pub(super) fn scene_pipelines(
             vertex: wgpu::VertexState {
                 module: &scene.world,
                 entry_point: Some("vs_main"),
-                buffers: std::slice::from_ref(&vertex_layout),
+                buffers: &[Some(vertex_layout.clone())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -111,13 +111,13 @@ pub(super) fn scene_pipelines(
                 // write, letting geometry drawn later sit in front of it. A
                 // decal lies on a surface that already wrote its depth, and
                 // glass must not hide what is behind it from later glass.
-                depth_write_enabled: !matches!(pass, Pass::Sky | Pass::Decal) && !translucent,
-                depth_compare: wgpu::CompareFunction::LessEqual,
+                depth_write_enabled: Some(!matches!(pass, Pass::Sky | Pass::Decal) && !translucent),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
             multisample,
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         pipelines.insert(PipelineKey::from(pass), pipeline);
@@ -164,7 +164,7 @@ pub(super) fn scene_pipelines(
         vertex: wgpu::VertexState {
             module: &scene.model,
             entry_point: Some("vs_model"),
-            buffers: std::slice::from_ref(&model_vertex_layout),
+            buffers: &[Some(model_vertex_layout.clone())],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -184,13 +184,13 @@ pub(super) fn scene_pipelines(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::LessEqual,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample,
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     });
     pipelines.insert(PipelineKey::from(Pass::Model), model_pipeline);
@@ -202,12 +202,12 @@ pub(super) fn scene_pipelines(
             module: &scene.model,
             entry_point: Some("vs_model_instanced"),
             buffers: &[
-                model_vertex_layout.clone(),
-                wgpu::VertexBufferLayout {
+                Some(model_vertex_layout.clone()),
+                Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<ModelInstance>() as wgpu::BufferAddress,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &INSTANCE_ATTRIBUTES,
-                },
+                }),
             ],
             compilation_options: Default::default(),
         },
@@ -228,13 +228,13 @@ pub(super) fn scene_pipelines(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::LessEqual,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample,
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     });
     pipelines.insert(PipelineKey::from(Pass::ModelInstanced), instanced_pipeline);
@@ -261,7 +261,7 @@ pub(super) fn scene_pipelines(
         vertex: wgpu::VertexState {
             module: &scene.line,
             entry_point: Some("vs_line"),
-            buffers: &[line_vertex_layout],
+            buffers: &[Some(line_vertex_layout)],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -281,15 +281,15 @@ pub(super) fn scene_pipelines(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: false,
+            depth_write_enabled: Some(false),
             // Lines are an overlay; draw them over the world but keep the
             // depth test so occluded props are visibly behind walls.
-            depth_compare: wgpu::CompareFunction::LessEqual,
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample,
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     });
     pipelines.insert(PipelineKey::from(Pass::Lines), line_pipeline);

@@ -84,11 +84,11 @@ impl Capture {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = send.send(r);
         });
-        device.poll(wgpu::PollType::Wait)?;
+        device.poll(wgpu::PollType::wait_indefinitely())?;
         receive.recv()??;
         let mut rgba = Vec::with_capacity((self.width * self.height * 4) as usize);
         {
-            let bytes = slice.get_mapped_range();
+            let bytes = slice.get_mapped_range()?;
             for y in 0..self.height {
                 let start = (y * self.row) as usize;
                 let (pixels, _) = bytes[start..start + self.width as usize * 4].as_chunks::<4>();

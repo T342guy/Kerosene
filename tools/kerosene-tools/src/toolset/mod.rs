@@ -402,7 +402,7 @@ impl Toolset {
     }
 
     /// The panel along the bottom that every job logs into.
-    fn output_panel(&mut self, ctx: &egui::Context) {
+    fn output_panel(&mut self, ui: &mut egui::Ui) {
         let running = self.running();
         fn lines(job: &Option<Job>) -> Vec<kerosene_toolui::output::Line<'_>> {
             job.as_ref().map(Job::lines).unwrap_or_default()
@@ -434,7 +434,7 @@ impl Toolset {
                 failed: outcome(&self.play),
             },
         ];
-        let action = self.output.ui(ctx, &sources);
+        let action = self.output.ui(ui, &sources);
         match action.clear {
             Some(SOURCE_COMPILE) => {
                 if !self.editor.compiling() {
@@ -478,7 +478,7 @@ impl Toolset {
             actions.push(Action::OpenPalette);
             return;
         }
-        if ctx.wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() {
             return;
         }
         ctx.input_mut(|i| {
@@ -687,10 +687,10 @@ impl Toolset {
     }
 
     /// What the Sound tab shows when there is no sound editor.
-    fn sound_missing(&self, ctx: &egui::Context) {
+    fn sound_missing(&self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(colors::BG_APP))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.add_space(80.0);
                 widgets::empty_state(
                     ui,
@@ -703,12 +703,13 @@ impl Toolset {
 }
 
 impl kerosene_toolui::App for Toolset {
-    fn ui(&mut self, ctx: &egui::Context) {
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         self.poll_jobs();
         let mut actions = Vec::new();
         self.shortcuts(ctx, &mut actions);
-        self.sidebar(ctx, &mut actions);
-        self.topbar(ctx, &mut actions);
+        self.sidebar(ui, &mut actions);
+        self.topbar(ui, &mut actions);
 
         // Bring the output panel up when a job starts, on that job.
         let running = self.running();
@@ -727,11 +728,11 @@ impl kerosene_toolui::App for Toolset {
             self.rescan();
             self.models.refresh();
         }
-        self.output_panel(ctx);
+        self.output_panel(ui);
 
         let action = if self.showing_start {
             let current = self.found.then_some(self.info.name.as_str());
-            self.start.ui(ctx, &self.recent, current)
+            self.start.ui(ui, &self.recent, current)
         } else {
             match self.tab {
                 Tab::Home => {
@@ -740,26 +741,26 @@ impl kerosene_toolui::App for Toolset {
                         archive: self.archive.job.as_ref(),
                         play: self.play.as_ref(),
                     };
-                    self.home.ui(ctx, &self.info, &self.index, &jobs)
+                    self.home.ui(ui, &self.info, &self.index, &jobs)
                 }
-                Tab::Assets => self.assets.ui(ctx, &self.index),
+                Tab::Assets => self.assets.ui(ui, &self.index),
                 Tab::Editor => {
-                    self.editor.ui(ctx);
+                    self.editor.ui(ui);
                     None
                 }
                 Tab::Models => {
-                    self.models.ui(ctx);
+                    self.models.ui(ui);
                     None
                 }
                 Tab::Sound => {
                     match &mut self.sound {
-                        Some(sound) => sound.ui(ctx),
-                        None => self.sound_missing(ctx),
+                        Some(sound) => sound.ui(ui),
+                        None => self.sound_missing(ui),
                     }
                     None
                 }
-                Tab::Build => self.build.ui(ctx),
-                Tab::Archive => self.archive.ui(ctx, &self.index),
+                Tab::Build => self.build.ui(ui),
+                Tab::Archive => self.archive.ui(ui, &self.index),
             }
         };
         actions.extend(action);

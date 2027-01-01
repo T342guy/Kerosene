@@ -122,7 +122,7 @@ impl ChiselApp {
                     if ui
                         .interact(
                             header.response.rect,
-                            ui.id().with(("family", kind.label())),
+                            ui.scope_id().with(("family", kind.label())),
                             egui::Sense::click(),
                         )
                         .clicked()

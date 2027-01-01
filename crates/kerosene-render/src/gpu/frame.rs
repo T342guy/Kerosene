@@ -273,6 +273,7 @@ impl Renderer {
             label: Some("scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view,
+                depth_slice: None,
                 resolve_target,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(clear),
@@ -289,6 +290,7 @@ impl Renderer {
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         })
     }
 
@@ -327,6 +329,7 @@ impl Renderer {
             label: Some("tonemap"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: output,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     // Every pixel is written, so there is nothing to load.
@@ -337,6 +340,7 @@ impl Renderer {
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&self.tonemap_pipeline);
         pass.set_bind_group(0, &targets.tonemap_bind_group, &[]);

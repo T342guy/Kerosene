@@ -95,8 +95,8 @@ fn a_model_that_is_a_long_way_from_the_origin_is_still_framed() {
     // assumed the origin would show an empty box for half of them.
     let mut far = cube();
     for v in &mut far.vertices {
-        for i in 0..3 {
-            v.position[i] += 4000.0
+        for axis in &mut v.position {
+            *axis += 4000.0;
         }
     }
     far.bounds = Aabb::new(Vec3::splat(4000.0 - 32.0), Vec3::splat(4000.0 + 32.0));

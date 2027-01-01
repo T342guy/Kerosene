@@ -23,7 +23,7 @@ fn tree_with_crate(name: &str) -> PathBuf {
 
 fn draw_a_frame(app: &mut LoupeApp) -> egui::FullOutput {
     let ctx = egui::Context::default();
-    ctx.run(egui::RawInput::default(), |ctx| app.ui(ctx))
+    kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| app.ui(ui))
 }
 
 #[test]

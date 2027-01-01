@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Cleave: the Kerosene map compiler (CSG, BSP tree, portals, leak detection)."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -30,7 +29,5 @@ kerosene-asset.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
-env_logger.workspace = true
-rayon.workspace = true
 glam.workspace = true
 thiserror.workspace = true

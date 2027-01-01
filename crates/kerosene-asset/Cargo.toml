@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Kerosene's compiled asset formats: textures, materials and models."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

@@ -428,17 +428,17 @@ impl AssetsPage {
         rows
     }
 
-    pub fn ui(&mut self, ctx: &egui::Context, index: &Index) -> Option<Action> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, index: &Index) -> Option<Action> {
         let mut action = None;
-        egui::SidePanel::left("assets-categories")
-            .exact_width(190.0)
+        egui::Panel::left("assets-categories")
+            .exact_size(190.0)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(10, 16)),
             )
-            .show(ctx, |ui| self.categories(ui, index));
+            .show(ui, |ui| self.categories(ui, index));
 
         egui::CentralPanel::default()
             .frame(
@@ -446,7 +446,7 @@ impl AssetsPage {
                     .fill(colors::BG_APP)
                     .inner_margin(egui::Margin::symmetric(20, 16)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 if let Some(a) = self.header(ui, index) {
                     action = Some(a);
                 }
@@ -593,7 +593,7 @@ impl AssetsPage {
         let mut x = rect.left() + 12.0;
         for ((column, name), w) in names.into_iter().zip(widths) {
             let cell = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(w, rect.height()));
-            let response = ui.interact(cell, ui.id().with(name), Sense::click());
+            let response = ui.interact(cell, ui.scope_id().with(name), Sense::click());
             let current = self.sort == column;
             let text = if current {
                 let arrow = if self.ascending {
@@ -785,7 +785,7 @@ fn truncated(
         },
     );
     job.wrap = TextWrapping::truncate_at_width(width.max(10.0));
-    ui.fonts(|f| f.layout_job(job))
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 #[cfg(test)]
@@ -941,8 +941,8 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
         for index in [Index::default(), Index::scan(&root)] {
             let mut page = AssetsPage::default();
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                assert_eq!(page.ui(ctx, &index), None);
+            let output = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+                assert_eq!(page.ui(ui, &index), None);
             });
             assert!(!output.shapes.is_empty());
         }

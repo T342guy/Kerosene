@@ -93,16 +93,14 @@ fn main() -> Result<()> {
         });
     }
 
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .context("no GPU adapter")?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+    let (device, queue) =
+        pollster::block_on(kerosene_rhi::gpu::offscreen()).context("no GPU adapter")?;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     app.gpu_target = Some(format);
 
     let ctx = egui::Context::default();
     kerosene_toolui::theme::install(&ctx);
-    let mut renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
+    let mut renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
 
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("ui-shot"),
@@ -140,10 +138,13 @@ fn main() -> Result<()> {
             time: Some(frame as f64 * 0.25),
             ..Default::default()
         };
-        let full = ctx.run(input, |ctx| app.ui(ctx));
-        for (id, delta) in &full.textures_delta.set {
-            renderer.update_texture(&device, &queue, *id, delta);
+        let mut full = ctx.run_ui(input, |ui| app.ui(ui));
+        for (id, deltas) in full.textures_delta.set.drain() {
+            for delta in &deltas {
+                renderer.update_texture(&device, &queue, id, delta);
+            }
         }
+        full.textures_delta.clear();
         output = Some(full);
     }
     let output = output.expect("ran a frame");
@@ -159,6 +160,7 @@ fn main() -> Result<()> {
             label: Some("ui-shot"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -168,6 +170,7 @@ fn main() -> Result<()> {
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         let mut pass = pass.forget_lifetime();
         renderer.render(&mut pass, &jobs, &screen);
@@ -195,8 +198,8 @@ fn main() -> Result<()> {
     queue.submit(extra.into_iter().chain([encoder.finish()]));
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("readback maps"));
-    let _ = device.poll(wgpu::PollType::Wait);
-    let bytes = slice.get_mapped_range();
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let bytes = slice.get_mapped_range()?;
     let mut rgb = Vec::with_capacity((size.0 * size.1 * 3) as usize);
     for y in 0..size.1 {
         let start = (y * row) as usize;

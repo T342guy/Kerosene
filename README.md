@@ -137,7 +137,7 @@ it; `kerosene`, the stock runtime, is that with the stock game.
 ## Working on Kerosene itself
 
 Everything above is for making a game. To build this repository — the
-engine, the tools and the base content — you need Rust 1.94 or later.
+engine, the tools and the base content — you need Rust 1.95 or later.
 
 ```sh
 cargo build --release              # the engine and the toolset

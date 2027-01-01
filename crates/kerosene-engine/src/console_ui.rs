@@ -37,20 +37,20 @@ fn colour(level: LogLevel) -> Color32 {
 }
 
 /// Draw the console, and run whatever was typed into it.
-pub fn draw(ctx: &egui::Context, ui_state: &mut ConsoleUi, console: &mut Console) {
+pub fn draw(ui: &mut egui::Ui, ui_state: &mut ConsoleUi, console: &mut Console) {
     if !ui_state.open {
         return;
     }
 
-    let height = ctx.screen_rect().height() * HEIGHT;
-    egui::TopBottomPanel::top("console")
-        .exact_height(height)
+    let height = ui.ctx().content_rect().height() * HEIGHT;
+    egui::Panel::top("console")
+        .exact_size(height)
         .frame(
             egui::Frame::new()
                 .fill(Color32::from_rgba_unmultiplied(8, 10, 14, 235))
                 .inner_margin(8.0),
         )
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             // Keys the text field must not see. Consumed before it is built,
             // because egui gives a focused TextEdit first refusal otherwise
             // and tab would move focus instead of completing.
@@ -133,7 +133,7 @@ pub fn draw(ctx: &egui::Context, ui_state: &mut ConsoleUi, console: &mut Console
                 // where they could not be read. Filling upward from the prompt
                 // and stopping when the room runs out cannot overflow, whatever
                 // the font metrics turn out to be.
-                let row = ui.fonts(|f| f.row_height(&egui::FontId::monospace(LINE)))
+                let row = ui.fonts_mut(|f| f.row_height(&egui::FontId::monospace(LINE)))
                     + ui.spacing().item_spacing.y;
                 let rows = (ui.available_height() / row).max(1.0) as usize;
                 let range = ui_state.visible_range(console.log_len(), rows);
@@ -199,7 +199,10 @@ mod tests {
             };
             let ui = &mut self.ui;
             let console = &mut self.console;
-            let _ = self.ctx.run(input, |ctx| draw(ctx, ui, console));
+            let mut output = self.ctx.run_ui(input, |root| draw(root, ui, console));
+            // Nobody draws this frame, and egui panics over textures that are
+            // dropped without being dealt with.
+            output.textures_delta.clear();
         }
 
         fn said(&self) -> String {
@@ -209,6 +212,18 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         }
+    }
+
+    #[test]
+    fn the_console_has_a_font_to_write_in() {
+        // egui's fonts are an optional feature, and a console without them is
+        // a screen of empty boxes.
+        let harness = Harness::open();
+        let font = egui::FontId::monospace(LINE);
+        let readable = harness
+            .ctx
+            .fonts_mut(|f| f.has_glyphs(&font, "] sv_gravity 800"));
+        assert!(readable);
     }
 
     #[test]
@@ -263,7 +278,7 @@ mod tests {
         // Which is the whole reason the keys that close it are handled by the
         // host before egui ever sees them; see `host::intercepted`.
         let harness = Harness::open();
-        assert!(harness.ctx.wants_keyboard_input());
+        assert!(harness.ctx.egui_wants_keyboard_input());
     }
 
     #[test]
@@ -271,7 +286,7 @@ mod tests {
         let mut harness = Harness::open();
         harness.ui.close();
         harness.frame(Vec::new());
-        assert!(!harness.ctx.wants_keyboard_input());
+        assert!(!harness.ctx.egui_wants_keyboard_input());
     }
 
     #[test]

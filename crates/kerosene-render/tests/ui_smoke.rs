@@ -16,21 +16,7 @@ use std::path::PathBuf;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }))
-    .ok()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("ui smoke"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: wgpu::MemoryHints::Performance,
-        trace: wgpu::Trace::Off,
-    }))
-    .ok()
+    pollster::block_on(kerosene_rhi::gpu::offscreen())
 }
 
 /// Draw what `ui` shows over a flat background and read it back, RGBA8.
@@ -75,6 +61,7 @@ fn draw(
             label: Some("background"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(background),
@@ -84,6 +71,7 @@ fn draw(
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
     }
     renderer.draw(
@@ -111,8 +99,10 @@ fn draw(
     queue.submit([encoder.finish()]);
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("readback maps"));
-    device.poll(wgpu::PollType::Wait).expect("device finishes");
-    slice.get_mapped_range().to_vec()
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device finishes");
+    slice.get_mapped_range().unwrap().to_vec()
 }
 
 fn pixel(image: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {

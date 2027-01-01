@@ -1478,32 +1478,23 @@ impl Document {
                 width: taffy::AvailableSpace::Definite(w),
                 height: taffy::AvailableSpace::Definite(h),
             },
-            |known, available, _id, context, _style| {
-                let Some(&mut id) = context else {
-                    return taffy::Size::ZERO;
-                };
-                let n = &nodes[id];
-                let Some(text) = n.display_text() else {
-                    return taffy::Size::ZERO;
-                };
-                if let (Some(w), Some(h)) = (known.width, known.height) {
-                    return taffy::Size {
-                        width: w,
-                        height: h,
-                    };
-                }
-                let max = known.width.or(match available.width {
-                    taffy::AvailableSpace::Definite(w) => Some(w),
-                    taffy::AvailableSpace::MinContent => Some(0.0),
-                    taffy::AvailableSpace::MaxContent => None,
+            |inputs, _id, context, style| {
+                let text = context.and_then(|&mut id| {
+                    let n = &nodes[id];
+                    Some((n.display_text()?, text_params(&n.shown)))
                 });
-                let (mw, mh) = fonts.measure(&text, text_params(&n.shown), max);
-                // Glyph advances are fractional; round up so the text is
-                // never a hair wider than the box it measured for.
-                taffy::Size {
-                    width: known.width.unwrap_or(mw.ceil()),
-                    height: known.height.unwrap_or(mh.ceil()),
-                }
+                // No length is a `calc()` here, so there is none to resolve.
+                taffy::compute_leaf_layout(
+                    inputs,
+                    style,
+                    |_, _| 0.0,
+                    |known, available| {
+                        let Some((text, params)) = text else {
+                            return taffy::Size::ZERO;
+                        };
+                        measure_text(fonts, &text, params, known, available)
+                    },
+                )
             },
         );
         self.read_layout(self.root, 0.0, 0.0);
@@ -2396,6 +2387,31 @@ fn layout_differs(a: &Style, b: &Style) -> bool {
         || a.border_width != b.border_width
 }
 
+/// How big a run of text is in the space it is offered.
+fn measure_text(
+    fonts: &Fonts,
+    text: &str,
+    params: TextParams,
+    known: taffy::Size<Option<f32>>,
+    available: taffy::Size<taffy::AvailableSpace>,
+) -> taffy::Size<f32> {
+    if let (Some(width), Some(height)) = (known.width, known.height) {
+        return taffy::Size { width, height };
+    }
+    let max = known.width.or(match available.width {
+        taffy::AvailableSpace::Definite(w) => Some(w),
+        taffy::AvailableSpace::MinContent => Some(0.0),
+        taffy::AvailableSpace::MaxContent => None,
+    });
+    let (width, height) = fonts.measure(text, params, max);
+    // Glyph advances are fractional; round up so the text is never a hair
+    // wider than the box it measured for.
+    taffy::Size {
+        width: known.width.unwrap_or(width.ceil()),
+        height: known.height.unwrap_or(height.ceil()),
+    }
+}
+
 fn dimension(d: Dim) -> taffy::Dimension {
     match d {
         Dim::Auto => taffy::Dimension::auto(),
@@ -2424,24 +2440,24 @@ fn align_items(a: crate::style::Align) -> taffy::AlignItems {
     use crate::style::Align;
     match a {
         Align::Start | Align::SpaceBetween | Align::SpaceAround | Align::SpaceEvenly => {
-            taffy::AlignItems::FlexStart
+            taffy::AlignItems::FLEX_START
         }
-        Align::Center => taffy::AlignItems::Center,
-        Align::End => taffy::AlignItems::FlexEnd,
-        Align::Stretch => taffy::AlignItems::Stretch,
+        Align::Center => taffy::AlignItems::CENTER,
+        Align::End => taffy::AlignItems::FLEX_END,
+        Align::Stretch => taffy::AlignItems::STRETCH,
     }
 }
 
 fn justify(a: crate::style::Align) -> taffy::JustifyContent {
     use crate::style::Align;
     match a {
-        Align::Start => taffy::JustifyContent::FlexStart,
-        Align::Center => taffy::JustifyContent::Center,
-        Align::End => taffy::JustifyContent::FlexEnd,
-        Align::Stretch => taffy::JustifyContent::Stretch,
-        Align::SpaceBetween => taffy::JustifyContent::SpaceBetween,
-        Align::SpaceAround => taffy::JustifyContent::SpaceAround,
-        Align::SpaceEvenly => taffy::JustifyContent::SpaceEvenly,
+        Align::Start => taffy::JustifyContent::FLEX_START,
+        Align::Center => taffy::JustifyContent::CENTER,
+        Align::End => taffy::JustifyContent::FLEX_END,
+        Align::Stretch => taffy::JustifyContent::STRETCH,
+        Align::SpaceBetween => taffy::JustifyContent::SPACE_BETWEEN,
+        Align::SpaceAround => taffy::JustifyContent::SPACE_AROUND,
+        Align::SpaceEvenly => taffy::JustifyContent::SPACE_EVENLY,
     }
 }
 
@@ -2475,10 +2491,10 @@ fn to_taffy(s: &Style, _kind: Kind) -> taffy::Style {
         } else {
             taffy::FlexWrap::NoWrap
         },
-        justify_content: Some(justify(s.justify_content)),
-        align_items: Some(align_items(s.align_items)),
+        justify_content: justify(s.justify_content),
+        align_items: align_items(s.align_items),
         align_self: s.align_self.map(align_items),
-        align_content: Some(taffy::AlignContent::FlexStart),
+        align_content: taffy::AlignContent::FLEX_START,
         flex_grow: s.flex_grow,
         flex_shrink: s.flex_shrink,
         flex_basis: dimension(s.flex_basis),
@@ -2487,12 +2503,12 @@ fn to_taffy(s: &Style, _kind: Kind) -> taffy::Style {
             height: dimension(s.height),
         },
         min_size: taffy::Size {
-            width: dimension(s.min_width),
-            height: dimension(s.min_height),
+            width: lpa(s.min_width),
+            height: lpa(s.min_height),
         },
         max_size: taffy::Size {
-            width: dimension(s.max_width),
-            height: dimension(s.max_height),
+            width: lpa(s.max_width),
+            height: lpa(s.max_height),
         },
         margin: taffy::Rect {
             left: lpa(s.margin[0]),

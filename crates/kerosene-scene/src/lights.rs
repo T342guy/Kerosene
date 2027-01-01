@@ -165,11 +165,11 @@ impl DynamicLight {
         match self.spot {
             Some(spot) => {
                 let fov = (spot.outer * 2.0).clamp(1.0, 170.0).to_radians();
-                let proj = Mat4::perspective_rh(fov, 1.0, SHADOW_NEAR, far);
+                let proj = kerosene_math::perspective(fov, 1.0, SHADOW_NEAR, far);
                 vec![proj * look_along(self.origin, spot.direction)]
             }
             None => {
-                let proj = Mat4::perspective_rh(90f32.to_radians(), 1.0, SHADOW_NEAR, far);
+                let proj = kerosene_math::perspective(90f32.to_radians(), 1.0, SHADOW_NEAR, far);
                 [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z]
                     .into_iter()
                     .map(|dir| proj * look_along(self.origin, dir))
@@ -193,7 +193,7 @@ pub fn range_window(dist: f32, range: f32) -> f32 {
 
 fn look_along(eye: Vec3, dir: Vec3) -> Mat4 {
     let up = if dir.z.abs() > 0.99 { Vec3::X } else { Vec3::Z };
-    Mat4::look_to_rh(eye, dir, up)
+    kerosene_math::look_to_mat4(eye, dir, up)
 }
 
 // ---- what the GPU gets --------------------------------------------------------

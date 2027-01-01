@@ -208,8 +208,8 @@ pub(super) fn outputs_editor(
     io: &IoData,
     dirty: &mut bool,
 ) -> bool {
-    let picked_id = egui::Id::new((scope, "io-picked"));
-    let clipboard_id = egui::Id::new("chisel-io-clipboard");
+    let picked_id = egui::Id::unique((scope, "io-picked"));
+    let clipboard_id = egui::Id::unique("chisel-io-clipboard");
     let mut picked: Option<usize> = ui
         .data(|d| d.get_temp::<usize>(picked_id))
         .filter(|&i| i < connections.len());
@@ -453,7 +453,9 @@ pub(super) fn outputs_editor(
         commit = true;
     }
     ui.data_mut(|d| match picked {
-        Some(i) => d.insert_temp(picked_id, i),
+        Some(i) => {
+            d.insert_temp(picked_id, i);
+        }
         None => d.remove::<usize>(picked_id),
     });
     commit

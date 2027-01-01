@@ -17,15 +17,15 @@ use kerosene_toolui::widgets;
 pub(super) const OPTIONS_HEIGHT: f32 = 30.0;
 
 impl ChiselApp {
-    pub(super) fn tool_options(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("tool-options")
-            .exact_height(OPTIONS_HEIGHT)
+    pub(super) fn tool_options(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("tool-options")
+            .exact_size(OPTIONS_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_HEADER)
                     .inner_margin(egui::Margin::symmetric(10, 3)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let kind = self.tool.kind;
@@ -39,7 +39,7 @@ impl ChiselApp {
 
                     match kind {
                         ToolKind::Select => self.select_options(ui),
-                        ToolKind::Block => self.block_options(ui, ctx),
+                        ToolKind::Block => self.block_options(ui),
                         ToolKind::Shape => self.shape_options(ui),
                         ToolKind::Entity => self.entity_options(ui),
                         ToolKind::Texture => self.texture_options(ui),
@@ -145,9 +145,9 @@ impl ChiselApp {
         }
     }
 
-    fn block_options(&mut self, ui: &mut egui::Ui, ctx: &Context) {
+    fn block_options(&mut self, ui: &mut egui::Ui) {
         ui.label(theme::caption("material"));
-        self.material_chip(ui, ctx);
+        self.material_chip(ui);
         options_gap(ui);
         ui.label(theme::caption(format!(
             "snaps outward to the {} grid",
@@ -157,11 +157,11 @@ impl ChiselApp {
 
     /// The current material as a swatch and a name; a click opens the
     /// browser.
-    pub(super) fn material_chip(&mut self, ui: &mut egui::Ui, ctx: &Context) {
+    pub(super) fn material_chip(&mut self, ui: &mut egui::Ui) {
         let material = self.document.current_material.clone();
-        let thumbnail = self.thumbnail(ctx, &material);
+        let thumbnail = self.thumbnail(ui.ctx(), &material);
         let clicked = ui
-            .add(egui::ImageButton::new(
+            .add(egui::Button::image(
                 egui::Image::new(&thumbnail).fit_to_exact_size(egui::vec2(20.0, 20.0)),
             ))
             .on_hover_text("New brushes wear this. Click to pick another  (M)")
@@ -352,8 +352,7 @@ impl ChiselApp {
         }
         options_gap(ui);
         ui.label(theme::caption("applies"));
-        let ctx = ui.ctx().clone();
-        self.material_chip(ui, &ctx);
+        self.material_chip(ui);
     }
 
     fn clip_options(&mut self, ui: &mut egui::Ui) {

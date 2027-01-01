@@ -550,7 +550,6 @@ fn manifest(
     out.push_str(&format!("license = {}\n", quote(&text("license"))));
     out.push_str(&format!("description = {}\n", quote(&text("description"))));
     out.push_str(&format!("repository = {}\n", quote(&text("repository"))));
-    out.push_str(&format!("homepage = {}\n", quote(&text("homepage"))));
     out.push_str("readme = \"README.md\"\n");
     out.push_str(&format!("authors = [{}]\n", list("authors")));
     out.push_str(&format!("keywords = [{}]\n", list("keywords")));

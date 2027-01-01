@@ -52,16 +52,16 @@ impl ToolKind {
 
 impl ChiselApp {
     /// The column of tool icons on the left edge.
-    pub(super) fn tool_strip(&mut self, ctx: &Context) {
-        egui::SidePanel::left("tools")
-            .exact_width(46.0)
+    pub(super) fn tool_strip(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("tools")
+            .exact_size(46.0)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(5, 6)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for kind in ToolKind::all() {
                     let selected = self.tool.kind == kind;
@@ -83,15 +83,15 @@ impl ChiselApp {
     }
 
     /// The row of settings under the menu.
-    pub(super) fn toolbar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("toolbar")
-            .exact_height(32.0)
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("toolbar")
+            .exact_size(32.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(8, 4)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 

@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "The Kerosene map source format: brushes, entities and connections."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -17,7 +16,6 @@ categories.workspace = true
 kerosene-math.workspace = true
 kerosene-kv.workspace = true
 kerosene-walk.workspace = true
-anyhow.workspace = true
 thiserror.workspace = true
 glam.workspace = true
 log.workspace = true

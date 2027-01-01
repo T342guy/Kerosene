@@ -91,8 +91,8 @@ fn drawing_an_icon_puts_shapes_on_the_screen() {
     let ctx = egui::Context::default();
     for kind in Kind::all() {
         let mut count = 0;
-        let _ = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = kerosene_toolui::run_undrawn(&ctx, Default::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let painter = ui.painter();
                 let before = painter.clone();
                 let _ = before;
@@ -140,8 +140,8 @@ fn an_icon_stays_inside_the_radius_it_was_given() {
 fn frame_shapes(contents: impl FnMut(&mut egui::Ui)) -> Vec<egui::Shape> {
     let mut contents = contents;
     let ctx = egui::Context::default();
-    let output = ctx.run(Default::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| contents(ui));
+    let output = kerosene_toolui::run_undrawn(&ctx, Default::default(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| contents(ui));
     });
     output.shapes.into_iter().map(|c| c.shape).collect()
 }

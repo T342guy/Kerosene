@@ -34,6 +34,16 @@ with what to do about them.
 - A `trigger_teleport` turns the player to face the way its destination does,
   as `point_teleport` already did. Set the destination's `angles` if a map
   relied on the player keeping the facing they walked in with.
+- Rust 1.95 or later is required, up from 1.94.
+- `Game::ui` is given the window's `egui::Ui` instead of the `egui::Context`.
+  egui's panels now go inside a `Ui`. Change the signature to
+  `fn ui(&mut self, engine: &mut Engine, ui: &mut egui::Ui)`, show panels on
+  `ui`, and show an `Area` or `Window` on `ui.ctx()`.
+- The libraries a game sees through `kerosene` are upgraded: `egui` 0.32 to
+  0.38, `glam` 0.32 to 0.33, `bevy_ecs` and `bevy_reflect` 0.19 to 0.20. A
+  game that calls them directly follows their own changelogs. Underneath,
+  `wgpu` goes from 25 to 30, `taffy` from 0.9 to 0.17 and `box3d-rust` from
+  0.2 to 0.5.
 
 ### Fixed
 - A `detail` brush is solid to the player and to shots. It was solid only to
@@ -51,6 +61,10 @@ with what to do about them.
 - A `kerosene::lifecycle::Manager` that was stopped can be started again; its
   threads used to be told to stop as they began.
 - Ctrl+C cannot allocate from inside the signal handler.
+- `gap` in a `.kcss` file is respected beside an automatic margin. The bar at
+  the bottom of the stock `status.kui` panel sat 40 pixels short of it.
+- Chisel's asset browser shows every swatch. The last ones in a full row were
+  laid out past the edge of the dock, under the inspector.
 
 ## [1.0.0-a4] - 2026-09-28
 

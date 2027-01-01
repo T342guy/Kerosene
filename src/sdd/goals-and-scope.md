@@ -53,7 +53,7 @@ number follows; see [Public API](public-api.md) and
 
 ## Constraints
 
-- Rust edition 2024, MSRV 1.94, toolchain pinned in `rust-toolchain.toml`.
+- Rust edition 2024, MSRV 1.95, toolchain pinned in `rust-toolchain.toml`.
 - Linux, Windows and macOS; CI builds all three.
 - GPL-3.0-or-later with the Kerosene exception, so games built on the engine
   are not forced to be GPL. See [Licensing](../docs/licensing.md).

@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Skeletal animation for the Kerosene game engine: clips, blending and skinning palettes."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

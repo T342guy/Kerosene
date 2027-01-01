@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Entities, classes and Source-style entity I/O for the Kerosene game engine."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -20,7 +19,6 @@ kerosene-reflect.workspace = true
 kerosene-ecs.workspace = true
 glam.workspace = true
 log.workspace = true
-anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 

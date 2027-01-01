@@ -213,11 +213,7 @@ impl LoupeApp {
                 .iter()
                 .map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
                 .collect();
-            let color_image = egui::ColorImage {
-                size: [image.width, image.height],
-                pixels,
-                source_size: egui::vec2(image.width as f32, image.height as f32),
-            };
+            let color_image = egui::ColorImage::new([image.width, image.height], pixels);
             match &mut self.render {
                 Some(rendered) => {
                     rendered
@@ -317,28 +313,28 @@ impl kerosene_toolui::App for LoupeApp {
         }
     }
 
-    fn ui(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("loupe-models")
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("loupe-models")
             .resizable(true)
-            .default_width(220.0)
-            .width_range(160.0..=420.0)
+            .default_size(220.0)
+            .size_range(160.0..=420.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::same(8)),
             )
-            .show(ctx, |ui| self.model_list(ui));
+            .show(ui, |ui| self.model_list(ui));
 
-        egui::SidePanel::right("loupe-info")
+        egui::Panel::right("loupe-info")
             .resizable(true)
-            .default_width(260.0)
-            .width_range(200.0..=480.0)
+            .default_size(260.0)
+            .size_range(200.0..=480.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::same(8)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.info_panel(ui));
@@ -346,7 +342,7 @@ impl kerosene_toolui::App for LoupeApp {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(colors::BG_APP))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     if self.model.is_some() {
                         ui.label(theme::caption(
@@ -354,7 +350,7 @@ impl kerosene_toolui::App for LoupeApp {
                         ));
                     }
                 });
-                if ctx.input(|i| i.key_pressed(egui::Key::R)) {
+                if ui.input(|i| i.key_pressed(egui::Key::R)) {
                     self.yaw = DEFAULT_YAW;
                     self.pitch = DEFAULT_PITCH;
                     self.zoom = 1.0;

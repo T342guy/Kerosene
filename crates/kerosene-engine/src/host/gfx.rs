@@ -123,7 +123,7 @@ pub(super) async fn create_gfx(
     let gpu = kerosene_rhi::gpu::open(
         config.renderer,
         wgpu::PowerPreference::HighPerformance,
-        |instance| instance.create_surface(window.clone()).ok(),
+        &window,
     )
     .await
     .ok_or_else(|| anyhow::anyhow!("no suitable GPU adapter"))?;
@@ -154,7 +154,7 @@ pub(super) async fn create_gfx(
     );
     // No depth attachment for the UI pass: the console is an overlay and is
     // meant to be in front of everything.
-    let egui_renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
+    let egui_renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
     let ui_renderer = UiRenderer::new(&device, &queue);
     let decals = GpuDecals::new(&device, &queue);
 

@@ -141,21 +141,7 @@ fn quads(light: u8, material: &str, roof: bool) -> Bsp {
 }
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }))
-    .ok()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("smoke"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: wgpu::MemoryHints::Performance,
-        trace: wgpu::Trace::Off,
-    }))
-    .ok()
+    pollster::block_on(kerosene_rhi::gpu::offscreen())
 }
 
 /// Draw the quad from above and return the tone-mapped centre pixel.
@@ -279,8 +265,10 @@ fn render(
 
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("readback maps"));
-    device.poll(wgpu::PollType::Wait).expect("device finishes");
-    slice.get_mapped_range().to_vec()
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device finishes");
+    slice.get_mapped_range().unwrap().to_vec()
 }
 
 #[test]
@@ -599,8 +587,10 @@ fn copies_of_a_model_draw_in_one_instanced_call() {
     queue.submit([encoder.finish()]);
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("readback maps"));
-    device.poll(wgpu::PollType::Wait).expect("device finishes");
-    let image = slice.get_mapped_range().to_vec();
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device finishes");
+    let image = slice.get_mapped_range().unwrap().to_vec();
     let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(drawn.draw_calls, 1, "one mesh, one draw, two copies");
@@ -695,8 +685,10 @@ fn a_bone_palette_moves_the_vertices_bound_to_it() {
         queue.submit([encoder.finish()]);
         let slice = readback.slice(..);
         slice.map_async(wgpu::MapMode::Read, |r| r.expect("maps"));
-        device.poll(wgpu::PollType::Wait).expect("finishes");
-        slice.get_mapped_range().to_vec()
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("finishes");
+        slice.get_mapped_range().unwrap().to_vec()
     };
 
     let rest = shoot(&mut renderer, 0);

@@ -291,10 +291,10 @@ pub fn section<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -
 /// Every full-window page in the toolset -- the project, the build, the
 /// archive, the start screen -- sits in one of these, so they share their
 /// margins and their widest line.
-pub fn page<R>(ctx: &egui::Context, max_width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn page<R>(ui: &mut Ui, max_width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(colors::BG_APP))
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -586,8 +586,8 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> R
         edit_rect,
         egui::TextEdit::singleline(text)
             .hint_text(RichText::new(hint).color(colors::TEXT_FAINT))
-            .frame(false)
-            .vertical_align(Align::Center)
+            .frame(egui::Frame::NONE)
+            .align(egui::Align2::LEFT_CENTER)
             .desired_width(edit_rect.width()),
     );
     let focused = response.has_focus();
@@ -886,10 +886,10 @@ pub fn dialog<B, F>(
     body: impl FnOnce(&mut Ui) -> B,
     footer: impl FnOnce(&mut Ui) -> F,
 ) -> egui::ModalResponse<(B, F)> {
-    egui::Modal::new(egui::Id::new(id))
+    egui::Modal::new(egui::Id::unique(id))
         .backdrop_color(Color32::from_black_alpha(120))
         .frame(
-            egui::Frame::window(&ctx.style())
+            egui::Frame::window(&ctx.global_style())
                 .inner_margin(egui::Margin::same(18))
                 .fill(colors::BG_ELEVATED),
         )
@@ -966,8 +966,8 @@ mod tests {
     fn frame(mut add: impl FnMut(&mut Ui)) -> egui::FullOutput {
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| add(ui));
+        crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| add(ui));
         })
     }
 
@@ -1022,8 +1022,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut drew = false;
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            page(ctx, 800.0, |ui| {
+        let _ = crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            page(ui, 800.0, |ui| {
                 ui.label("hello");
                 drew = true;
             });
@@ -1036,9 +1036,9 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut drew = (false, false);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        let _ = crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
             dialog(
-                ctx,
+                ui.ctx(),
                 "test",
                 "Save as",
                 300.0,

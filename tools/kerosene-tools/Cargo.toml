@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "The Kerosene toolset: editor and every compiler in one application, with headless subcommands."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

@@ -11,17 +11,17 @@ use super::*;
 use kerosene_toolui::theme::{self, colors, icons};
 
 impl ChiselApp {
-    pub(super) fn status_bar(&mut self, ctx: &Context) {
+    pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
         use kerosene_math::units;
 
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(24.0)
+        egui::Panel::bottom("status")
+            .exact_size(24.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_HEADER)
                     .inner_margin(egui::Margin::symmetric(8, 3)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 

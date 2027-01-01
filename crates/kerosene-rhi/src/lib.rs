@@ -16,7 +16,7 @@ pub mod gpu;
 pub mod surface;
 
 pub use capture::{Capture, Pixels};
-pub use surface::{present_mode, request_device, surface_config};
+pub use surface::{acquire, present_mode, request_device, surface_config};
 
 use kerosene_config::Renderer;
 

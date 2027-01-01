@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "The Kerosene game engine's wgpu renderer."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -25,10 +24,10 @@ glam.workspace = true
 bytemuck.workspace = true
 anyhow.workspace = true
 log.workspace = true
-pollster.workspace = true
 
 [dev-dependencies]
+pollster.workspace = true
 kerosene-ui.workspace = true
-naga = { version = "25", features = ["wgsl-in"] }
+naga.workspace = true
 # `ui_smoke` writes what it drew to a PNG when asked to, for looking at.
 png.workspace = true

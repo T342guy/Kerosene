@@ -11,14 +11,14 @@ use kerosene_toolui::widgets;
 const PANE_HEADER: f32 = 22.0;
 
 impl ChiselApp {
-    pub(super) fn viewports_panel(&mut self, ctx: &Context) {
+    pub(super) fn viewports_panel(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_APP)
                     .inner_margin(egui::Margin::same(3)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let available = ui.available_rect_before_wrap();
 
                 if let Some(index) = self.maximised {
@@ -46,8 +46,11 @@ impl ChiselApp {
                         egui::pos2(cut - half, available.min.y),
                         egui::pos2(cut + half, available.max.y),
                     );
-                    let response =
-                        ui.interact(bar, ui.id().with(("splitter", 0usize)), egui::Sense::drag());
+                    let response = ui.interact(
+                        bar,
+                        ui.scope_id().with(("splitter", 0usize)),
+                        egui::Sense::drag(),
+                    );
                     if response.hovered() || response.dragged() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     }
@@ -111,8 +114,11 @@ impl ChiselApp {
                     egui::pos2(r, cut.y + half),
                 );
                 for (bar, axis) in [(vertical, 0usize), (horizontal, 1usize)] {
-                    let response =
-                        ui.interact(bar, ui.id().with(("splitter", axis)), egui::Sense::drag());
+                    let response = ui.interact(
+                        bar,
+                        ui.scope_id().with(("splitter", axis)),
+                        egui::Sense::drag(),
+                    );
                     if response.hovered() || response.dragged() {
                         ui.ctx().set_cursor_icon(if axis == 0 {
                             egui::CursorIcon::ResizeHorizontal
@@ -272,7 +278,7 @@ impl ChiselApp {
 
         let strip = ui.interact(
             header,
-            ui.id().with(("pane-header", index)),
+            ui.scope_id().with(("pane-header", index)),
             egui::Sense::click(),
         );
         if strip.double_clicked() {
@@ -551,7 +557,7 @@ impl ChiselApp {
     /// typed into -- otherwise naming an entity `wasd_door` would fly the
     /// camera across the level.
     pub(super) fn fly(&mut self, index: usize, response: &egui::Response, ui: &egui::Ui) {
-        if ui.ctx().wants_keyboard_input() {
+        if ui.ctx().egui_wants_keyboard_input() {
             return;
         }
         if !(response.hovered() || response.dragged()) {
@@ -707,11 +713,7 @@ impl ChiselApp {
                 .iter()
                 .map(|p| egui::Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]))
                 .collect();
-            let color_image = egui::ColorImage {
-                size: [image.width, image.height],
-                pixels,
-                source_size: egui::vec2(image.width as f32, image.height as f32),
-            };
+            let color_image = egui::ColorImage::new([image.width, image.height], pixels);
             match self.previews[index].as_mut() {
                 Some(preview) => {
                     preview

@@ -54,7 +54,7 @@ churn. *Cost:* upgrades are deliberate work.
 
 **Status:** Accepted
 
-`wgpu` is pinned to the version `egui-wgpu` links (25 with egui 0.32); other
+`wgpu` is pinned to the version `egui-wgpu` links (30 with egui 0.38); other
 crates reach wgpu through `kerosene_rhi::wgpu`.
 
 *Why:* two wgpu versions in one binary do not interoperate. *Cost:* wgpu

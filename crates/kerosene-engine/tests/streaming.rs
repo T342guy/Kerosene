@@ -79,8 +79,8 @@ fn compiled() -> Bsp {
     let graph = umbra::prt::PortalGraph::parse(&out.prt).unwrap();
     let vis = umbra::flow::compute(&graph, false);
     let mut builder = VisBuilder::new(graph.clusters);
-    for from in 0..graph.clusters {
-        for to in vis.cluster_vis[from].iter_set() {
+    for (from, visible) in vis.cluster_vis.iter().enumerate() {
+        for to in visible.iter_set() {
             builder.set_visible(from, to);
         }
     }

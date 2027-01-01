@@ -165,10 +165,10 @@ impl BuildPage {
         self.job = Some(Job::start("Clean", "kiln", &args));
     }
 
-    pub fn ui(&mut self, ctx: &egui::Context) -> Option<Action> {
+    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let mut action = None;
         let busy = self.running();
-        widgets::page(ctx, 860.0, |ui| {
+        widgets::page(ui, 860.0, |ui| {
             widgets::page_header(
                 ui,
                 icons::HAMMER,
@@ -384,8 +384,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut page = BuildPage::new(PathBuf::from("/nowhere"));
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            assert_eq!(page.ui(ctx), None);
+        let output = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            assert_eq!(page.ui(ui), None);
         });
         assert!(!output.shapes.is_empty());
         assert!(!page.running());

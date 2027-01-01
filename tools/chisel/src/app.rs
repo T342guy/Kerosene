@@ -942,7 +942,8 @@ impl ChiselApp {
 
     // ---- the frame -------------------------------------------------------
 
-    pub fn ui(&mut self, ctx: &Context) {
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         if let Some(job) = &mut self.compile {
             let was_finished = job.finished;
             job.poll();
@@ -953,13 +954,13 @@ impl ChiselApp {
         }
 
         self.shortcuts(ctx);
-        self.menu_bar(ctx);
-        self.toolbar(ctx);
-        self.tool_options(ctx);
-        self.status_bar(ctx);
-        self.tool_strip(ctx);
-        self.inspector(ctx);
-        self.assets_dock(ctx);
+        self.menu_bar(ui);
+        self.toolbar(ui);
+        self.tool_options(ui);
+        self.status_bar(ui);
+        self.tool_strip(ui);
+        self.inspector(ui);
+        self.assets_dock(ui);
         self.compile_window(ctx);
         self.browser_window(ctx);
         self.file_windows(ctx);
@@ -971,7 +972,7 @@ impl ChiselApp {
         self.property_window_ui(ctx);
         self.recovery_window(ctx);
         self.go_to_window(ctx);
-        self.viewports_panel(ctx);
+        self.viewports_panel(ui);
         self.tick_autosave(ctx);
         // Dragged splitters and toggles land here, once a frame, and are
         // written only when they changed.
@@ -991,7 +992,7 @@ impl ChiselApp {
         // shortcuts use. Without this guard, typing `1` into a keyvalue
         // switches tools and typing `[` changes the grid size -- which is
         // exactly the kind of thing that makes an editor feel haunted.
-        let typing = ctx.wants_keyboard_input();
+        let typing = ctx.egui_wants_keyboard_input();
 
         enum Action {
             Undo,
@@ -1553,7 +1554,7 @@ mod tests {
 
         // Drawing the tab points the buffer at both.
         let ctx = Context::default();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| app.ui(ctx));
+        let _ = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| app.ui(ui));
         let edit = app.properties.as_mut().unwrap();
         assert_eq!(edit.targets.len(), 2);
         let light = edit.rows.iter_mut().find(|r| r.key == "_light").unwrap();
@@ -1768,10 +1769,10 @@ mod tests {
         // One context across every frame: the runaway is only visible when the
         // window's stored size carries from one frame to the next.
         let ctx = egui::Context::default();
-        let window = egui::Id::new("Object Properties");
+        let window = super::properties::property_window_id();
         let mut sizes = Vec::new();
         for _ in 0..12 {
-            let _ = ctx.run(a_real_screen(), |ctx| app.ui(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, a_real_screen(), |ui| app.ui(ui));
             if let Some(state) = egui::AreaState::load(&ctx, window) {
                 sizes.push(state.rect().size());
             }
@@ -1801,7 +1802,7 @@ mod tests {
     /// window's height before and after.
     fn drag_the_resize_corner(app: &mut ChiselApp, by: f32) -> (f32, f32) {
         let ctx = egui::Context::default();
-        let window = egui::Id::new("Object Properties");
+        let window = super::properties::property_window_id();
         let height = |ctx: &egui::Context| {
             egui::AreaState::load(ctx, window)
                 .expect("the popup was laid out")
@@ -1812,7 +1813,7 @@ mod tests {
         // Settle first: a window that is still finding its size would make any
         // measurement here meaningless.
         for _ in 0..4 {
-            let _ = ctx.run(a_real_screen(), |ctx| app.ui(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, a_real_screen(), |ui| app.ui(ui));
         }
         let before = height(&ctx);
         let corner = egui::AreaState::load(&ctx, window).unwrap().rect().max - egui::vec2(2.0, 2.0);
@@ -1826,19 +1827,19 @@ mod tests {
 
         let mut grab = a_real_screen();
         grab.events = vec![egui::Event::PointerMoved(corner), press(corner, true)];
-        let _ = ctx.run(grab, |ctx| app.ui(ctx));
+        let _ = kerosene_toolui::run_undrawn(&ctx, grab, |ui| app.ui(ui));
 
         let target = corner + egui::vec2(0.0, by);
         for _ in 0..3 {
             let mut drag = a_real_screen();
             drag.events = vec![egui::Event::PointerMoved(target)];
-            let _ = ctx.run(drag, |ctx| app.ui(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, drag, |ui| app.ui(ui));
         }
 
         let mut release = a_real_screen();
         release.events = vec![press(target, false)];
-        let _ = ctx.run(release, |ctx| app.ui(ctx));
-        let _ = ctx.run(a_real_screen(), |ctx| app.ui(ctx));
+        let _ = kerosene_toolui::run_undrawn(&ctx, release, |ui| app.ui(ui));
+        let _ = kerosene_toolui::run_undrawn(&ctx, a_real_screen(), |ui| app.ui(ui));
 
         (before, height(&ctx))
     }
@@ -1860,7 +1861,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         for _ in 0..4 {
-            let _ = ctx.run(a_real_screen(), |ctx| app.ui(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, a_real_screen(), |ui| app.ui(ui));
         }
 
         let narrowest = app.property_window.as_ref().unwrap().narrowest_value;
@@ -1874,7 +1875,7 @@ mod tests {
         let window = app.property_window.as_mut().unwrap();
         window.edit.rows.retain(|r| r.key == "targetname");
         for _ in 0..4 {
-            let _ = ctx.run(a_real_screen(), |ctx| app.ui(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, a_real_screen(), |ui| app.ui(ui));
         }
         let name_field = app.property_window.as_ref().unwrap().narrowest_value;
         assert!(
@@ -1939,10 +1940,10 @@ mod tests {
         app.open_property_window();
 
         let ctx = egui::Context::default();
-        let window = egui::Id::new("Object Properties");
+        let window = super::properties::property_window_id();
         let mut size = egui::Vec2::ZERO;
         for _ in 0..8 {
-            let _ = ctx.run(a_real_screen(), |ctx| app.ui(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, a_real_screen(), |ui| app.ui(ui));
             if let Some(state) = egui::AreaState::load(&ctx, window) {
                 size = state.rect().size();
             }
@@ -1951,7 +1952,7 @@ mod tests {
         // Not merely "fits on the screen": a popup that fills the display edge
         // to edge hides the map it is describing, which is most of the reason
         // to look at an entity's properties in the first place.
-        let screen = ctx.screen_rect().height();
+        let screen = ctx.content_rect().height();
         assert!(
             size.y < screen * 0.85,
             "60 keys made a {}pt popup on a {screen}pt screen, leaving nothing behind it",
@@ -1975,7 +1976,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut short = egui::Vec2::ZERO;
         for _ in 0..8 {
-            let _ = ctx.run(a_real_screen(), |ctx| small.ui(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, a_real_screen(), |ui| small.ui(ui));
             if let Some(state) = egui::AreaState::load(&ctx, window) {
                 short = state.rect().size();
             }
@@ -2150,7 +2151,7 @@ mod tests {
         app.report.open = true;
         app.show_history = true;
         let ctx = Context::default();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| app.ui(ctx));
+        let _ = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| app.ui(ui));
     }
 
     #[test]
@@ -2498,7 +2499,7 @@ mod tests {
     /// "it compiled" has never been the same thing as "it opens".
     fn draw_a_frame(app: &mut ChiselApp) -> egui::FullOutput {
         let ctx = egui::Context::default();
-        ctx.run(egui::RawInput::default(), |ctx| app.ui(ctx))
+        kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| app.ui(ui))
     }
 
     #[test]
@@ -2630,7 +2631,7 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::COMMAND,
         });
-        let _ = ctx.run(input, |ctx| app.ui(ctx));
+        let _ = kerosene_toolui::run_undrawn(&ctx, input, |ui| app.ui(ui));
 
         assert!(app.prompt.is_some(), "the dialog is still asking");
         assert_eq!(
@@ -2991,7 +2992,7 @@ mod tests {
                 events: vec![event],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| app.shortcuts(ctx));
+            let _ = kerosene_toolui::run_undrawn(&ctx, input, |ui| app.shortcuts(ui.ctx()));
         };
         run(&mut app, egui::Event::Copy);
         run(&mut app, egui::Event::Paste(String::new()));
@@ -3087,9 +3088,10 @@ mod tests {
             time: Some(t),
             ..Default::default()
         };
-        let _ = ctx.run(at(1.7e9), |ctx| app.tick_autosave(ctx));
+        let _ = kerosene_toolui::run_undrawn(&ctx, at(1.7e9), |ui| app.tick_autosave(ui.ctx()));
         assert!(!root.join("maps/untitled.kmap~").exists());
-        let _ = ctx.run(at(1.7e9 + 61.0), |ctx| app.tick_autosave(ctx));
+        let _ =
+            kerosene_toolui::run_undrawn(&ctx, at(1.7e9 + 61.0), |ui| app.tick_autosave(ui.ctx()));
         assert!(root.join("maps/untitled.kmap~").exists());
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Vault: packs and inspects Kerosene .vault content archives."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -24,4 +23,3 @@ kerosene-vfs.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
-env_logger.workspace = true

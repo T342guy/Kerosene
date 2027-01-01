@@ -9,14 +9,14 @@ use kerosene_toolui::theme::{self, colors, icons};
 use kerosene_toolui::widgets::{menu_item, menu_item_enabled};
 
 impl ChiselApp {
-    pub(super) fn menu_bar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("menu")
+    pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("menu")
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_HEADER)
                     .inner_margin(egui::Margin::symmetric(6, 3)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
                     ui.menu_button("File", |ui| self.file_menu(ui));
                     ui.menu_button("Edit", |ui| self.edit_menu(ui));

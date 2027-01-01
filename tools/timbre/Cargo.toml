@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "Timbre: the Kerosene sound compiler and editor."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -31,4 +30,3 @@ egui.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
-env_logger.workspace = true

@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "The Kerosene game UI: layouts, stylesheets, a data store and UI scripts."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

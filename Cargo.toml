@@ -49,11 +49,10 @@ members = [
 [workspace.package]
 version = "1.0.0-a4"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.95"
 license = "GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0"
 authors = ["T342guy"]
 repository = "https://github.com/t342guy/kerosene"
-homepage = "https://github.com/t342guy/kerosene"
 keywords = ["gamedev", "game-engine", "bsp", "level-editor", "3d"]
 categories = ["game-engines", "game-development"]
 
@@ -81,7 +80,9 @@ kerosene-rhi     = { version = "=1.0.0-a4", path = "crates/kerosene-rhi" }
 kerosene-scene   = { version = "=1.0.0-a4", path = "crates/kerosene-scene" }
 kerosene-render  = { version = "=1.0.0-a4", path = "crates/kerosene-render" }
 kerosene-anim    = { version = "=1.0.0-a4", path = "crates/kerosene-anim" }
-kerosene-engine  = { version = "=1.0.0-a4", path = "crates/kerosene-engine" }
+# Named without its default so that a game's `default-features = false` on
+# `kerosene` reaches the engine's audio switch rather than being ignored.
+kerosene-engine  = { version = "=1.0.0-a4", path = "crates/kerosene-engine", default-features = false }
 kerosene-game    = { version = "=1.0.0-a4", path = "crates/kerosene-game" }
 kerosene-script  = { version = "=1.0.0-a4", path = "crates/kerosene-script" }
 kerosene-audio   = { version = "=1.0.0-a4", path = "crates/kerosene-audio", default-features = false }
@@ -106,7 +107,7 @@ vault            = { package = "kerosene-vault", version = "=1.0.0-a4", path = "
 kiln             = { package = "kerosene-kiln", version = "=1.0.0-a4", path = "tools/kiln" }
 loupe            = { package = "kerosene-loupe", version = "=1.0.0-a4", path = "tools/loupe" }
 kerosene-tools   = { version = "=1.0.0-a4", path = "tools/kerosene-tools" }
-box3d-rust       = "0.2"
+box3d-rust       = "0.5"
 
 anyhow      = "1"
 thiserror   = "2"
@@ -115,33 +116,35 @@ log         = "0.4"
 env_logger  = "0.11"
 bytemuck    = { version = "1", features = ["derive"] }
 rayon       = "1"
-glam        = { version = "0.32", features = ["bytemuck"] }
+glam        = { version = "0.33", features = ["bytemuck"] }
 image       = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga"] }
-wgpu        = "25"   # pinned to what egui-wgpu 0.32 links; a second wgpu major
-                     # pulls in a second naga, and the two unify
-                     # codespan-reporting/termcolor in a way that breaks both
+wgpu        = "30"   # what egui-wgpu 0.38 links, not the newest: a second wgpu
+                     # major would be a second renderer in every binary
+naga        = { version = "30", features = ["wgsl-in"] }   # wgpu's own
 winit       = "0.30"
-egui        = "0.32"
-egui-wgpu   = "0.32"
-egui-winit  = { version = "0.32", default-features = false, features = ["links", "wayland", "x11"] }
+# The fonts are not in egui's default features, and a context without them draws
+# a box for every letter. The emoji one is what symbols fall back to.
+egui        = { version = "0.38", features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui-wgpu   = "0.38"
+egui-winit  = { version = "0.38", default-features = false, features = ["links", "wayland", "x11"] }
 # Icon font for the tools. MIT OR Apache-2.0, and the only thing in the tree
 # that looks like a UI asset; kept behind kerosene-toolui so every tool draws the
 # same glyphs.
-egui-phosphor = "0.10"
+egui-phosphor = "0.15"
 # Decodes the window icon. Already in the tree under `image`; the engine
 # links this one crate rather than all of `image` for one picture.
 png         = "0.18"
-pollster    = "0.4"
+pollster    = "1"
 # Scripting. Pure Rust, no C toolchain, and small enough to embed without the
 # engine becoming a host for someone else's runtime.
 rhai        = "1"
 # The game UI (kerosene-ui). Flexbox layout and an XML reader, both pure Rust
-# and MIT/Apache; the font rasteriser and the fallback font are the ones egui
-# already brings into the tree.
-taffy       = { version = "0.9", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }
+# and MIT/Apache. The fallback font is the one egui already brings into the
+# tree.
+taffy       = { version = "0.17", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }
 roxmltree   = "0.21"
 ab_glyph    = "0.2"
-epaint_default_fonts = "0.32"
+epaint_default_fonts = "0.38"
 # Save games. MIT OR Apache-2.0, and already in the tree underneath other
 # crates; a `.ksav` is JSON so a player, a modder or a bug report can
 # read one without a tool.
@@ -153,8 +156,8 @@ serde_json  = "1"
 # a decision, made in the two facade crates and nowhere else. One thread, so
 # entity I/O runs in the same order on every machine; no Bevy-wide registry
 # built by the linker.
-bevy_ecs     = { version = "=0.19.1", default-features = false, features = ["std", "bevy_reflect"] }
-bevy_reflect = { version = "=0.19.1", default-features = false, features = ["std", "glam"] }
+bevy_ecs     = { version = "=0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
+bevy_reflect = { version = "=0.20.1", default-features = false, features = ["std", "glam"] }
 # Steamworks, for `kerosene-platform`'s optional `steam` feature and nothing
 # else. The crate is MIT OR Apache-2.0; what it binds, Valve's SDK, is not
 # free software, which is why no default build enables it and the tree

@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "The compiled-map format of the Kerosene game engine: BSP tree, visibility, lighting and acoustics."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

@@ -90,7 +90,8 @@ fn every_tab_draws_a_frame_without_a_content_tree() {
     for tab in Tab::ALL {
         toolset.tab = tab;
         toolset.output.open = true;
-        let output = ctx.run(egui::RawInput::default(), |ctx| toolset.ui(ctx));
+        let output =
+            kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| toolset.ui(ui));
         assert!(!output.shapes.is_empty(), "{tab:?}");
         assert!(!toolset.window_title().is_empty());
     }
@@ -110,7 +111,8 @@ fn every_tab_draws_over_the_shipped_content() {
     kerosene_toolui::theme::install(&ctx);
     for tab in Tab::ALL {
         toolset.tab = tab;
-        let output = ctx.run(egui::RawInput::default(), |ctx| toolset.ui(ctx));
+        let output =
+            kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| toolset.ui(ui));
         assert!(!output.shapes.is_empty(), "{tab:?}");
     }
 }
@@ -139,16 +141,16 @@ fn every_tab_has_its_own_name_glyph_and_key() {
 fn ctrl_and_a_digit_switch_tabs() {
     let (mut toolset, root) = toolset_in("keys");
     let ctx = egui::Context::default();
-    let _ = ctx.run(key(egui::Key::Num6, egui::Modifiers::CTRL), |ctx| {
-        toolset.ui(ctx)
+    let _ = kerosene_toolui::run_undrawn(&ctx, key(egui::Key::Num6, egui::Modifiers::CTRL), |ui| {
+        toolset.ui(ui)
     });
     assert_eq!(toolset.tab, Tab::Build);
-    let _ = ctx.run(key(egui::Key::Num4, egui::Modifiers::CTRL), |ctx| {
-        toolset.ui(ctx)
+    let _ = kerosene_toolui::run_undrawn(&ctx, key(egui::Key::Num4, egui::Modifiers::CTRL), |ui| {
+        toolset.ui(ui)
     });
     assert_eq!(toolset.tab, Tab::Models);
-    let _ = ctx.run(key(egui::Key::Num2, egui::Modifiers::CTRL), |ctx| {
-        toolset.ui(ctx)
+    let _ = kerosene_toolui::run_undrawn(&ctx, key(egui::Key::Num2, egui::Modifiers::CTRL), |ui| {
+        toolset.ui(ui)
     });
     assert_eq!(toolset.tab, Tab::Assets);
     let _ = std::fs::remove_dir_all(&root);
@@ -159,15 +161,16 @@ fn ctrl_p_opens_the_palette_and_a_command_runs() {
     let (mut toolset, root) = toolset_in("palette");
     let ctx = egui::Context::default();
     kerosene_toolui::theme::install(&ctx);
-    let _ = ctx.run(key(egui::Key::P, egui::Modifiers::CTRL), |ctx| {
-        toolset.ui(ctx)
+    let _ = kerosene_toolui::run_undrawn(&ctx, key(egui::Key::P, egui::Modifiers::CTRL), |ui| {
+        toolset.ui(ui)
     });
     assert!(toolset.palette.is_open());
 
     toolset.palette.set_query("go to archive");
-    let _ = ctx.run(key(egui::Key::Enter, egui::Modifiers::NONE), |ctx| {
-        toolset.ui(ctx)
-    });
+    let _ =
+        kerosene_toolui::run_undrawn(&ctx, key(egui::Key::Enter, egui::Modifiers::NONE), |ui| {
+            toolset.ui(ui)
+        });
     assert!(!toolset.palette.is_open());
     assert_eq!(toolset.tab, Tab::Archive);
     let _ = std::fs::remove_dir_all(&root);
@@ -247,7 +250,7 @@ fn an_unsaved_map_holds_a_switch_until_it_is_answered() {
     );
     let ctx = egui::Context::default();
     kerosene_toolui::theme::install(&ctx);
-    let output = ctx.run(egui::RawInput::default(), |ctx| toolset.ui(ctx));
+    let output = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| toolset.ui(ui));
     assert!(!output.shapes.is_empty(), "the question is drawn");
     let _ = std::fs::remove_dir_all(&first);
     let _ = std::fs::remove_dir_all(&second);
@@ -261,7 +264,7 @@ fn the_start_page_can_be_shown_and_left() {
     assert_eq!(toolset.window_title(), "Kerosene");
     let ctx = egui::Context::default();
     kerosene_toolui::theme::install(&ctx);
-    let output = ctx.run(egui::RawInput::default(), |ctx| toolset.ui(ctx));
+    let output = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| toolset.ui(ui));
     assert!(!output.shapes.is_empty());
     toolset.act(Action::Goto(Tab::Build));
     assert!(!toolset.showing_start);

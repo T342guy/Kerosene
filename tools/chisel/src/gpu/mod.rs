@@ -254,18 +254,18 @@ impl EditorRenderer {
 
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("chisel-scene"),
-            bind_group_layouts: &[&camera_layout, &texture_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&camera_layout), Some(&texture_layout)],
+            immediate_size: 0,
         });
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("chisel-lines"),
-            bind_group_layouts: &[&camera_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&camera_layout)],
+            immediate_size: 0,
         });
         let blit_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("chisel-blit"),
-            bind_group_layouts: &[&blit_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&blit_layout)],
+            immediate_size: 0,
         });
 
         let face_attributes = wgpu::vertex_attr_array![
@@ -286,11 +286,11 @@ impl EditorRenderer {
                     module: &shader,
                     entry_point: Some("vs_face"),
                     compilation_options: Default::default(),
-                    buffers: &[wgpu::VertexBufferLayout {
+                    buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<Vertex>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &face_attributes,
-                    }],
+                    })],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
@@ -310,8 +310,8 @@ impl EditorRenderer {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: !translucent,
-                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    depth_write_enabled: Some(!translucent),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     // Pushed back a little, so the edge lines drawn exactly
                     // on a face win against it.
@@ -322,7 +322,7 @@ impl EditorRenderer {
                     },
                 }),
                 multisample,
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         };
@@ -341,11 +341,11 @@ impl EditorRenderer {
                     module: &shader,
                     entry_point: Some("vs_line"),
                     compilation_options: Default::default(),
-                    buffers: &[wgpu::VertexBufferLayout {
+                    buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<LineVertex>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &line_attributes,
-                    }],
+                    })],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
@@ -363,19 +363,19 @@ impl EditorRenderer {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: false,
-                    depth_compare: if xray {
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(if xray {
                         // Only where something is in front: what is in
                         // plain sight is drawn by the ordinary pass.
                         wgpu::CompareFunction::Greater
                     } else {
                         wgpu::CompareFunction::LessEqual
-                    },
+                    }),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
                 multisample,
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         };
@@ -404,7 +404,7 @@ impl EditorRenderer {
             primitive: Default::default(),
             depth_stencil: None,
             multisample: Default::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -414,7 +414,7 @@ impl EditorRenderer {
             address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let blit_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -625,6 +625,7 @@ impl EditorRenderer {
             label: Some("chisel-pane"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &pane.color,
+                depth_slice: None,
                 resolve_target: Some(&pane.resolve_view),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -646,6 +647,7 @@ impl EditorRenderer {
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         let Some(scene) = &self.scene else { return };
         pass.set_bind_group(0, &pane.camera_group, &[]);
@@ -751,8 +753,8 @@ pub fn render_offscreen(
     queue.submit([encoder.finish()]);
     let slice = readback.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("readback maps"));
-    let _ = device.poll(wgpu::PollType::Wait);
-    let bytes = slice.get_mapped_range();
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let bytes = slice.get_mapped_range().expect("the readback is mapped");
     let mut out = Vec::with_capacity((size[0] * size[1]) as usize);
     for y in 0..size[1] {
         let start = (y * row) as usize;

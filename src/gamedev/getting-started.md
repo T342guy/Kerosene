@@ -8,7 +8,7 @@ code compiled there.
 
 ## What you need
 
-- **Rust 1.94 or later**, from [rustup](https://rustup.rs).
+- **Rust 1.95 or later**, from [rustup](https://rustup.rs).
 - **On Linux**, the ALSA headers for sound: `libasound2-dev` on Debian and
   Ubuntu, `alsa-lib-devel` on Fedora. Without them, a game still builds with
   `--no-default-features`, just silently.

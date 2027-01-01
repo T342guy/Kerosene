@@ -5,6 +5,14 @@ use super::*;
 use kerosene_toolui::theme::{self, colors, icons};
 use kerosene_toolui::widgets;
 
+/// How many swatches fit side by side: each is its picture with a button's
+/// padding around it, and there is a gap between two.
+fn swatches_per_row(available: f32, cell: f32, spacing: &egui::Spacing) -> usize {
+    let gap = spacing.item_spacing.x;
+    let swatch = cell + 2.0 * spacing.button_padding.x;
+    ((available + gap) / (swatch + gap)).floor().max(1.0) as usize
+}
+
 impl ChiselApp {
     /// The asset browser: a window with room to look in.
     ///
@@ -33,7 +41,7 @@ impl ChiselApp {
             .default_height(520.0)
             .resizable(true)
             .show(ctx, |ui| {
-                picked = self.browse_grid(ui, ctx, &browsing, &all);
+                picked = self.browse_grid(ui, &browsing, &all);
             });
 
         if let Some(item) = picked {
@@ -50,28 +58,28 @@ impl ChiselApp {
     pub(super) fn browse_grid(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &Context,
         browsing: &Browsing,
         all: &[String],
     ) -> Option<String> {
         let mut picked = None;
         ui.horizontal(|ui| {
             ui.label(theme::icon(icons::MAGNIFYING_GLASS).color(colors::TEXT_MUTED));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.browse_filter)
-                    .desired_width(ui.available_width() - 150.0)
-                    .hint_text("any words, any order"),
-            );
-            if !self.browse_filter.is_empty()
-                && widgets::icon_button(ui, icons::X, "clear the search").clicked()
-            {
-                self.browse_filter.clear();
-            }
-            ui.add(
-                egui::Slider::new(&mut self.browse_size, 48.0..=160.0)
-                    .show_value(false)
-                    .text(RichText::new("size").size(11.0)),
-            );
+            // From the right, so the search box takes what the rest leaves.
+            // Told a width of its own it pushed the row past the panel's edge.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(theme::caption("size"));
+                ui.add(egui::Slider::new(&mut self.browse_size, 48.0..=160.0).show_value(false));
+                if !self.browse_filter.is_empty()
+                    && widgets::icon_button(ui, icons::X, "clear the search").clicked()
+                {
+                    self.browse_filter.clear();
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.browse_filter)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("any words, any order"),
+                );
+            });
         });
         ui.add_space(4.0);
 
@@ -103,13 +111,11 @@ impl ChiselApp {
 
                     // Wrapped by hand rather than with a Grid, so a
                     // resized panel reflows instead of clipping.
-                    let per_row = ((ui.available_width() + 8.0) / (cell + 12.0))
-                        .floor()
-                        .max(1.0) as usize;
+                    let per_row = swatches_per_row(ui.available_width(), cell, ui.spacing());
                     for chunk in folder.items.chunks(per_row) {
                         ui.horizontal(|ui| {
                             for item in chunk {
-                                if self.browse_cell(ui, ctx, browsing, item, cell) {
+                                if self.browse_cell(ui, browsing, item, cell) {
                                     picked = Some(item.clone());
                                 }
                             }
@@ -123,20 +129,20 @@ impl ChiselApp {
 
     /// The asset browser, docked along the bottom: materials to paint with,
     /// models to place.
-    pub(super) fn assets_dock(&mut self, ctx: &Context) {
+    pub(super) fn assets_dock(&mut self, ui: &mut egui::Ui) {
         if !self.show_assets {
             return;
         }
-        egui::TopBottomPanel::bottom("assets")
+        egui::Panel::bottom("assets")
             .resizable(true)
-            .default_height(230.0)
-            .height_range(120.0..=640.0)
+            .default_size(230.0)
+            .size_range(120.0..=640.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(8, 6)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let mut tab = self.assets_tab as usize;
                     widgets::tab_bar(
@@ -177,7 +183,7 @@ impl ChiselApp {
                     });
                 });
                 match self.assets_tab {
-                    AssetsTab::Materials => self.materials_tab(ui, ctx),
+                    AssetsTab::Materials => self.materials_tab(ui),
                     AssetsTab::Models => {
                         let all = self.models.clone();
                         let browsing = Browsing::Model {
@@ -190,7 +196,7 @@ impl ChiselApp {
                                 .map(|(_, v)| v.clone())
                                 .unwrap_or_default(),
                         };
-                        if let Some(item) = self.browse_grid(ui, ctx, &browsing, &all) {
+                        if let Some(item) = self.browse_grid(ui, &browsing, &all) {
                             self.apply_browsed(&browsing, &item);
                         }
                     }
@@ -200,7 +206,7 @@ impl ChiselApp {
 
     /// The inspector's Materials tab: the browser, docked, applying to the
     /// selection on a click.
-    pub(super) fn materials_tab(&mut self, ui: &mut egui::Ui, ctx: &Context) {
+    pub(super) fn materials_tab(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(theme::caption("current"));
             ui.label(theme::mono(&self.document.current_material).color(colors::ACCENT))
@@ -215,7 +221,7 @@ impl ChiselApp {
         });
         ui.add_space(2.0);
         let all = self.materials.clone();
-        if let Some(item) = self.browse_grid(ui, ctx, &Browsing::Material, &all) {
+        if let Some(item) = self.browse_grid(ui, &Browsing::Material, &all) {
             self.apply_browsed(&Browsing::Material, &item);
         }
     }
@@ -233,7 +239,6 @@ impl ChiselApp {
     pub(super) fn browse_cell(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &Context,
         browsing: &Browsing,
         item: &str,
         cell: f32,
@@ -247,14 +252,14 @@ impl ChiselApp {
         ui.vertical(|ui| {
             ui.set_width(cell);
             let handle = match browsing {
-                Browsing::Material => self.thumbnail(ctx, item),
-                Browsing::Model { .. } => self.model_thumbnail(ctx, item),
+                Browsing::Material => self.thumbnail(ui.ctx(), item),
+                Browsing::Model { .. } => self.model_thumbnail(ui.ctx(), item),
             };
             let image = egui::Image::new(&handle)
                 .fit_to_exact_size(egui::vec2(cell, cell))
                 .corner_radius(3.0);
             let response = ui
-                .add(egui::ImageButton::new(image).selected(item == current))
+                .add(egui::Button::image(image).selected(item == current))
                 .on_hover_text(self.browse_hover(browsing, item));
             clicked = response.clicked();
 
@@ -348,15 +353,14 @@ impl ChiselApp {
             // still something to click and still says its name.
             None => crate::raster::Image::new(SIZE, SIZE, crate::preview::BACKGROUND),
         };
-        let colour = egui::ColorImage {
-            size: [image.width, image.height],
-            pixels: image
+        let colour = egui::ColorImage::new(
+            [image.width, image.height],
+            image
                 .pixels
                 .iter()
                 .map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
                 .collect(),
-            source_size: egui::vec2(image.width as f32, image.height as f32),
-        };
+        );
         let handle = ctx.load_texture(format!("mdl-{name}"), colour, egui::TextureOptions::LINEAR);
         self.model_previews.insert(name.to_string(), handle.clone());
         handle
@@ -383,25 +387,20 @@ impl ChiselApp {
         let image = match self.textures.get(&self.vfs, material) {
             Some(texture) => {
                 let level = texture.level_for_size(THUMBNAIL);
-                egui::ColorImage {
-                    size: [level.width as usize, level.height as usize],
-                    pixels: level
+                egui::ColorImage::new(
+                    [level.width as usize, level.height as usize],
+                    level
                         .pixels
                         .iter()
                         .map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
                         .collect(),
-                    source_size: egui::vec2(level.width as f32, level.height as f32),
-                }
+                )
             }
             None => {
                 // A flat swatch of the fallback colour, so a material with no
                 // texture behind it is still a distinct thing to click.
                 let [r, g, b] = TextureCache::fallback_colour(material);
-                egui::ColorImage {
-                    size: [2, 2],
-                    pixels: vec![egui::Color32::from_rgb(r, g, b); 4],
-                    source_size: egui::vec2(2.0, 2.0),
-                }
+                egui::ColorImage::filled([2, 2], egui::Color32::from_rgb(r, g, b))
             }
         };
 
@@ -412,5 +411,35 @@ impl ChiselApp {
         );
         self.thumbnails.insert(material.to_string(), handle.clone());
         handle
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_row_of_swatches_is_no_wider_than_the_panel() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let _ = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            for available in [260.0, 733.0, 1204.0] {
+                for cell in [48.0, 96.0, 160.0] {
+                    let count = swatches_per_row(available, cell, ui.spacing());
+                    let image =
+                        egui::Image::new((egui::TextureId::default(), egui::vec2(cell, cell)));
+                    let row = ui.horizontal(|ui| {
+                        for _ in 0..count {
+                            ui.add(egui::Button::image(image.clone()));
+                        }
+                    });
+                    let wide = row.response.rect.width();
+                    assert!(
+                        wide <= available,
+                        "{count} swatches of {cell} came to {wide}, over {available}"
+                    );
+                }
+            }
+        });
     }
 }

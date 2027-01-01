@@ -171,7 +171,7 @@ do-nothing default, and `()` implements it (what `Engine::new` uses).
 | `entity_request(&mut Engine, &HostRequest) -> bool` | unclaimed entity request | custom host verbs |
 | `console_request(&mut Engine, kind, payload) -> bool` | unclaimed console request | custom console verbs |
 | `wants_ui() -> bool` | every frame | opt into the UI layer |
-| `ui(&mut Engine, &egui::Context)` | when wanted / mouse free | HUD, menus |
+| `ui(&mut Engine, &mut egui::Ui)` | when wanted / mouse free | HUD, menus |
 
 The re-entrancy rule is implemented in `Engine::with_game_mut`:
 

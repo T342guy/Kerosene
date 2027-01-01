@@ -89,13 +89,13 @@ pub struct HomePage {
 impl HomePage {
     pub fn ui(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         project: &ProjectInfo,
         index: &Index,
         jobs: &Jobs<'_>,
     ) -> Option<Action> {
         let mut action = None;
-        widgets::page(ctx, 980.0, |ui| {
+        widgets::page(ui, 980.0, |ui| {
             let subtitle = match &project.file {
                 Some(file) => file.display().to_string(),
                 None => "No project file -- the content tree was inferred".to_string(),
@@ -546,8 +546,8 @@ mod tests {
                 archive: None,
                 play: None,
             };
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                assert_eq!(page.ui(ctx, &project, &index, &jobs), None);
+            let output = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+                assert_eq!(page.ui(ui, &project, &index, &jobs), None);
             });
             assert!(!output.shapes.is_empty());
         }

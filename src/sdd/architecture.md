@@ -69,9 +69,9 @@ therefore depends on one crate and one version.
 |---|---|---|
 | ECS | `bevy_ecs` (exact pin) | `kerosene-ecs` |
 | Reflection | `bevy_reflect` (exact pin) | `kerosene-reflect` |
-| GPU | `wgpu` 25 | `kerosene-rhi` |
+| GPU | `wgpu` 30 | `kerosene-rhi` |
 | Windowing | `winit` 0.30 | `kerosene-engine::host` |
-| Tool and in-game debug UI | `egui` 0.32 | `kerosene-toolui`, `host` |
+| Tool and in-game debug UI | `egui` 0.38 | `kerosene-toolui`, `host` |
 | Physics (rigid) | `box3d-rust` | `kerosene-physics::rigid` |
 | Scripting | `rhai` | `kerosene-script` |
 | Game UI layout | `taffy` | `kerosene-ui` |

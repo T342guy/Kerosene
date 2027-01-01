@@ -5,6 +5,11 @@
 use super::*;
 use kerosene_toolui::theme;
 
+/// What egui files the popup's size and place under.
+pub(super) fn property_window_id() -> egui::Id {
+    egui::Id::unique("object-properties")
+}
+
 impl ChiselApp {
     pub(super) fn commit_properties(&mut self) {
         if let Some(edit) = self.properties.as_mut() {
@@ -143,6 +148,7 @@ impl ChiselApp {
         let mut open = true;
         let mut commit = false;
         egui::Window::new("Object Properties")
+            .id(property_window_id())
             .open(&mut open)
             .resizable(true)
             .default_width(520.0)
@@ -188,10 +194,10 @@ impl ChiselApp {
                 // fill, which is also what makes the resize handle work: the
                 // body follows the window instead of the window following the
                 // body.
-                egui::TopBottomPanel::bottom("object-properties-footer").show_inside(ui, |ui| {
+                egui::Panel::bottom("object-properties-footer").show(ui, |ui| {
                     commit |= self.property_window_footer(ui);
                 });
-                egui::CentralPanel::default().show_inside(ui, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     commit |= self.property_window_body(ui, &classname);
                 });
             });

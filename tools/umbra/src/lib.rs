@@ -103,8 +103,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
 
     let mut builder = VisBuilder::new(graph.clusters);
-    for from in 0..graph.clusters {
-        for to in result.cluster_vis[from].iter_set() {
+    for (from, visible) in result.cluster_vis.iter().enumerate() {
+        for to in visible.iter_set() {
             builder.set_visible(from, to);
         }
     }

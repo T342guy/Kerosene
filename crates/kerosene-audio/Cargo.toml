@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "The Kerosene game engine's mixer: spatial sound, reverb and compiled audio."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

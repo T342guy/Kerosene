@@ -9,7 +9,6 @@ authors.workspace = true
 publish = false
 description = "What the Kerosene game engine's renderer is asked to draw."
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

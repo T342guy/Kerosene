@@ -8,23 +8,23 @@ use kerosene_toolui::widgets;
 impl ChiselApp {
     /// The dock on the right: the outliner above, the selection's
     /// properties below, split where it was last dragged.
-    pub(super) fn inspector(&mut self, ctx: &Context) {
-        egui::SidePanel::right("inspector")
+    pub(super) fn inspector(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::right("inspector")
             .resizable(true)
-            .default_width(340.0)
-            .width_range(260.0..=640.0)
+            .default_size(340.0)
+            .size_range(260.0..=640.0)
             .frame(egui::Frame::new().fill(colors::BG_PANEL))
-            .show(ctx, |ui| {
-                egui::TopBottomPanel::top("outliner")
+            .show(ui, |ui| {
+                egui::Panel::top("outliner")
                     .resizable(true)
-                    .default_height(250.0)
-                    .height_range(90.0..=ui.available_height() * 0.8)
+                    .default_size(250.0)
+                    .size_range(90.0..=ui.available_height() * 0.8)
                     .frame(
                         egui::Frame::new()
                             .fill(colors::BG_PANEL)
                             .inner_margin(egui::Margin::symmetric(8, 6)),
                     )
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         let mut tab = self.outliner_tab as usize;
                         widgets::tab_bar(
                             ui,
@@ -50,7 +50,7 @@ impl ChiselApp {
                             .fill(colors::BG_PANEL)
                             .inner_margin(egui::Margin::symmetric(8, 6)),
                     )
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
                                 theme::icon(icons::SLIDERS_HORIZONTAL).color(colors::TEXT_MUTED),

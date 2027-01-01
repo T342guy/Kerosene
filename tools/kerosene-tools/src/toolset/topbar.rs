@@ -23,16 +23,16 @@ const HEIGHT: f32 = 44.0;
 const VERDICT: Duration = Duration::from_secs(20);
 
 impl Toolset {
-    pub(super) fn topbar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        egui::TopBottomPanel::top("kerosene-topbar")
-            .exact_height(HEIGHT)
+    pub(super) fn topbar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::top("kerosene-topbar")
+            .exact_size(HEIGHT)
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(14, 0)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let rect = ui.max_rect();
                 ui.painter().hline(
                     ui.clip_rect().x_range(),
@@ -135,7 +135,7 @@ impl Toolset {
 
 /// The box in the middle that opens the palette.
 fn search_box(ui: &mut Ui, rect: Rect) -> egui::Response {
-    let response = ui.interact(rect, ui.id().with("topbar-search"), Sense::click());
+    let response = ui.interact(rect, ui.scope_id().with("topbar-search"), Sense::click());
     let painter = ui.painter();
     let radius = egui::CornerRadius::same(theme::RADIUS + 1);
     painter.rect_filled(

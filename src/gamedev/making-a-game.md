@@ -136,7 +136,7 @@ never disagree. Its version follows SemVer on exactly that API; see
 [Versioning](../docs/versioning.md) for what is covered, and what, under
 `kerosene::internals`, is not.
 
-You need Rust 1.94 or later (the workspace is edition 2024). On Linux the
+You need Rust 1.95 or later (the workspace is edition 2024). On Linux the
 default `audio` feature wants the ALSA headers (`libasound2-dev`);
 `--no-default-features` builds without a sound device.
 
@@ -261,8 +261,8 @@ impl Game for MyGame {
         true
     }
 
-    fn ui(&mut self, _: &mut Engine, ctx: &egui::Context) {
-        egui::Area::new("hud".into()).show(ctx, |ui| {
+    fn ui(&mut self, _: &mut Engine, ui: &mut egui::Ui) {
+        egui::Area::new("hud".into()).show(ui.ctx(), |ui| {
             ui.label(format!("inventory: {}", self.inventory.join(", ")));
         });
     }

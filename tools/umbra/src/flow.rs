@@ -357,11 +357,11 @@ fn clip_to_separators(
             // Which side is the source on? The two points forming the edge lie
             // on the plane by construction, so look at the others.
             let mut flip_test = None;
-            for k in 0..sn {
+            for (k, &point) in source.points.iter().enumerate() {
                 if k == i || k == l {
                     continue;
                 }
-                let d = plane.distance_to(source.points[k]);
+                let d = plane.distance_to(point);
                 if d < -ON_EPSILON {
                     flip_test = Some(false);
                     break;
@@ -383,11 +383,11 @@ fn clip_to_separators(
             // For this to separate, all of `pass` must be in front.
             let mut any_front = false;
             let mut blocked = false;
-            for k in 0..pass.points.len() {
+            for (k, &point) in pass.points.iter().enumerate() {
                 if k == j {
                     continue;
                 }
-                let d = plane.distance_to(pass.points[k]);
+                let d = plane.distance_to(point);
                 if d < -ON_EPSILON {
                     blocked = true;
                     break;
@@ -485,9 +485,10 @@ mod tests {
     fn every_cluster_sees_itself_even_with_no_portals() {
         let g = PortalGraph::parse("VPRT1\n4\n0\n").unwrap();
         let r = compute(&g, false);
-        for c in 0..4 {
-            assert_eq!(r.cluster_vis[c].count(), 1);
-            assert!(r.cluster_vis[c].test(c));
+        assert_eq!(r.cluster_vis.len(), 4);
+        for (c, sees) in r.cluster_vis.iter().enumerate() {
+            assert_eq!(sees.count(), 1);
+            assert!(sees.test(c));
         }
     }
 

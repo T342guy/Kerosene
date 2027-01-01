@@ -173,23 +173,23 @@ impl OutputPanel {
     }
 
     /// Draw the panel across the bottom of the window, when it is open.
-    pub fn ui(&mut self, ctx: &egui::Context, sources: &[Source<'_>]) -> OutputAction {
+    pub fn ui(&mut self, ui: &mut egui::Ui, sources: &[Source<'_>]) -> OutputAction {
         let mut action = OutputAction::default();
         if !self.open || sources.is_empty() {
             return action;
         }
         self.selected = self.selected.min(sources.len() - 1);
 
-        let response = egui::TopBottomPanel::bottom("kerosene-output")
+        let response = egui::Panel::bottom("kerosene-output")
             .resizable(true)
-            .default_height(self.height)
-            .min_height(90.0)
+            .default_size(self.height)
+            .min_size(90.0)
             .frame(
                 egui::Frame::new()
                     .fill(colors::BG_APP)
                     .stroke(egui::Stroke::new(1.0_f32, colors::BORDER)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 self.header(ui, sources, &mut action);
                 let source = &sources[self.selected];
                 egui::Frame::new()
@@ -286,7 +286,7 @@ impl OutputPanel {
             return;
         }
         let font = egui::TextStyle::Monospace.resolve(ui.style());
-        let row_height = ui.fonts(|f| f.row_height(&font)) + 1.0;
+        let row_height = ui.fonts_mut(|f| f.row_height(&font)) + 1.0;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true)
@@ -384,10 +384,10 @@ mod tests {
             },
             build_log(),
         ];
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            let action = panel.ui(ctx, &sources);
+        let output = crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            let action = panel.ui(ui, &sources);
             assert_eq!(action.clear, None);
-            egui::CentralPanel::default().show(ctx, |_| {});
+            egui::CentralPanel::default().show(ui, |_| {});
         });
         assert!(!output.shapes.is_empty());
         assert_eq!(panel.selected, 1);
@@ -398,8 +398,8 @@ mod tests {
     fn a_closed_panel_draws_nothing_and_asks_nothing() {
         let ctx = egui::Context::default();
         let mut panel = OutputPanel::default();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            let action = panel.ui(ctx, &[]);
+        let _ = crate::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+            let action = panel.ui(ui, &[]);
             assert_eq!(action, OutputAction::default());
         });
     }

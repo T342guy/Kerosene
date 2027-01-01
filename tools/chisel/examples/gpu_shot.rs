@@ -10,7 +10,6 @@
 //! rasteriser's equivalent.
 use anyhow::{Context, Result};
 use kerosene_math::{Angles, Vec3};
-use kerosene_rhi::wgpu;
 
 fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,10 +53,8 @@ fn main() -> Result<()> {
     }
     let scene = app.shared_scene();
 
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .context("no GPU adapter")?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+    let (device, queue) =
+        pollster::block_on(kerosene_rhi::gpu::offscreen()).context("no GPU adapter")?;
 
     let (w, h) = (960u32, 600u32);
     let background = chisel::gpu::scene::linear(chisel::draw::colors::BACKGROUND);

@@ -132,19 +132,12 @@ fn gpu() -> Finding {
     // what someone running `doctor` came to read.
     let level = log::max_level();
     log::set_max_level(log::LevelFilter::Error);
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }));
-    drop(instance);
+    let adapter = pollster::block_on(kerosene_rhi::gpu::offscreen_adapter(
+        wgpu::InstanceFlags::empty(),
+    ));
     log::set_max_level(level);
     match adapter {
-        Ok(adapter) => {
+        Some(adapter) => {
             let info = adapter.get_info();
             let found = format!("{} ({:?})", info.name, info.backend);
             match info.device_type {
@@ -154,7 +147,7 @@ fn gpu() -> Finding {
                 _ => Finding::Ok(found),
             }
         }
-        Err(_) => Finding::Problem(
+        None => Finding::Problem(
             "no GPU adapter. The editor and a windowed game need Vulkan, Metal or \
              DirectX 12; headless runs (`--headless`) do not"
                 .into(),
@@ -197,12 +190,12 @@ mod tests {
     #[test]
     fn rustc_versions_are_compared_as_numbers() {
         assert_eq!(
-            new_enough("rustc 1.98.1 (abc 2026-05-01)", "1.94"),
+            new_enough("rustc 1.101.0 (abc 2026-05-01)", "1.95"),
             Some(true)
         );
-        assert_eq!(new_enough("rustc 1.94.0", "1.94"), Some(true));
-        assert_eq!(new_enough("rustc 1.9.0", "1.94"), Some(false));
-        assert_eq!(new_enough("rustc 1.100.0-nightly", "1.94"), Some(true));
-        assert_eq!(new_enough("garbage", "1.94"), None);
+        assert_eq!(new_enough("rustc 1.95.0", "1.95"), Some(true));
+        assert_eq!(new_enough("rustc 1.9.0", "1.95"), Some(false));
+        assert_eq!(new_enough("rustc 1.102.0-nightly", "1.95"), Some(true));
+        assert_eq!(new_enough("garbage", "1.95"), None);
     }
 }
