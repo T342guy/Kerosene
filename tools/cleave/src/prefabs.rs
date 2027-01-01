@@ -200,7 +200,10 @@ fn put(
         mesh
     };
     let level = prefab.entities.iter().filter(|e| is_world(e));
-    for mut mesh in std::iter::once(&prefab.world).chain(level).flat_map(shapes) {
+    for mut mesh in std::iter::once(&prefab.world)
+        .chain(level)
+        .flat_map(|e| e.meshes.iter().cloned())
+    {
         mesh.place(&pose);
         let section = mesh.get("section").map(|own| scoped_name(&name, own));
         if let Some(section) = section.or_else(|| streamed.then(|| name.clone())) {
@@ -211,10 +214,9 @@ fn put(
     }
 
     for e in prefab.entities.iter().filter(|e| !is_world(e)) {
-        let meshes = shapes(e).collect::<Vec<_>>();
+        let meshes = e.meshes.clone();
         let mut e = Entity {
             id: map.next_id(),
-            solids: Vec::new(),
             meshes: Vec::new(),
             editor: EditorData::default(),
             ..e.clone()
@@ -283,12 +285,6 @@ fn stand(e: &mut Entity, pose: &Pose, meshes: Vec<Mesh>, mut adopt: impl FnMut(M
         mesh.translate(by);
         e.meshes.push(adopt(mesh));
     }
-}
-
-/// An entity's shapes, all as meshes.
-fn shapes(e: &Entity) -> impl Iterator<Item = Mesh> + '_ {
-    let solids = e.solids.iter().map(Mesh::from_solid);
-    solids.chain(e.meshes.iter().cloned())
 }
 
 /// A name for an instance that was given none: its scene's, and a number.

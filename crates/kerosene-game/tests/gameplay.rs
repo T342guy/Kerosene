@@ -399,14 +399,14 @@ entity { "classname" "info_player_start" "origin" "0 0 16" }
 }
 
 #[test]
-fn a_brush_entity_can_be_switched_off() {
-    let mut w = world_from(r#"entity { "classname" "brush" "targetname" "wall" "model" "*3" }"#);
+fn a_wall_can_be_switched_off() {
+    let mut w = world_from(r#"entity { "classname" "wall" "targetname" "wall" "model" "*3" }"#);
     let wall = named(&w, "wall");
-    assert!(kerosene_game::doors::brush_enabled(&w, wall));
+    assert!(kerosene_game::doors::wall_enabled(&w, wall));
     w.accept_input(wall, &InputEvent::new("Disable"));
-    assert!(!kerosene_game::doors::brush_enabled(&w, wall));
+    assert!(!kerosene_game::doors::wall_enabled(&w, wall));
     w.accept_input(wall, &InputEvent::new("Toggle"));
-    assert!(kerosene_game::doors::brush_enabled(&w, wall));
+    assert!(kerosene_game::doors::wall_enabled(&w, wall));
 }
 
 #[test]
@@ -788,7 +788,7 @@ fn using_a_locked_door_reports_it_rather_than_opening() {
     assert_eq!(field(&w, gate, "progress"), 0.0);
 }
 
-// ---- rotating brushes ----------------------------------------------------
+// ---- rotating meshes ----------------------------------------------------
 
 const FAN_MAP: &str = r#"
 entity
@@ -817,7 +817,7 @@ fn yaw(w: &EntityWorld, id: EntityId) -> f32 {
 }
 
 #[test]
-fn a_rotating_brush_flagged_on_starts_turning_by_itself() {
+fn a_rotating_mesh_flagged_on_starts_turning_by_itself() {
     let mut w = world_from(FAN_MAP);
     let fan = named(&w, "fan");
     run(&mut w, 1.0);
@@ -833,7 +833,7 @@ fn a_rotating_brush_flagged_on_starts_turning_by_itself() {
 }
 
 #[test]
-fn a_rotating_brush_without_the_flag_stays_still_until_told() {
+fn a_rotating_mesh_without_the_flag_stays_still_until_told() {
     let mut w = world_from(FAN_MAP);
     let stopped = named(&w, "stopped");
     run(&mut w, 1.0);
@@ -849,7 +849,7 @@ fn a_rotating_brush_without_the_flag_stays_still_until_told() {
 }
 
 #[test]
-fn stopping_a_rotating_brush_leaves_it_where_it_was() {
+fn stopping_a_rotating_mesh_leaves_it_where_it_was() {
     let mut w = world_from(FAN_MAP);
     let fan = named(&w, "fan");
     run(&mut w, 1.0);

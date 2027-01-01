@@ -48,9 +48,9 @@ mod transform;
 mod viewports;
 mod visgroups;
 mod widgets;
+pub use crate::document::SelectMode;
 pub use hover::Hovered;
 pub use layout::LAYOUT_FILE;
-pub use modelling::{Element, SelectMode};
 pub use report::{EntityReport, ReportKind, ReportRow};
 pub use transform::{TransformDialog, TransformMode};
 
@@ -95,7 +95,7 @@ const FALLBACK_MATERIALS: &[&str] = &[
 /// What the asset browser is being used to pick.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Browsing {
-    /// The material new brushes wear, and what a click paints onto the
+    /// The material new meshes wear, and what a click paints onto the
     /// selection.
     Material,
     /// A model. Carries the property row the pick should go back to, and the
@@ -108,7 +108,7 @@ pub enum Browsing {
 /// A file operation waiting for a name.
 ///
 /// Naming a map is a decision, so it gets a field to type into rather than a
-/// menu item with the answer baked in. "save as maps/untitled.kmap" was
+/// menu item with the answer baked in. "save as maps/untitled.kscene" was
 /// the whole of the editor's file handling, and it is not a way to name
 /// anything: the second map you make overwrites the first.
 pub struct NamePrompt {
@@ -263,14 +263,11 @@ pub struct ChiselApp {
     pub outliner_filter: String,
     /// Families folded shut in the outliner.
     pub outliner_closed: std::collections::HashSet<&'static str>,
-    /// What a click with the select tool takes hold of.
-    pub select_mode: SelectMode,
-    /// The corners and edges picked in vertex and edge mode. Faces are the
-    /// document's own face selection.
-    pub elements: Vec<Element>,
-    /// A handle being dragged in a flat pane.
-    element_drag: Option<modelling::ElementDrag>,
-    /// How far the face mode's extrude grows a brush.
+    /// Corners, edges or faces being dragged.
+    part_drag: Option<modelling::PartDrag>,
+    /// A box being dragged around some, to pick them.
+    marquee: Option<modelling::Marquee>,
+    /// How far the select tool's extrude pushes faces.
     pub extrude_distance: f32,
     /// Which of an entity's tabs the properties panel shows.
     pub entity_tab: EntityTab,
@@ -321,9 +318,9 @@ pub struct ChiselApp {
     /// character typed, so a field is edited in a buffer and written back when
     /// it loses focus or the selection moves on.
     properties: Option<PropertyEdit>,
-    /// The brushes of a selected brush entity: their own keys, edited under
-    /// the entity's in the same tab.
-    brush_properties: Option<PropertyEdit>,
+    /// The meshes picked out of an entity: their own keys, edited under the
+    /// entity's in the same tab.
+    mesh_properties: Option<PropertyEdit>,
     /// The Hammer-style "Object Properties" popup, opened by right-clicking an
     /// object. A separate buffer from the docked inspector, so the two can be
     /// open on different things.
@@ -451,7 +448,7 @@ impl PropertyEdit {
             .iter()
             .filter_map(|&t| match t {
                 TargetId::Entity(id) => document.map.editor_data(ObjectId::Entity(id)),
-                TargetId::Solid(id) => document.map.editor_data(ObjectId::Solid(id)),
+                TargetId::Mesh(id) => document.map.editor_data(ObjectId::Mesh(id)),
                 TargetId::Face(..) => None,
             })
             .collect();
@@ -520,7 +517,7 @@ impl PropertyEdit {
                 if let Some((comments, color)) = &editor {
                     let object = match target {
                         TargetId::Entity(id) => Some(ObjectId::Entity(id)),
-                        TargetId::Solid(id) => Some(ObjectId::Solid(id)),
+                        TargetId::Mesh(id) => Some(ObjectId::Mesh(id)),
                         TargetId::Face(..) => None,
                     };
                     if let Some(data) = object.and_then(|o| doc.map.editor_data_mut(o)) {
@@ -548,7 +545,7 @@ impl PropertyEdit {
 /// The popup form of the property editor: a grid of key/value rows, almost
 /// exactly Hammer's "Object Properties" dialog. Every key the class reads is
 /// shown whether or not it is set, custom keys are renamed in place, and a new
-/// key can be added to any brush, face or entity from the row at the bottom.
+/// key can be added to any mesh, face or entity from the row at the bottom.
 struct PropertyWindow {
     edit: PropertyEdit,
     /// The two halves of the add-a-key row at the bottom of the grid.
@@ -608,9 +605,8 @@ impl ChiselApp {
             outliner_filter: String::new(),
             outliner_closed: std::collections::HashSet::new(),
             entity_tab: EntityTab::Properties,
-            select_mode: SelectMode::Object,
-            elements: Vec::new(),
-            element_drag: None,
+            part_drag: None,
+            marquee: None,
             extrude_distance: 64.0,
             show_assets: false,
             assets_tab: AssetsTab::Materials,
@@ -631,7 +627,7 @@ impl ChiselApp {
             discarding: None,
             quit: false,
             properties: None,
-            brush_properties: None,
+            mesh_properties: None,
             property_window: None,
             raw_keys: false,
             renaming_visgroup: None,
@@ -695,7 +691,7 @@ impl ChiselApp {
         if names.is_empty() {
             return FALLBACK_CLASSES.iter().map(|s| s.to_string()).collect();
         }
-        // `worldspawn` is `kind any` because its brushes are the world. It is
+        // `worldspawn` is `kind any` because its meshes are the world. It is
         // not something anyone places.
         names
             .into_iter()
@@ -704,11 +700,11 @@ impl ChiselApp {
             .collect()
     }
 
-    /// Classes that brushes can be tied to.
-    pub fn brush_classes(&self) -> Vec<String> {
-        let names = self.schema.names_of_kind(ClassKind::Brush);
+    /// Classes that are made of meshes.
+    pub fn mesh_classes(&self) -> Vec<String> {
+        let names = self.schema.names_of_kind(ClassKind::Mesh);
         if names.is_empty() {
-            return vec!["detail".into(), "brush".into(), "trigger_multiple".into()];
+            return vec!["detail".into(), "wall".into(), "trigger_multiple".into()];
         }
         names
             .into_iter()
@@ -722,6 +718,15 @@ impl ChiselApp {
             Ok(document) => {
                 self.document = document;
                 self.status = format!("opened {}", path.display());
+                if self.document.path.as_ref() != Some(&path) {
+                    // It was made of meshes, and is not any more.
+                    self.status = match &self.document.path {
+                        Some(new) => format!("opened as meshes; saving writes {}", new.display()),
+                        None => "opened as meshes; saving asks for a name, since there is a \
+                                 .kscene of this one already"
+                            .into(),
+                    };
+                }
                 self.frame_all();
                 self.offer_recovery();
             }

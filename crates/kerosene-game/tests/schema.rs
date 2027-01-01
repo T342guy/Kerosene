@@ -28,23 +28,17 @@ fn the_schema_and_the_registry_agree() {
 }
 
 #[test]
-fn brush_classes_are_marked_as_such() {
+fn mesh_classes_are_marked_as_such() {
     let schema = schema();
-    // A class tied to brushes that the schema calls a point entity would be
-    // offered in the wrong menu and refuse the brushes it needs.
-    for name in [
-        "door",
-        "brush",
-        "detail",
-        "trigger_multiple",
-        "trigger_once",
-    ] {
+    // A class made of meshes that the schema calls a point entity would be
+    // offered in the wrong menu and refuse the meshes it needs.
+    for name in ["door", "wall", "detail", "trigger_multiple", "trigger_once"] {
         let spec = schema
             .get(name)
             .unwrap_or_else(|| panic!("{name} is in the schema"));
         assert!(
-            spec.kind.takes_brushes(),
-            "{name} must be a brush class, not {:?}",
+            spec.kind.takes_meshes(),
+            "{name} must be a mesh class, not {:?}",
             spec.kind
         );
     }
@@ -87,7 +81,7 @@ fn the_keys_the_game_reads_are_all_offered() {
             "door",
             &["speed", "lip", "movedir", "locked", "spawnflags"][..],
         ),
-        ("brush", &["startdisabled"][..]),
+        ("wall", &["startdisabled"][..]),
         ("trigger_multiple", &["startdisabled"][..]),
         ("trigger_hurt", &["damage"][..]),
         ("logic_relay", &["startdisabled", "spawnflags"][..]),

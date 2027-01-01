@@ -138,17 +138,27 @@ impl Mesh {
 
     // ---- moving -----------------------------------------------------------
 
-    /// Move some corners. Textures stay on the surface: a face that moves
-    /// whole takes its texture along, and one that is tipped tips it too.
+    /// Move some corners. See [`Mesh::place_vertices`].
+    pub fn move_vertices(&mut self, vertices: &[u32], delta: Vec3) -> Result<Picked, EditError> {
+        self.place_vertices(vertices, |p| p + delta)
+    }
+
+    /// Put some corners somewhere else. Textures stay on the surface: a face
+    /// that moves whole takes its texture along, and one that is tipped tips
+    /// it too.
     ///
     /// Corners that land on other corners become one with them, and a face
     /// that leaves no room for is gone.
-    pub fn move_vertices(&mut self, vertices: &[u32], delta: Vec3) -> Result<Picked, EditError> {
+    pub fn place_vertices(
+        &mut self,
+        vertices: &[u32],
+        to: impl Fn(Vec3) -> Vec3,
+    ) -> Result<Picked, EditError> {
         if vertices.is_empty() {
             return Err(EditError::Nothing);
         }
         let mut out = self.clone();
-        out.reshape(vertices, |p| p + delta);
+        out.reshape(vertices, to);
         let picked = out.settle(Picked::vertices(vertices.iter().copied()))?;
         if self.is_closed() {
             // Pushed flat, or right through itself.
@@ -161,7 +171,7 @@ impl Mesh {
         Ok(picked)
     }
 
-    /// Put some corners somewhere else, textures and all.
+    /// What [`Mesh::place_vertices`] does, before what it leaves is tidied up.
     fn reshape(&mut self, vertices: &[u32], to: impl Fn(Vec3) -> Vec3) {
         let moved: BTreeSet<u32> = vertices.iter().copied().collect();
         let before = self.vertices.clone();

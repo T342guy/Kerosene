@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 use super::*;
 
-/// A door: a 16-deep, 96-wide, 128-tall slab tied to `door`.
+/// A door: a 16-deep, 96-wide, 128-tall slab that is a `door`.
 fn door_document(keys: &[(&str, &str)]) -> Document {
     let mut document = Document::new();
-    document.map.world.solids.clear();
+    document.map.world.meshes.clear();
     let id = document.create_block(Vec3::new(0.0, 0.0, 0.0), Vec3::new(16.0, 96.0, 128.0));
     document.selection.clear();
-    document.selection.solids.insert(id);
-    let entity = document.tie_to_entity("door").unwrap();
+    document.selection.meshes.insert(id);
+    document.set_mesh_class(Some("door"));
+    let entity = document.selected_mesh_class().unwrap().0;
     if let Some(e) = document.find_entity_mut(entity) {
         for (k, v) in keys {
             e.set(k, *v);

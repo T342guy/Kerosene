@@ -137,7 +137,7 @@ impl Drop for CompileJob {
 }
 
 impl CompileJob {
-    /// Start compiling a saved `.kmap`.
+    /// Start compiling a saved `.kscene`.
     ///
     /// The map must already be on disk: the compilers read files, and writing
     /// the editor's buffer somewhere else first would mean compiling something
@@ -446,7 +446,7 @@ mod tests {
             run_acoustics: false,
             ..Default::default()
         };
-        let commands = map_stages(Path::new("map.kmap"), &settings).commands();
+        let commands = map_stages(Path::new("map.kscene"), &settings).commands();
         let tools: Vec<&str> = commands.iter().map(|(t, _)| *t).collect();
         assert_eq!(tools, ["cleave", "radiance"]);
     }

@@ -3,7 +3,7 @@
 //!
 //! VisGroups, groups, a cordon, an object's colour and comments: none of it
 //! changes how a map plays, all of it changes whether a map is editable once
-//! it has a few hundred brushes in it. It is kept in its own blocks -- an
+//! it has a few hundred objects in it. It is kept in its own blocks -- an
 //! `editor {}` block on each object, `visgroups {}`, `group {}` and
 //! `cordon {}` at the root -- so that Cleave's verbatim copy of an entity's
 //! properties into the compiled entity lump never picks any of it up, and
@@ -16,7 +16,7 @@ use crate::vec3_to_kv;
 use kerosene_kv::{Entry, KeyValues, Vec3Value};
 use kerosene_math::{Aabb, Vec3};
 
-/// Editor-only metadata carried by a solid or an entity.
+/// Editor-only metadata carried by a mesh or an entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditorData {
     /// The visgroups this object belongs to, by id. An object in a hidden
@@ -279,26 +279,25 @@ impl Cordon {
     }
 }
 
-/// A solid, a mesh or an entity, by id: what every editor feature that
-/// treats them alike addresses.
+/// A mesh or an entity, by id: what every editor feature that treats them
+/// alike addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ObjectId {
-    Solid(u32),
-    Entity(u32),
     Mesh(u32),
+    Entity(u32),
 }
 
 impl ObjectId {
     pub fn id(self) -> u32 {
         match self {
-            ObjectId::Solid(id) | ObjectId::Entity(id) | ObjectId::Mesh(id) => id,
+            ObjectId::Mesh(id) | ObjectId::Entity(id) => id,
         }
     }
 }
 
 /// The plain pairs of a block whose keys are not in `known`, in file order.
 ///
-/// What lets a solid or a face carry a key nobody has defined yet, the way
+/// What lets a mesh or a face carry a key nobody has defined yet, the way
 /// an entity always could.
 pub(crate) fn unknown_pairs(kv: &KeyValues, known: &[&str]) -> Vec<(String, String)> {
     kv.entries

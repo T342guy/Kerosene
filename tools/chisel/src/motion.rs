@@ -12,7 +12,7 @@
 //! so the arrow and the door agree by construction.
 
 use crate::document::Document;
-use kerosene_math::{Aabb, Vec3};
+use kerosene_math::Vec3;
 
 /// What to draw over a selected entity.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,22 +37,17 @@ pub fn of_selection(document: &Document) -> Option<Motion> {
     let id = *document.selection.entities.iter().next()?;
     let entity = document.find_entity(id)?;
 
-    if !entity.solids.is_empty() {
-        return moving_brushes(document, entity);
+    if entity.has_meshes() {
+        return moving_meshes(entity);
     }
     facing(entity)
 }
 
-/// A brush entity that travels: a door, a platform.
-fn moving_brushes(document: &Document, entity: &kerosene_map::Entity) -> Option<Motion> {
+/// An entity whose shape travels: a door, a platform.
+fn moving_meshes(entity: &kerosene_map::Entity) -> Option<Motion> {
     let movedir = entity.get_vec3("movedir")?;
 
-    let mut bounds = Aabb::EMPTY;
-    for solid in &entity.solids {
-        let b = solid.bounds();
-        bounds.add_point(b.min);
-        bounds.add_point(b.max);
-    }
+    let bounds = entity.mesh_bounds();
     if bounds.is_empty() {
         return None;
     }
@@ -68,7 +63,7 @@ fn moving_brushes(document: &Document, entity: &kerosene_map::Entity) -> Option<
 
     let centre = bounds.center();
     Some(Motion {
-        ghost: crate::draw::transformed_outline_of(document, &entity.solids, |p| p + offset),
+        ghost: crate::draw::transformed_outline_of(&entity.meshes, |p| p + offset),
         arrow: (centre, centre + offset),
         label: format!(
             "opens {} along {}",

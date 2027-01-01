@@ -4,6 +4,7 @@
 //! turn, and align to grid.
 
 use super::*;
+use kerosene_map::EditError;
 use kerosene_math::Quat;
 use kerosene_toolui::theme::{self, colors};
 use kerosene_toolui::widgets;
@@ -73,20 +74,14 @@ impl ChiselApp {
     }
 
     pub(super) fn carve(&mut self) {
-        let n = self.document.carve_selection();
-        self.status = if n == 0 {
-            "select world brushes to carve with; they are taken out of whatever they overlap".into()
-        } else {
-            format!("carved {n} brushes")
-        };
-    }
-
-    pub(super) fn convert_to_mesh(&mut self) {
-        let n = self.document.convert_selection_to_meshes();
-        self.status = if n == 0 {
-            "select world brushes to turn into meshes".into()
-        } else {
-            format!("{n} brushes are now meshes")
+        self.status = match self.document.carve_selection() {
+            Ok(n) => format!("carved {n} meshes"),
+            Err(EditError::NotConvex) => {
+                "only a closed shape without dents can be carved with".into()
+            }
+            Err(_) => {
+                "select meshes to carve with; they are taken out of whatever they reach into".into()
+            }
         };
     }
 
@@ -154,7 +149,7 @@ impl ChiselApp {
             320.0,
             |ui| {
                 ui.label(theme::caption(
-                    "Each selected brush becomes walls this thick, mitred at the corners. \
+                    "Each selected mesh becomes walls this thick, mitred at the corners. \
                      A negative thickness builds the walls outward around it.",
                 ));
                 ui.horizontal(|ui| {
@@ -184,11 +179,9 @@ impl ChiselApp {
             close = true;
         }
         if go {
-            let n = self.document.hollow_selection(self.hollow_thickness);
-            self.status = if n == 0 {
-                "select a brush to hollow".into()
-            } else {
-                format!("hollowed into {n} walls")
+            self.status = match self.document.hollow_selection(self.hollow_thickness) {
+                Ok(n) => format!("hollowed into {n} walls"),
+                Err(why) => why.to_string(),
             };
             close = true;
         }

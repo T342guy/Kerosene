@@ -63,10 +63,14 @@ fn a_cube_is_closed_and_convex_and_has_twelve_edges() {
     sound(&mesh, WHOLE);
     assert!(mesh.is_convex());
     assert_eq!(mesh.edges().len(), 12);
-    let solid = mesh.to_solid().unwrap();
-    assert!((solid.volume() - WHOLE).abs() < 1.0);
-    let back = Mesh::from_solid(&solid);
+    let back = mesh.to_solid().unwrap().to_mesh();
     sound(&back, WHOLE);
+    for (f, way) in [Vec3::Z, -Vec3::Z, Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(mesh.face_normal(f), way);
+    }
 }
 
 #[test]

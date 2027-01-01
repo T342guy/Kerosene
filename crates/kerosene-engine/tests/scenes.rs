@@ -8,7 +8,7 @@ use cleave::{Options, compile, prefabs};
 use kerosene_engine::engine::{Engine, EngineConfig, report_unhandled, take_console_requests};
 use kerosene_engine::input::InputState;
 use kerosene_entity::{EntityId, SceneId, Target};
-use kerosene_map::{Connection, Entity, Map, Solid};
+use kerosene_map::{Connection, Entity, Map, Mesh};
 use kerosene_math::{Aabb, Angles, Pose, Vec3};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,20 +19,17 @@ const TICK: f32 = 1.0 / 64.0;
 const SHUT: f32 = 48.0;
 const OPEN: f32 = SHUT + 96.0;
 
-fn brush<'a>(
+fn mesh<'a>(
     map: &'a mut Map,
     class: &str,
     name: &str,
     from: [f32; 3],
     to: [f32; 3],
 ) -> &'a mut Entity {
-    let mut solid = Solid::cube(Aabb::new(from.into(), to.into()), "dev/grid");
-    solid.id = map.next_id();
-    for side in &mut solid.sides {
-        side.id = map.next_id();
-    }
+    let mut mesh = Mesh::cube(Aabb::new(from.into(), to.into()), "dev/grid");
+    map.renumber(&mut mesh);
     let e = point(map, class, name, Vec3::ZERO);
-    e.solids.push(solid);
+    e.meshes.push(mesh);
     e
 }
 
@@ -53,7 +50,7 @@ fn wire(e: &mut Entity, output: &str, target: &str, input: &str) {
 }
 
 fn slab(map: &mut Map, from: [f32; 3], to: [f32; 3]) {
-    map.add_world_solid(Solid::cube(Aabb::new(from.into(), to.into()), "dev/grid"));
+    map.add_world_mesh(Mesh::cube(Aabb::new(from.into(), to.into()), "dev/grid"));
 }
 
 /// A closed hall, 1024 x 512 x 256, and a landmark at `landmark`.
@@ -83,7 +80,7 @@ fn gate() -> Map {
     map.world.set("prefab", "1");
     slab(&mut map, [0.0, -48.0, 0.0], [16.0, -32.0, 112.0]);
     slab(&mut map, [0.0, 32.0, 0.0], [16.0, 48.0, 112.0]);
-    brush(
+    mesh(
         &mut map,
         "door",
         "door",
@@ -95,7 +92,7 @@ fn gate() -> Map {
     let open = point(&mut map, "logic_relay", "open", Vec3::new(8.0, 0.0, 100.0));
     wire(open, "OnTrigger", "door", "Open");
     wire(open, "OnTrigger", "!parent", "FireUser1");
-    let pad = brush(
+    let pad = mesh(
         &mut map,
         "trigger_multiple",
         "pad",
@@ -300,7 +297,7 @@ fn a_gate_opens_for_whoever_walks_at_it_however_it_is_turned() {
 fn what_hangs_from_something_goes_where_it_goes() {
     let mut map = hall(Vec3::ZERO);
     // A lift, and on it a gate and a lamp.
-    brush(
+    mesh(
         &mut map,
         "door",
         "lift",
@@ -653,7 +650,7 @@ fn what_is_to_stay_comes_along_to_the_next_level() {
     let there = Vec3::new(300.0, 200.0, 0.0);
     let dir = folder("stay");
     let mut map = two_gates("live");
-    brush(
+    mesh(
         &mut map,
         "door",
         "hatch",

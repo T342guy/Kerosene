@@ -9,7 +9,7 @@
 use super::*;
 use crate::probe::SPEED_OF_SOUND;
 use kerosene_asset::{AcousticProfile, SurfaceProperty};
-use kerosene_map::{Entity, Map, Solid};
+use kerosene_map::{Entity, Map, Mesh};
 use kerosene_math::{Aabb, Vec3};
 use kerosene_world::cells::Link;
 use kerosene_world::{AcousticRoom, NO_ROOM};
@@ -42,7 +42,7 @@ fn shell(map: &mut Map, inner: Aabb, materials: [&str; 6]) {
         Aabb::new(Vec3::new(lo.x, hi.y, lo.z), Vec3::new(hi.x, hi.y + t, hi.z)),
     ];
     for (slab, material) in slabs.into_iter().zip(materials) {
-        map.add_world_solid(Solid::cube(slab, material));
+        map.add_world_mesh(Mesh::cube(slab, material));
     }
 }
 
@@ -233,8 +233,8 @@ fn hall_and_closet() -> (Map, Aabb, Aabb) {
     // Now knock the shared wall down to a doorway: remove the two nodraw
     // slabs and put a wall with a 64-wide, 96-tall gap between the rooms.
     map.world
-        .solids
-        .retain(|s| s.sides.iter().all(|side| side.material != "tools/nodraw"));
+        .meshes
+        .retain(|m| m.faces.iter().all(|f| f.material != "tools/nodraw"));
     let (x0, x1) = (hall.max.x, closet.min.x);
     for slab in [
         // Left of the door, right of it, above it: the wall between.
@@ -252,7 +252,7 @@ fn hall_and_closet() -> (Map, Aabb, Aabb) {
         ),
         Aabb::new(Vec3::new(x0, 160.0, -WALL), Vec3::new(x1, 224.0, 0.0)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "concrete/a"));
+        map.add_world_mesh(Mesh::cube(slab, "concrete/a"));
     }
     spawn_at(&mut map, Vec3::new(384.0, 192.0, 32.0));
     (map, hall, closet)

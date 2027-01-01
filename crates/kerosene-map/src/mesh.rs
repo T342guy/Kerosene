@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Meshes: world geometry stored as vertices and faces rather than planes.
+//! Meshes: a list of points, and the polygons between them.
 //!
-//! A brush is the intersection of half-spaces, which makes it convex, sealed
-//! and exact, and makes an arch, a pipe or a sloped rock a pile of fiddly
-//! wedges. A mesh is the other trade, and it is
-//! the one Source 2's Hammer made for everything: a list of points and the
-//! polygons between them, any shape, open or closed, concave if it likes.
-//!
-//! The compiler makes no difference between them: both are drawn, lit and
-//! collided with as what they are, and both hide what is behind them.
+//! Every shape in a map is one, from a floor to a sphere: open or closed, with
+//! dents and holes if it likes. What the compiler makes of it depends on what
+//! it is. A closed mesh without dents is solid all through and collides as
+//! exactly what it is; any other collides as its surface. All of them are
+//! drawn, lit and heard the same way, and hide what is behind them.
 //!
 //! ```text
 //! mesh
@@ -33,14 +30,14 @@
 //! ```
 //!
 //! One vertex a line, so moving a vertex is a one-line diff. A face lists its
-//! vertices **clockwise seen from the front**, as a brush face's plane points
-//! and a compiled face are -- one winding convention for the whole pipeline.
+//! vertices **clockwise seen from the front**, as a compiled face does -- one
+//! winding convention for the whole pipeline.
 //! Faces may be any polygon; a face that is not flat and convex is cut into
 //! triangles when it is compiled (see [`Mesh::face_pieces`]).
 
-use crate::editor::{EditorData, kv_get, kv_set, unknown_pairs};
+use crate::editor::{EditorData, kv_get, kv_remove, kv_set, unknown_pairs};
 use crate::texture::{TextureAxis, default_axes_for_plane};
-use crate::{DEFAULT_LIGHTMAP_SCALE, Side, Solid, WalkmapRule, read_id};
+use crate::{DEFAULT_LIGHTMAP_SCALE, WalkmapRule, read_id};
 use kerosene_kv::{FromKvValue, KeyValues, Vec3Value};
 use kerosene_math::{Aabb, MAX_MAP_COORD, Plane, Pose, Vec3};
 use thiserror::Error;
@@ -140,6 +137,10 @@ impl MeshFace {
         self
     }
 
+    pub fn remove(&mut self, key: &str) -> bool {
+        kv_remove(&mut self.properties, key)
+    }
+
     /// Whether this face uses a `tools/` material, which never renders.
     pub fn is_tool_material(&self) -> bool {
         self.material.to_lowercase().starts_with("tools/")
@@ -214,28 +215,6 @@ impl Mesh {
         }
     }
 
-    /// The same shape as a brush: its polygons, with shared corners welded
-    /// into one vertex and each face keeping its material, texture axes and
-    /// lightmap scale. It goes by the same ids as the brush did.
-    pub fn from_solid(solid: &Solid) -> Mesh {
-        let mut mesh = Mesh::new(solid.id);
-        mesh.editor = solid.editor.clone();
-        mesh.properties = solid.properties.clone();
-        for (side, winding) in solid.sides.iter().zip(solid.windings()) {
-            let Some(winding) = winding else {
-                continue;
-            };
-            // Windings are clockwise from the front already: the format's
-            // convention is the brush file's.
-            let indices = winding.points.iter().map(|&p| mesh.weld(p)).collect();
-            mesh.faces.push(face_from_side(indices, side));
-        }
-        if let Some(angle) = smoothed_by_groups(solid) {
-            mesh.set("smoothing", kerosene_kv::format_float(angle));
-        }
-        mesh
-    }
-
     /// The angle in degrees below which two faces that meet shade as one
     /// curved surface. 0, which is what a mesh has until it is given a
     /// `smoothing` key, is a mesh of flat faces.
@@ -267,6 +246,10 @@ impl Mesh {
         self
     }
 
+    pub fn remove(&mut self, key: &str) -> bool {
+        kv_remove(&mut self.properties, key)
+    }
+
     /// A face's corners in order, skipping any index out of range.
     pub fn face_points(&self, face: &MeshFace) -> Vec<Vec3> {
         face.indices
@@ -285,8 +268,7 @@ impl Mesh {
         for v in &mut self.vertices {
             *v += delta;
         }
-        // As `Solid::translate`: the axes are world vectors, so the offsets
-        // absorb the move for a point on the surface to keep its texel.
+        // The axes are directions in the world, so the offsets absorb the move for a point on the surface to keep its texel.
         for face in &mut self.faces {
             face.uaxis.offset -= delta.dot(face.uaxis.axis) / face.uaxis.safe_scale();
             face.vaxis.offset -= delta.dot(face.vaxis.axis) / face.vaxis.safe_scale();
@@ -384,7 +366,7 @@ impl Mesh {
                 .unwrap_or_default(),
         };
         // A face written without axes gets the world-aligned ones for its
-        // own plane, the same as a brush face would.
+        // own plane.
         for (i, block) in kv.blocks("face").enumerate() {
             if block.get("uaxis").is_some() && block.get("vaxis").is_some() {
                 continue;
@@ -425,51 +407,6 @@ impl Mesh {
             kv.push_block(editor);
         }
         kv
-    }
-}
-
-impl From<Solid> for Mesh {
-    fn from(solid: Solid) -> Mesh {
-        Mesh::from_solid(&solid)
-    }
-}
-
-/// The smoothing angle that does what a brush's smoothing groups asked for:
-/// just past the sharpest turn between two sides that share a group. `None`
-/// when no two do.
-fn smoothed_by_groups(solid: &Solid) -> Option<f32> {
-    let planes: Vec<(u32, Vec3)> = solid
-        .sides
-        .iter()
-        .filter_map(|s| Some((s.smoothing_groups, s.plane()?.normal)))
-        .collect();
-    let mut sharpest: Option<f32> = None;
-    for (i, (groups, n)) in planes.iter().enumerate() {
-        // Sides of one group all around a cylinder include its far side,
-        // which it never meets: what counts is the nearest turn.
-        let nearest = planes
-            .iter()
-            .enumerate()
-            .filter(|(j, (g, _))| *j != i && g & groups != 0)
-            .map(|(_, (_, m))| n.dot(*m).clamp(-1.0, 1.0).acos().to_degrees())
-            .reduce(f32::min);
-        if let Some(angle) = nearest {
-            sharpest = Some(sharpest.map_or(angle, |s: f32| s.max(angle)));
-        }
-    }
-    sharpest.map(|a| (a + 1.0).min(180.0))
-}
-
-fn face_from_side(indices: Vec<u32>, side: &Side) -> MeshFace {
-    MeshFace {
-        id: side.id,
-        indices,
-        material: side.material.clone(),
-        uaxis: side.uaxis,
-        vaxis: side.vaxis,
-        lightmap_scale: side.lightmap_scale,
-        walkmap: side.walkmap,
-        properties: side.properties.clone(),
     }
 }
 
@@ -697,22 +634,5 @@ mod tests {
         m.vertices[2].z = 16.0;
         let pieces = m.face_pieces(&m.faces[0]);
         assert_eq!(pieces.len(), 2);
-    }
-
-    #[test]
-    fn a_brush_becomes_a_closed_mesh_with_welded_corners() {
-        let solid = Solid::cube(Aabb::new(Vec3::ZERO, Vec3::splat(64.0)), "dev/wall");
-        let mesh = Mesh::from_solid(&solid);
-        assert_eq!(mesh.vertices.len(), 8, "a cube has eight corners");
-        assert_eq!(mesh.faces.len(), 6);
-        assert!(mesh.validate().is_ok());
-        // Every face still faces outward.
-        let centre = Vec3::splat(32.0);
-        for face in &mesh.faces {
-            let points = mesh.face_points(face);
-            let mid = points.iter().copied().sum::<Vec3>() / points.len() as f32;
-            assert!(polygon_normal(&points).dot(mid - centre) > 0.0);
-            assert_eq!(face.material, "dev/wall");
-        }
     }
 }

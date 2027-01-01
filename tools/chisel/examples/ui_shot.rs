@@ -2,7 +2,7 @@
 //! Render the whole editor window, off screen, and write it out as a PNG.
 //!
 //! ```text
-//! cargo run -p kerosene-chisel --example ui_shot -- [map.kmap] [out.png] [--select <id>]... [--size WxH]
+//! cargo run -p kerosene-chisel --example ui_shot -- [map.kscene] [out.png] [--select <id>]... [--size WxH]
 //!     [--tool select|block|shape|entity|texture|clip] [--assets] [--layout four|two|one] [--hover X,Y]
 //!     [--tab properties|outputs|inputs] [--mode object|vertex|edge|face]
 //! ```
@@ -49,7 +49,7 @@ fn main() -> Result<()> {
     let map = args
         .first()
         .map(String::as_str)
-        .unwrap_or("content/maps/kerosene_room.kmap");
+        .unwrap_or("content/maps/kerosene_room.kscene");
     let out = args.get(1).map(String::as_str).unwrap_or("ui_shot.png");
 
     let map_path = std::path::PathBuf::from(map);
@@ -62,7 +62,7 @@ fn main() -> Result<()> {
         if app.document.find_entity(id).is_some() {
             app.document.selection.entities.insert(id);
         } else {
-            app.document.selection.solids.insert(id);
+            app.document.selection.meshes.insert(id);
         }
     }
 
@@ -75,10 +75,11 @@ fn main() -> Result<()> {
     }
     app.show_assets = assets;
     if let Some(mode) = mode {
-        app.select_mode = chisel::app::SelectMode::all()
+        let mode = chisel::app::SelectMode::all()
             .into_iter()
             .find(|m| m.label() == mode)
             .context("no such select mode")?;
+        app.set_select_mode(mode);
     }
     app.entity_tab = match tab.as_deref() {
         Some("outputs") => chisel::app::EntityTab::Outputs,

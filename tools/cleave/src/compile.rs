@@ -2,7 +2,7 @@
 //! The compile, start to finish.
 //!
 //! ```text
-//!   .kmap -> shapes -> hidden surfaces cut away -> solids in a tree
+//!   .kscene -> shapes -> hidden surfaces cut away -> solids in a tree
 //!                                                        |
 //!             .kscene_c <- chunks <- charts <- surfaces <- open space measured
 //! ```
@@ -249,7 +249,7 @@ impl Clock {
 }
 
 fn has_geometry(e: &Entity) -> bool {
-    !e.solids.is_empty() || !e.meshes.is_empty()
+    e.has_meshes()
 }
 
 /// Every mesh of the map as a shape, and which entity each slot after the
@@ -277,12 +277,7 @@ fn gather(
             }
             _ => 0,
         };
-        let meshes = entity
-            .solids
-            .iter()
-            .map(Mesh::from_solid)
-            .chain(entity.meshes.iter().cloned());
-        for mesh in meshes {
+        for mesh in &entity.meshes {
             if mesh.faces.is_empty() {
                 warnings.push(Warning {
                     id: mesh.id,
@@ -291,7 +286,7 @@ fn gather(
                 continue;
             }
             let section = match slot {
-                0 => sections.assign(&mesh),
+                0 => sections.assign(mesh),
                 _ => 0,
             };
             let placing = Placing {
@@ -303,10 +298,10 @@ fn gather(
                 },
             };
             let material = |name: &str| intern(world, options, name);
-            let mut shape = Shape::new(&mesh, &placing, material, warnings);
+            let mut shape = Shape::new(mesh, &placing, material, warnings);
             if let Some(shape) = &mut shape
                 && shape.contents & contents::SOLID != 0
-                && is_glass(&mesh, options)
+                && is_glass(mesh, options)
             {
                 shape.contents = shape.contents & !contents::SOLID | contents::WINDOW;
             }

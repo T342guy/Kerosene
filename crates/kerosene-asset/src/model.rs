@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! `.kmdl` -- compiled models, the MDL analogue.
 //!
-//! Brush geometry handles walls and floors; models handle everything a brush
+//! Meshes handle walls and floors; models handle everything a mesh
 //! cannot describe -- crates, machinery, characters. Forge compiles source
 //! meshes into this, and the engine loads it without further processing.
 //!

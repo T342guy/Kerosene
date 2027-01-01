@@ -2051,6 +2051,7 @@ dependencies = [
  "kerosene-alchemy",
  "kerosene-cleave",
  "kerosene-kv",
+ "kerosene-map",
  "kerosene-timbre",
  "kerosene-vfs",
  "kerosene-world",

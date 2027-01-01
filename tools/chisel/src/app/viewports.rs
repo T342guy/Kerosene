@@ -8,7 +8,7 @@ use kerosene_toolui::theme::{self, colors, icons};
 use kerosene_toolui::widgets;
 
 /// The height of the strip across the top of each pane, in points.
-const PANE_HEADER: f32 = 22.0;
+pub(super) const PANE_HEADER: f32 = 22.0;
 
 impl ChiselApp {
     pub(super) fn viewports_panel(&mut self, ui: &mut egui::Ui) {
@@ -206,7 +206,7 @@ impl ChiselApp {
         } else {
             self.draw_preview(ui, &painter, index, body);
         }
-        self.draw_handles(&painter, index, body);
+        self.draw_parts(&painter, index, body);
 
         self.pane_header(ui, index, header);
 
@@ -362,9 +362,9 @@ impl ChiselApp {
     /// A click in a 3D pane.
     ///
     /// What it picks depends on the tool, because "the thing under the
-    /// pointer" means different things: the select tool wants the brush or the
+    /// pointer" means different things: the select tool wants the mesh or the
     /// entity that owns it, and the texture tool wants the one face you are
-    /// looking at. Picking a brush when someone meant a face is how a whole
+    /// looking at. Picking a mesh when someone meant a face is how a whole
     /// room ends up wearing the same texture.
     pub(super) fn pick_in_3d(&mut self, index: usize, x: f32, y: f32, ui: &egui::Ui, double: bool) {
         let (origin, direction) = self.viewports[index].pick_ray(x, y);
@@ -383,8 +383,7 @@ impl ChiselApp {
 
             match self.tool.texture_target {
                 TextureTarget::SingleFace => {
-                    let Some((solid, side)) =
-                        crate::tools::pick_face_3d(&self.document, origin, direction)
+                    let Some(hit) = crate::tools::pick_face_3d(&self.document, origin, direction)
                     else {
                         if !add {
                             self.document.selection.faces.clear();
@@ -395,12 +394,10 @@ impl ChiselApp {
                     // Ctrl samples: the eyedropper every texture tool has, and
                     // worth having now that the browser shows what you picked up.
                     if sample {
-                        if let Some(material) = self
-                            .document
-                            .find_solid(solid)
-                            .and_then(|s| s.sides.iter().find(|s| s.id == side))
-                            .map(|s| s.material.clone())
-                        {
+                        if let Some(material) = self.document.find_mesh(hit.mesh).and_then(|m| {
+                            let face = &m.faces[m.face_index(hit.face)?];
+                            Some(face.material.clone())
+                        }) {
                             self.status = format!("picked up {material}");
                             self.document.current_material = material;
                         }
@@ -410,7 +407,7 @@ impl ChiselApp {
                     if !add {
                         self.document.selection.clear();
                     }
-                    self.document.selection.faces.insert((solid, side));
+                    self.document.selection.faces.insert((hit.mesh, hit.face));
 
                     if apply {
                         let material = self.document.current_material.clone();
@@ -418,35 +415,15 @@ impl ChiselApp {
                         self.status = format!("{material} on 1 face");
                     }
                 }
-                TextureTarget::WholeBrush => {
-                    let Some(solid) =
-                        crate::tools::pick_solid_3d(&self.document, origin, direction)
-                    else {
-                        if !add {
-                            self.document.selection.clear();
-                        }
-                        return;
-                    };
-
+                TextureTarget::WholeMesh => {
                     if !add {
                         self.document.selection.clear();
                     }
-                    // A brush that belongs to an entity selects the entity:
-                    // that is the thing a designer thinks of as the door.
-                    let owner = self
-                        .document
-                        .map
-                        .all_solids()
-                        .find(|(_, s)| s.id == solid)
-                        .map(|(e, _)| (e.id, e.is_brush_entity() && e.classname() != "worldspawn"));
-                    match owner {
-                        Some((entity, true)) => {
-                            self.document.selection.entities.insert(entity);
-                        }
-                        _ => {
-                            self.document.selection.solids.insert(solid);
-                        }
-                    }
+                    let Some(mesh) = crate::tools::pick_mesh_3d(&self.document, origin, direction)
+                    else {
+                        return;
+                    };
+                    self.document.select_mesh(mesh);
 
                     if apply {
                         let material = self.document.current_material.clone();
@@ -458,52 +435,9 @@ impl ChiselApp {
             return;
         }
 
-        if !add {
-            self.document.selection.clear();
-        }
-        let entity_box = |e: &kerosene_map::Entity| self.entity_box(e);
-        let hit = crate::tools::hit_3d(&self.document, origin, direction, &entity_box);
-        match hit.map(|(_, h)| h) {
-            Some(crate::tools::Hit::Entity(id)) => {
-                // Shift-clicking a selected entity takes it back out, as a
-                // brush does.
-                if add && self.document.selection.entities.contains(&id) {
-                    self.document.selection.entities.remove(&id);
-                } else {
-                    self.document.selection.entities.insert(id);
-                }
-                if double {
-                    self.open_property_window();
-                }
-            }
-            Some(crate::tools::Hit::Mesh(id)) => {
-                self.document.selection.meshes.insert(id);
-                self.document.expand_selection_groups();
-            }
-            Some(crate::tools::Hit::Face { solid: id, .. }) => {
-                // Clicking a brush that belongs to an entity selects the
-                // entity: that is the thing a designer thinks of as the
-                // door. Same rule the 2D views follow.
-                let owner = self
-                    .document
-                    .map
-                    .all_solids()
-                    .find(|(_, s)| s.id == id)
-                    .map(|(e, _)| (e.id, e.is_brush_entity() && e.classname() != "worldspawn"));
-                match owner {
-                    Some((entity, true)) => {
-                        self.document.selection.entities.insert(entity);
-                    }
-                    _ => {
-                        self.document.selection.solids.insert(id);
-                    }
-                }
-                self.document.expand_selection_groups();
-                if double {
-                    self.open_property_window();
-                }
-            }
-            None => {}
+        self.select_at(index, x, y, add);
+        if double && !self.document.selection.is_empty() {
+            self.open_property_window();
         }
     }
 
@@ -531,17 +465,13 @@ impl ChiselApp {
             if let Some(id) = crate::tools::pick_entity_2d(&self.document, point, viewport) {
                 return Some(Hovered::Entity(id));
             }
-            return match crate::tools::pick_2d(&self.document, point, viewport)? {
-                crate::tools::Picked::Solid(id) => Some(Hovered::Solid(id)),
-                crate::tools::Picked::Mesh(id) => Some(Hovered::Mesh(id)),
-            };
+            return crate::tools::pick_mesh_2d(&self.document, point, viewport).map(Hovered::Mesh);
         }
         let (origin, direction) = viewport.pick_ray(x, y);
         let entity_box = |e: &kerosene_map::Entity| self.entity_box(e);
         match crate::tools::hit_3d(&self.document, origin, direction, &entity_box)?.1 {
             crate::tools::Hit::Entity(id) => Some(Hovered::Entity(id)),
-            crate::tools::Hit::Face { solid, side } => Some(Hovered::Face { solid, side }),
-            crate::tools::Hit::Mesh(id) => Some(Hovered::Mesh(id)),
+            crate::tools::Hit::Face { mesh, face } => Some(Hovered::Face { mesh, face }),
         }
     }
 
@@ -593,14 +523,14 @@ impl ChiselApp {
     /// When this key is unchanged the pane is redrawn from the cached image
     /// rather than rasterised again. The selection is part of the key because
     /// it changes colours without editing the map -- and faces in particular,
-    /// because picking one face tints it while its brush stays unselected.
+    /// because picking one face tints it while its mesh stays unselected.
     pub(super) fn preview_key(&self, index: usize, width: usize, height: usize) -> u64 {
         use std::hash::{Hash, Hasher};
 
         let viewport = &self.viewports[index];
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.document.revision().hash(&mut hasher);
-        let mut selected: Vec<u32> = self.document.selection.solids.iter().copied().collect();
+        let mut selected: Vec<u32> = self.document.selection.meshes.iter().copied().collect();
         selected.extend(self.document.selection.entities.iter().copied());
         selected.sort_unstable();
         selected.hash(&mut hasher);
@@ -686,7 +616,7 @@ impl ChiselApp {
                     model: model.as_ref(),
                     pose: kerosene_math::Pose::new(point, kerosene_math::Angles::ZERO),
                     // Half-solid: enough to read the shape, not so much it is
-                    // mistaken for a brush that has already been placed.
+                    // mistaken for something already placed.
                     opacity: 0.5,
                 }),
                 _ => None,
@@ -748,12 +678,9 @@ impl ChiselApp {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.document.revision().hash(&mut hasher);
         let selection = &self.document.selection;
-        let mut ids: Vec<u32> = selection.solids.iter().copied().collect();
-        ids.push(u32::MAX);
+        let mut ids: Vec<u32> = selection.meshes.iter().copied().collect();
         ids.extend(selection.entities.iter().copied());
-        ids.push(u32::MAX);
-        ids.extend(selection.meshes.iter().copied());
-        ids[..].sort_unstable();
+        ids.sort_unstable();
         ids.hash(&mut hasher);
         let mut faces: Vec<(u32, u32)> = selection.faces.iter().copied().collect();
         faces.sort_unstable();
@@ -989,15 +916,18 @@ impl ChiselApp {
         if self.tool.kind != ToolKind::Select {
             return;
         }
-        let Some(pivot) = self.document.selection_centre() else {
+        let Some(pivot) = self.gizmo_pivot() else {
             return;
         };
         let viewport = &self.viewports[index];
         let radius = crate::gizmo::world_radius(viewport, pivot, crate::gizmo::TARGET_PIXELS);
 
         // While dragging, show where the selection will land -- the same
-        // live preview a plain move or resize already gets.
-        if let Some(update) = self.gizmo_preview {
+        // live preview a plain move or resize already gets. Parts of a mesh
+        // are drawn as they will be by `draw_parts`.
+        if let Some(update) = self.gizmo_preview
+            && !self.picks_parts()
+        {
             let polygons = match update {
                 crate::gizmo::GizmoUpdate::Move(delta) => {
                     draw::ghost_outline(&self.document, delta)
@@ -1061,6 +991,15 @@ impl ChiselApp {
         }
     }
 
+    /// Where the gizmo is: in the middle of the parts that are picked, or of
+    /// the selection when whole objects are.
+    fn gizmo_pivot(&self) -> Option<Vec3> {
+        match self.picks_parts() {
+            true => self.document.parts_centre(),
+            false => self.document.selection_centre(),
+        }
+    }
+
     /// Move/rotate gizmo interaction: hit-test on press, preview while
     /// dragging, commit as one undo step on release. Returns whether the
     /// gizmo took this press, so a fall-through pick does not also fire.
@@ -1077,7 +1016,7 @@ impl ChiselApp {
         if self.tool.kind != ToolKind::Select {
             return false;
         }
-        let Some(pivot) = self.document.selection_centre() else {
+        let Some(pivot) = self.gizmo_pivot() else {
             return false;
         };
         let local = |pos: egui::Pos2| (pos.x - rect.min.x, pos.y - rect.min.y);
@@ -1113,21 +1052,14 @@ impl ChiselApp {
             if let Some(update) = self.gizmo_preview.take() {
                 match update {
                     crate::gizmo::GizmoUpdate::Move(delta) => {
-                        if delta.length() > 1e-4 {
-                            self.document.move_selection(delta);
-                            self.status = format!(
-                                "moved {} {} {}",
-                                kerosene_math::format_float(delta.x),
-                                kerosene_math::format_float(delta.y),
-                                kerosene_math::format_float(delta.z)
-                            );
+                        let delta = self.document.grid.snap_point(delta);
+                        if delta != Vec3::ZERO {
+                            self.gizmo_move(delta);
                         }
                     }
                     crate::gizmo::GizmoUpdate::Rotate(pivot, rotation) => {
                         if rotation != Quat::IDENTITY {
-                            self.document.rotate_selection(pivot, rotation);
-                            let (_, angle) = rotation.to_axis_angle();
-                            self.status = format!("rotated {:.1} degrees", angle.to_degrees());
+                            self.gizmo_rotate(pivot, rotation);
                         }
                     }
                 }
@@ -1136,6 +1068,32 @@ impl ChiselApp {
         }
 
         true
+    }
+
+    fn gizmo_move(&mut self, delta: Vec3) {
+        if self.picks_parts() {
+            self.move_parts(delta);
+            return;
+        }
+        self.document.move_selection(delta);
+        self.status = format!(
+            "moved {} {} {}",
+            kerosene_math::format_float(delta.x),
+            kerosene_math::format_float(delta.y),
+            kerosene_math::format_float(delta.z)
+        );
+    }
+
+    fn gizmo_rotate(&mut self, pivot: Vec3, rotation: Quat) {
+        let (_, angle) = rotation.to_axis_angle();
+        let done = format!("rotated {:.1} degrees", angle.to_degrees());
+        if self.picks_parts() {
+            let result = self.document.rotate_parts(pivot, rotation);
+            self.report_edit(&done, result);
+            return;
+        }
+        self.document.rotate_selection(pivot, rotation);
+        self.status = done;
     }
 
     /// Outline where a dragged selection will land, over the 3D image.
@@ -1188,14 +1146,17 @@ impl ChiselApp {
         let kind = self.viewports[index].kind;
 
         // A right-click picks the thing under the pointer and offers the
-        // context menu Hammer opens here: object properties, brush type, and
-        // so on. (Right-*drag* in the 3D pane still looks around; a click is
+        // context menu Hammer opens here: object properties, what a mesh is,
+        // and so on. (Right-*drag* in the 3D pane still looks around; a click is
         // a click.)
         if response.secondary_clicked()
             && let Some(pos) = response.interact_pointer_pos()
         {
             let (x, y) = local(pos);
-            self.select_at(index, x, y);
+            // Over parts that are picked, the menu is about them.
+            if !(self.picks_parts() && self.document.selection.has_parts()) {
+                self.select_at(index, x, y, false);
+            }
         }
         response.context_menu(|ui| self.context_menu(ui));
 
@@ -1244,20 +1205,20 @@ impl ChiselApp {
             self.fly(index, response, ui);
         }
 
-        // Corner, edge and face handles come before the tool: a click on
-        // one is a click on it, not on the brush behind it.
-        if self.element_input(index, rect, response, ui) {
+        // The gizmo is drawn over everything, so it is what a press on it
+        // means. Then the corners, edges and faces of a mesh, which come
+        // before the tool: a click on one is a click on it, not on the mesh.
+        if !kind.is_2d() && self.gizmo_input(index, rect, response, ui) {
+            return;
+        }
+        if self.part_input(index, rect, response, ui) || self.picks_parts() {
             return;
         }
 
         if !kind.is_2d() {
-            // The 3D pane otherwise picks but does not drag geometry: a free
-            // drag has no unambiguous depth. An axis or a rotation plane
-            // removes exactly that ambiguity, which is what makes the gizmo
-            // possible here where a plain drag is not -- see `gizmo_input`.
-            if self.gizmo_input(index, rect, response, ui) {
-                return;
-            }
+            // The 3D pane otherwise picks but does not drag whole objects: a
+            // free drag has no unambiguous depth, which an axis of the gizmo
+            // does.
             if self.tool.kind == ToolKind::Entity {
                 if response.clicked()
                     && let Some((hover_index, point)) = self.entity_hover
@@ -1284,7 +1245,7 @@ impl ChiselApp {
         // pointer has moved its threshold, and by then the point in hand is
         // no longer where the user pressed -- a resize grip hit-tested there
         // is why grabbing a corner sometimes fell through to a move and
-        // relocated the brush.
+        // relocated the mesh.
         if ui.input(|i| i.pointer.primary_pressed())
             && response.is_pointer_button_down_on()
             && let Some(pos) = response.interact_pointer_pos()

@@ -3,7 +3,7 @@
 //! the runtime holds them by, and the table of asset types.
 //!
 //! Every asset exists twice: a source a person edits (`.png`, `.kmat`,
-//! `.kmap`) and a compiled file the runtime loads. The runtime never reads
+//! `.kscene`) and a compiled file the runtime loads. The runtime never reads
 //! the first kind -- that rule is what lets the tools change a source
 //! format, check a compiled file for staleness, and package a game without
 //! special cases. This crate is the runtime's end of it.

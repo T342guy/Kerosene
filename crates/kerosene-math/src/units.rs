@@ -5,7 +5,7 @@
 //! the scale of everything else: a player is 72 ku tall, walks at 320 ku/s,
 //! and a comfortable corridor is about 128 ku wide. The choice is inherited
 //! from Quake and Source, and the reason to keep it is that it is a scale
-//! brush geometry works at -- powers of two land on architectural sizes, so a
+//! mesh geometry works at -- powers of two land on architectural sizes, so a
 //! grid of 16 ku gives doorways and stair risers that are already right.
 //!
 //! Naming them matters more than it sounds. A number with no unit on it is a
@@ -74,7 +74,7 @@ pub fn length_short(ku: f32) -> String {
     format!("{} ku", trim(ku))
 }
 
-/// Format a three-axis size, as a designer reads it off a brush.
+/// Format a three-axis size, as a designer reads it off a mesh.
 pub fn size(x: f32, y: f32, z: f32) -> String {
     format!(
         "{} x {} x {} ku ({:.2} x {:.2} x {:.2} m)",
@@ -158,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn sizes_read_the_way_a_brush_is_measured() {
+    fn sizes_read_the_way_a_mesh_is_measured() {
         assert_eq!(
             size(64.0, 128.0, 16.0),
             "64 x 128 x 16 ku (1.63 x 3.25 x 0.41 m)"

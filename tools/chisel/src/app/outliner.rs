@@ -17,7 +17,8 @@ pub struct OutlineRow {
     pub id: u32,
     pub classname: String,
     pub name: Option<String>,
-    pub brush: bool,
+    /// It has a shape of its own.
+    pub shaped: bool,
     pub hidden: bool,
 }
 
@@ -53,7 +54,7 @@ pub fn outline(document: &Document, filter: &str) -> Vec<(crate::icons::Kind, Ve
             id: entity.id,
             classname: entity.classname().to_string(),
             name,
-            brush: !entity.solids.is_empty(),
+            shaped: entity.has_meshes(),
             hidden: !document.entity_visible(entity),
         };
         if let Some((_, rows)) = families.iter_mut().find(|(k, _)| *k == kind) {

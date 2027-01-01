@@ -19,7 +19,7 @@ use kerosene_entity::{EntityId, EntityWorld};
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Switchable {
-    /// Whether it is switched off: neither drawn nor solid, for a brush;
+    /// Whether it is switched off: neither drawn nor solid, for a wall;
     /// deaf to what enters it, for a trigger.
     #[reflect(@Key("startdisabled"))]
     pub disabled: bool,

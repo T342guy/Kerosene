@@ -106,7 +106,7 @@ pub(super) static CHORDS: LazyLock<Vec<(Modifiers, Key, Action)>> = LazyLock::ne
         (NONE, Key::Delete, Action::Delete),
         (NONE, Key::Backspace, Action::Delete),
         (NONE, Key::Escape, Action::Cancel),
-        // The grid keys every brush editor has used for thirty years.
+        // The grid keys every mesh editor has used for thirty years.
         (NONE, Key::OpenBracket, Action::Finer),
         (NONE, Key::CloseBracket, Action::Coarser),
         (NONE, Key::F9, Action::Compile),
@@ -203,7 +203,7 @@ impl ChiselApp {
         }
     }
 
-    fn act(&mut self, ctx: &Context, action: Action) {
+    pub(super) fn act(&mut self, ctx: &Context, action: Action) {
         match action {
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
@@ -224,7 +224,7 @@ impl ChiselApp {
             Action::Paste => self.paste(),
             Action::Duplicate => {
                 // Offset by one grid step so the copy is visibly a copy
-                // rather than a second brush hidden inside the first.
+                // rather than a second mesh hidden inside the first.
                 let step = self.document.grid.size;
                 let n = self
                     .document
@@ -244,6 +244,11 @@ impl ChiselApp {
                 }
             }
             Action::Delete => {
+                if self.picks_parts() && self.document.selection.has_parts() {
+                    let result = self.document.delete_parts();
+                    self.report_edit("deleted", result);
+                    return;
+                }
                 let n = self.document.delete_selection();
                 if n > 0 {
                     self.status = format!("deleted {n}")
@@ -251,9 +256,10 @@ impl ChiselApp {
             }
             Action::Cancel => {
                 self.tool.cancel();
-                self.element_drag = None;
-                if !self.elements.is_empty() {
-                    self.elements.clear();
+                self.part_drag = None;
+                self.marquee = None;
+                if self.picks_parts() && self.document.selection.has_parts() {
+                    self.document.selection.clear_parts();
                     return;
                 }
                 // A laid clip line goes first; the selection only if
@@ -293,8 +299,7 @@ impl ChiselApp {
             }
             Action::Shortcuts => self.show_shortcuts = !self.show_shortcuts,
             Action::SelectMode(mode) => {
-                self.tool.set_kind(ToolKind::Select);
-                self.select_mode = mode;
+                self.set_select_mode(mode);
                 self.status = format!("select: {}", mode.label());
             }
             Action::CycleTextureMode => {

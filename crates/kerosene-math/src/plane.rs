@@ -17,7 +17,7 @@ pub enum PlaneSide {
 
 /// A plane's orientation, cached so traces can take axial fast paths.
 ///
-/// The overwhelming majority of planes in a brush-built map are axis-aligned,
+/// The overwhelming majority of planes in a hand-built map are axis-aligned,
 /// and knowing that up front turns a dot product into a single component read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -70,11 +70,11 @@ impl Plane {
         }
     }
 
-    /// Plane from three points in the `.kmap` / Quake `.map` brush convention.
+    /// Plane from three points in the `.kscene` / Quake `.map` convention.
     ///
     /// The three points are listed **clockwise when viewed from the front of
     /// the face**, so the normal comes out as `(p0 - p1) x (p2 - p1)`. This
-    /// looks like the wrong cross product and is not: every brush face ever
+    /// looks like the wrong cross product and is not: every face ever
     /// written to a `.map`-lineage file depends on exactly this ordering.
     ///
     /// Returns `None` if the points are collinear.
@@ -91,7 +91,7 @@ impl Plane {
     }
 
     /// Plane from three points wound counter-clockwise about the normal --
-    /// the usual convention everywhere outside brush files.
+    /// the usual convention everywhere outside map files.
     pub fn from_points_ccw(p0: Vec3, p1: Vec3, p2: Vec3) -> Option<Self> {
         let n = (p1 - p0).cross(p2 - p0);
         if n.length_squared() < 1e-12 {

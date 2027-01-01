@@ -2,7 +2,7 @@
 //! Getting around a big map: go to an object by id or name, and camera
 //! bookmarks.
 //!
-//! Cleave's warnings say `brush 12`, and a level with four hundred brushes
+//! Cleave's warnings say `mesh 12`, and a level with four hundred meshes
 //! and a `logic_relay` named three weeks ago is not navigated by scrolling.
 
 use super::*;

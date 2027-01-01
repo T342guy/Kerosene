@@ -172,16 +172,7 @@ pub fn build(
     // How far one face of the curve turns from the next, in degrees.
     let mut turn = 360.0 / sides as f32;
     match shape {
-        Shape::Box => {
-            let at = |u: f32, v: f32| (pick(bounds, a, u), pick(bounds, b, v));
-            let square = vec![at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
-            draft.sweep(
-                bounds,
-                [a, b, axis],
-                vec![flat(square)],
-                vec![vec![0, 1, 2, 3]],
-            );
-        }
+        Shape::Box => return Some(Mesh::cube(bounds, material)),
         Shape::Wedge => {
             let at = |u: f32, v: f32| (pick(bounds, a, u), pick(bounds, axis, v));
             let side = vec![at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0)];
@@ -236,9 +227,28 @@ pub fn build(
 }
 
 impl Mesh {
-    /// A box.
+    /// A box. Its faces look up, down, +X, -X, +Y and -Y, in that order.
     pub fn cube(bounds: Aabb, material: &str) -> Mesh {
-        build(Shape::Box, bounds, 2, &Options::default(), material).unwrap_or_else(|| Mesh::new(0))
+        let mut mesh = Mesh::new(0);
+        mesh.vertices = (0..8)
+            .map(|i| {
+                let far = Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32);
+                bounds.min + bounds.size() * far
+            })
+            .collect();
+        for corners in [
+            [4, 6, 7, 5],
+            [0, 1, 3, 2],
+            [1, 5, 7, 3],
+            [0, 2, 6, 4],
+            [2, 3, 7, 6],
+            [0, 4, 5, 1],
+        ] {
+            let points = corners.map(|i: u32| mesh.vertices[i as usize]);
+            mesh.faces
+                .push(MeshFace::new(0, corners.to_vec(), &points, material));
+        }
+        mesh
     }
 }
 

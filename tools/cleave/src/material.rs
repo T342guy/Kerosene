@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Tool materials: how a material name decides what a brush *means*.
+//! Tool materials: how a material name decides what a mesh *means*.
 //!
 //! Source encodes compile-time intent in the texture applied to a face: a
-//! brush textured `tools/toolsclip` blocks players but never renders. Kerosene
+//! mesh textured `tools/toolsclip` blocks players but never renders. Kerosene
 //! keeps the convention, with shorter names, because it is genuinely good
 //! design: the level designer expresses intent with the same tool they use for
 //! everything else, and it is visible in the 3D view.
@@ -15,7 +15,7 @@ use kerosene_world::{contents, surf};
 /// What a material means to the compiler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MaterialFlags {
-    /// Contents this material contributes to its brush.
+    /// Contents this material contributes to its mesh.
     pub contents: u32,
     /// Surface flags for faces wearing it.
     pub surface: u32,
@@ -146,18 +146,18 @@ pub fn contents_words(contents: u32) -> String {
     what.join(", ")
 }
 
-/// What a brush made of these materials compiles as.
+/// What a mesh made of these materials compiles as.
 ///
-/// The same rule the compiler uses, so the editor can say what a brush *is*
+/// The same rule the compiler uses, so the editor can say what a mesh *is*
 /// before anyone runs a compile to find out. Two parts of that rule surprise
 /// people, and both are worth saying out loud:
 ///
-/// * A single tool face changes the whole brush. `SOLID` is the absence of
+/// * A single tool face changes the whole mesh. `SOLID` is the absence of
 ///   anything more specific, so one `tools/clip` face on an otherwise ordinary
-///   box makes the box a clip brush -- it stops being a wall.
+///   box makes the box a clip mesh -- it stops being a wall.
 /// * A class can overrule the faces entirely. A `trigger_multiple` is a
 ///   trigger whatever it is textured with.
-pub fn describe_brush(materials: &[String], classname: Option<&str>) -> String {
+pub fn describe_mesh(materials: &[String], classname: Option<&str>) -> String {
     let by_class = classname.and_then(contents_for_classname);
     let contents = by_class.unwrap_or_else(|| {
         resolve_contents_of(
@@ -231,7 +231,7 @@ pub fn is_known_tool(material: &str) -> bool {
     )
 }
 
-/// Contents implied by an entity's classname, overriding its brushes'.
+/// Contents implied by an entity's classname, overriding its meshes'.
 ///
 /// A `trigger_multiple` is a trigger whatever its faces are textured with.
 /// This is the same override Source applies, and it is why a designer does not
@@ -248,7 +248,7 @@ pub fn contents_for_classname(classname: &str) -> Option<u32> {
         "ladder" => Some(contents::LADDER),
         // A door or platform moves, so traces have to know it is not the world.
         "door" | "door_rotating" | "movelinear" | "platform" | "rotating" | "tracktrain"
-        | "brush" => Some(contents::SOLID | contents::MOVEABLE),
+        | "wall" => Some(contents::SOLID | contents::MOVEABLE),
         _ => None,
     }
 }
@@ -279,7 +279,7 @@ mod tests {
         assert!(f.contents & contents::PLAYER_CLIP != 0);
         assert!(
             f.contents & contents::SOLID == 0,
-            "a clip brush is not world solid"
+            "a clip mesh is not world solid"
         );
         assert!(
             contents::MASK_SHOT & f.contents == 0,
@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn classnames_override_brush_contents() {
+    fn classnames_override_mesh_contents() {
         assert_eq!(contents_for_classname("detail"), Some(contents::SOLID));
         assert_eq!(
             contents_for_classname("trigger_multiple"),
@@ -409,38 +409,38 @@ mod tests {
     }
 
     #[test]
-    fn a_brush_is_described_by_what_it_will_compile_as() {
-        assert_eq!(describe_brush(&["dev/grid".into()], None), "solid");
+    fn a_mesh_is_described_by_what_it_will_compile_as() {
+        assert_eq!(describe_mesh(&["dev/grid".into()], None), "solid");
         assert_eq!(
-            describe_brush(&["tools/clip".into()], None),
+            describe_mesh(&["tools/clip".into()], None),
             "blocks players"
         );
         assert_eq!(
-            describe_brush(&["tools/trigger".into()], None),
+            describe_mesh(&["tools/trigger".into()], None),
             "a trigger volume"
         );
     }
 
     #[test]
-    fn one_tool_face_changes_what_the_whole_brush_is() {
+    fn one_tool_face_changes_what_the_whole_mesh_is() {
         // Solid is the absence of anything more specific, so a single
         // `tools/clip` face on an otherwise ordinary box stops the box being
         // a wall. It is the compiler's rule and it surprises everybody, which
         // is precisely why the editor has to say so.
         let mixed = vec!["tools/clip".into(), "dev/grid".into(), "dev/grid".into()];
-        assert_eq!(describe_brush(&mixed, None), "blocks players");
+        assert_eq!(describe_mesh(&mixed, None), "blocks players");
         assert_ne!(
-            describe_brush(&mixed, None),
-            describe_brush(&["dev/grid".into()], None)
+            describe_mesh(&mixed, None),
+            describe_mesh(&["dev/grid".into()], None)
         );
     }
 
     #[test]
     fn a_class_that_decides_its_own_contents_says_so() {
         // A trigger_multiple is a trigger whatever its faces wear, and
-        // someone wondering why their world-textured brush is not solid
+        // someone wondering why their world-textured mesh is not solid
         // deserves to be told here rather than after a compile.
-        let said = describe_brush(&["dev/grid".into()], Some("trigger_multiple"));
+        let said = describe_mesh(&["dev/grid".into()], Some("trigger_multiple"));
         assert!(said.starts_with("a trigger volume"), "{said}");
         assert!(said.contains("trigger_multiple"), "{said}");
     }
@@ -449,7 +449,7 @@ mod tests {
     fn a_door_is_described_as_something_that_moves() {
         // Which is why it is its own model, and why the renderer has to draw
         // it separately from the world.
-        let said = describe_brush(&["dev/door".into()], Some("door"));
+        let said = describe_mesh(&["dev/door".into()], Some("door"));
         assert!(said.contains("solid"), "{said}");
         assert!(said.contains("moves"), "{said}");
     }
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn a_class_the_compiler_has_no_opinion_about_falls_back_to_the_faces() {
         assert_eq!(
-            describe_brush(&["dev/grid".into()], Some("info_target")),
+            describe_mesh(&["dev/grid".into()], Some("info_target")),
             "solid"
         );
     }
@@ -487,7 +487,7 @@ mod tests {
         // The same override triggers get: a designer should not have to
         // texture every face of a ladder by hand to make the class work.
         assert_eq!(contents_for_classname("ladder"), Some(contents::LADDER));
-        let described = describe_brush(&["dev/grid".to_string()], Some("ladder"));
+        let described = describe_mesh(&["dev/grid".to_string()], Some("ladder"));
         assert!(described.to_lowercase().contains("ladder"), "{described}");
     }
 }

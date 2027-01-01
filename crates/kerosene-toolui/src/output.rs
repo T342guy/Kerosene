@@ -330,7 +330,7 @@ mod tests {
                 Line::classified("--- textures ---"),
                 Line::classified("warning: grid.png has no mips"),
                 Line::classified("compiled dev/grid"),
-                Line::classified("error: arena leaks"),
+                Line::classified("error: arena has no start"),
                 Line::classified("done"),
             ],
             running: false,
@@ -340,13 +340,13 @@ mod tests {
 
     #[test]
     fn lines_are_classified_by_how_they_start() {
-        assert_eq!(Level::of("error: map leaks"), Level::Error);
-        assert_eq!(Level::of("  Error: leaks"), Level::Error);
+        assert_eq!(Level::of("error: no such map"), Level::Error);
+        assert_eq!(Level::of("  Error: no such map"), Level::Error);
         assert_eq!(Level::of("FAILED: no such file"), Level::Error);
         assert_eq!(Level::of("warning: 3 materials unbuilt"), Level::Warn);
         assert_eq!(Level::of("--- cleave ---"), Level::Stage);
         assert_eq!(Level::of("done: maps/arena.kscene_c"), Level::Ok);
-        assert_eq!(Level::of("compiling 12 brushes"), Level::Info);
+        assert_eq!(Level::of("compiling 12 meshes"), Level::Info);
     }
 
     #[test]

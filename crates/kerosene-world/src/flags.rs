@@ -37,7 +37,7 @@ pub mod contents {
     pub const MASK_SHOT: u32 = SOLID | MOVEABLE | WINDOW | GRATE;
     /// Everything that blocks line of sight.
     pub const MASK_OPAQUE: u32 = SOLID | MOVEABLE | OPAQUE;
-    /// Everything solid to a thing with no clip brushes of its own -- the
+    /// Everything solid to a thing with no clip meshes of its own -- the
     /// same set as `MASK_SHOT`, kept as its own name for traces that mean
     /// "the world" rather than "a bullet".
     pub const MASK_SOLID: u32 = SOLID | MOVEABLE | WINDOW | GRATE;

@@ -71,7 +71,7 @@ impl<'a> Lexer<'a> {
                 continue;
             }
             // Block comments; not in Valve's parser, but harmless to accept
-            // and genuinely useful for commenting out a slab of brushes.
+            // and genuinely useful for commenting out a slab of meshes.
             if self.src[self.pos..].starts_with(b"/*") {
                 self.pos += 2;
                 while self.pos < self.src.len() && !self.src[self.pos..].starts_with(b"*/") {

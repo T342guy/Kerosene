@@ -275,7 +275,9 @@ impl ChiselApp {
             ui.close();
         }
         if menu_item_enabled(ui, has_selection, "Carve", Some("ctrl-shift-C"))
-            .on_hover_text("Take the selected brushes out of every world brush they overlap.")
+            .on_hover_text(
+                "Take the selected meshes out of everything they reach into, and delete them.",
+            )
             .clicked()
         {
             self.carve();
@@ -285,26 +287,12 @@ impl ChiselApp {
             self.show_hollow = true;
             ui.close();
         }
-        if menu_item_enabled(
-            ui,
-            self.document.selected_solid_ids().len() > 1,
-            "Merge brushes",
-            None,
-        )
-        .on_hover_text("Make the selected brushes one, when together they are convex.")
-        .clicked()
-        {
-            self.merge_brushes();
-            ui.close();
-        }
-        if menu_item_enabled(ui, has_selection, "Convert to mesh", None)
-            .on_hover_text(
-                "Turn the selected world brushes into polygon meshes, to be sculpted corner by \
-                 corner.",
-            )
+        let several = self.document.selected_mesh_ids().len() > 1;
+        if menu_item_enabled(ui, several, "Join meshes", None)
+            .on_hover_text("Make one mesh of the selected ones, without the faces between them.")
             .clicked()
         {
-            self.convert_to_mesh();
+            self.join_meshes();
             ui.close();
         }
         ui.separator();

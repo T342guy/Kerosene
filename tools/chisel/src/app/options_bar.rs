@@ -59,51 +59,15 @@ impl ChiselApp {
         ui.label(theme::caption("pick"));
         for mode in SelectMode::all() {
             if ui
-                .selectable_label(self.select_mode == mode, mode.label())
+                .selectable_label(self.tool.select_mode == mode, mode.label())
                 .on_hover_text(mode.describe())
                 .clicked()
             {
-                self.select_mode = mode;
+                self.set_select_mode(mode);
             }
         }
         options_gap(ui);
-        match self.select_mode {
-            SelectMode::Face => {
-                ui.label(theme::caption("extrude"));
-                ui.add(
-                    egui::DragValue::new(&mut self.extrude_distance)
-                        .range(1.0..=4096.0)
-                        .speed(self.document.grid.size.max(1.0) * 0.1),
-                );
-                let n = self.document.selection.faces.len();
-                if ui
-                    .add_enabled(n > 0, egui::Button::new("extrude"))
-                    .on_hover_text("Grow a new brush off each picked face, this far out.")
-                    .on_disabled_hover_text("Pick a face first.")
-                    .clicked()
-                {
-                    let distance = self.extrude_distance;
-                    self.extrude_faces(distance);
-                }
-                options_gap(ui);
-            }
-            SelectMode::Vertex | SelectMode::Edge => {
-                ui.label(theme::caption(format!("{} picked", self.elements.len())));
-                options_gap(ui);
-            }
-            SelectMode::Object => {
-                if self.document.selected_solid_ids().len() > 1
-                    && ui
-                        .button("merge")
-                        .on_hover_text(
-                            "Make the selected brushes one, when together they are convex.",
-                        )
-                        .clicked()
-                {
-                    self.merge_brushes();
-                }
-            }
-        }
+        self.mesh_options(ui);
         ui.label(theme::caption("gizmo"));
         for (mode, glyph, label, tip) in [
             (
@@ -155,6 +119,47 @@ impl ChiselApp {
         )));
     }
 
+    /// What there is to do to what is picked.
+    fn mesh_options(&mut self, ui: &mut egui::Ui) {
+        let faces = self.document.selection.faces.len();
+        let picked =
+            faces + self.document.selection.edges.len() + self.document.selection.vertices.len();
+        match self.tool.select_mode {
+            SelectMode::Object => {
+                if self.document.selected_mesh_ids().len() > 1
+                    && ui
+                        .button("join")
+                        .on_hover_text("Make one mesh of the selected ones.")
+                        .clicked()
+                {
+                    self.join_meshes();
+                }
+            }
+            SelectMode::Face => {
+                ui.label(theme::caption("extrude"));
+                ui.add(
+                    egui::DragValue::new(&mut self.extrude_distance)
+                        .range(1.0..=4096.0)
+                        .speed(self.document.grid.size.max(1.0) * 0.1),
+                );
+                if ui
+                    .add_enabled(faces > 0, egui::Button::new("extrude"))
+                    .on_hover_text("Push the picked faces out this far, with new faces behind.")
+                    .on_disabled_hover_text("Pick a face first.")
+                    .clicked()
+                {
+                    let distance = self.extrude_distance;
+                    self.extrude(distance);
+                }
+                options_gap(ui);
+            }
+            SelectMode::Vertex | SelectMode::Edge => {
+                ui.label(theme::caption(format!("{picked} picked")));
+                options_gap(ui);
+            }
+        }
+    }
+
     /// The current material as a swatch and a name; a click opens the
     /// browser.
     pub(super) fn material_chip(&mut self, ui: &mut egui::Ui) {
@@ -164,14 +169,14 @@ impl ChiselApp {
             .add(egui::Button::image(
                 egui::Image::new(&thumbnail).fit_to_exact_size(egui::vec2(20.0, 20.0)),
             ))
-            .on_hover_text("New brushes wear this. Click to pick another  (M)")
+            .on_hover_text("What you make next wears this. Click to pick another  (M)")
             .clicked();
         let named = ui
             .add(
                 egui::Label::new(theme::mono(&material).color(colors::ACCENT))
                     .sense(egui::Sense::click()),
             )
-            .on_hover_text("New brushes wear this. Click to pick another  (M)")
+            .on_hover_text("What you make next wears this. Click to pick another  (M)")
             .clicked();
         if clicked || named {
             self.show_assets = true;
@@ -180,8 +185,8 @@ impl ChiselApp {
     }
 
     fn shape_options(&mut self, ui: &mut egui::Ui) {
-        use crate::shapes::{MAX_SIDES, MIN_SIDES, Shape};
-        for shape in Shape::all() {
+        use kerosene_map::shapes::{LEAST_SIDES, MOST_SIDES, Shape};
+        for shape in Shape::ALL {
             let selected = self.tool.shape == shape;
             if ui
                 .selectable_label(selected, shape.label())
@@ -194,35 +199,36 @@ impl ChiselApp {
         }
         let shape = self.tool.shape;
         let options = &mut self.tool.shape_options;
-        if shape.uses_sides() || shape.uses_arc() || shape.uses_wall() {
-            options_gap(ui);
-        }
-        if shape.uses_sides() {
-            let label = if shape == Shape::Stairs {
-                "steps"
-            } else {
-                "sides"
-            };
-            ui.label(theme::caption(label));
-            ui.add(egui::DragValue::new(&mut options.sides).range(MIN_SIDES..=MAX_SIDES))
+        options_gap(ui);
+        if let Some(what) = shape.sides() {
+            ui.label(theme::caption(what));
+            ui.add(egui::DragValue::new(&mut options.sides).range(LEAST_SIDES..=MOST_SIDES))
                 .on_hover_text(
-                    "More segments read as smoother and cost the compiler more faces. \
-                     Eight is round enough for a pillar you walk past.",
+                    "More is rounder, and costs more to draw and to light. Eight is round \
+                     enough for a pillar you walk past.",
                 );
         }
-        if shape.uses_arc() {
+        if let Some(what) = shape.rings() {
+            ui.label(theme::caption(what));
+            ui.add(egui::DragValue::new(&mut options.rings).range(LEAST_SIDES..=MOST_SIDES));
+        }
+        if let Some(most) = shape.most_arc() {
             ui.label(theme::caption("arc"));
             ui.add(
                 egui::DragValue::new(&mut options.arc)
-                    .range(15.0..=360.0)
+                    .range(15.0..=most)
                     .suffix(" deg"),
             )
-            .on_hover_text("Degrees. 180 is a doorway, 360 a ring.");
+            .on_hover_text("How much of a turn it makes.");
         }
-        if shape.uses_wall() {
+        if shape.has_wall() {
             ui.label(theme::caption("wall"));
-            ui.add(egui::DragValue::new(&mut options.wall).range(4.0..=256.0))
-                .on_hover_text("How thick the arch is, in kerosene units.");
+            ui.add(egui::DragValue::new(&mut options.wall).range(1.0..=1024.0))
+                .on_hover_text("How thick it is, in kerosene units.");
+        }
+        if shape.is_curved() {
+            ui.checkbox(&mut options.smooth, "smooth")
+                .on_hover_text("Shade it as the curve it stands for, and not as flat faces.");
         }
     }
 

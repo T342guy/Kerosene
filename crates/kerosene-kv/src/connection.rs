@@ -25,7 +25,7 @@ pub enum ParseConnectionError {
 /// times. Chisel edits these directly, and the engine walks them at runtime.
 ///
 /// It lives here, beside the other value encodings, because the same
-/// string is written into a `.kmap` and read back out of a compiled map's
+/// string is written into a `.kscene` and read back out of a compiled map's
 /// entity lump: the source format and the runtime share it, and neither
 /// should have to link the other to read it.
 #[derive(Clone, Debug, PartialEq)]

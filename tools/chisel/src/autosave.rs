@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Autosave: the map as it stands, written beside the map every minute.
 //!
-//! The copy is `arena.kmap~`, never `arena.kmap`: the map is only ever
+//! The copy is `arena.kscene~`, never `arena.kscene`: the map is only ever
 //! written by a save the designer asked for, so a crash or a bad afternoon
 //! cannot overwrite the last good version with a worse one. The `~` also
-//! keeps the copy out of every scan for maps, which look for `.kmap`. A save
+//! keeps the copy out of every scan for maps, which look for `.kscene`. A save
 //! removes it, and opening a map that has a newer one asks whether to
 //! recover it.
 
@@ -16,11 +16,11 @@ use std::time::SystemTime;
 pub const INTERVAL: f64 = 60.0;
 
 /// Where the autosave of a map lives. A map with no file yet gets
-/// `untitled.kmap~` in the project's `maps/`.
+/// `untitled.kscene~` in the project's `maps/`.
 pub fn path_for(map: Option<&Path>, content_root: &Path) -> PathBuf {
     let base = map
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| content_root.join("maps").join("untitled.kmap"));
+        .unwrap_or_else(|| content_root.join("maps").join("untitled.kscene"));
     let mut name = base.file_name().unwrap_or_default().to_os_string();
     name.push("~");
     base.with_file_name(name)
@@ -74,25 +74,25 @@ mod tests {
 
     #[test]
     fn the_copy_sits_beside_the_map_under_another_extension() {
-        let p = path_for(Some(Path::new("/p/maps/arena.kmap")), Path::new("/p"));
-        assert_eq!(p, Path::new("/p/maps/arena.kmap~"));
-        assert_ne!(p.extension().unwrap(), "kmap");
+        let p = path_for(Some(Path::new("/p/maps/arena.kscene")), Path::new("/p"));
+        assert_eq!(p, Path::new("/p/maps/arena.kscene~"));
+        assert_ne!(p.extension().unwrap(), "kscene");
     }
 
     #[test]
     fn a_map_with_no_file_gets_a_name_in_the_project() {
         let p = path_for(None, Path::new("/p"));
-        assert_eq!(p, Path::new("/p/maps/untitled.kmap~"));
+        assert_eq!(p, Path::new("/p/maps/untitled.kscene~"));
     }
 
     #[test]
     fn write_then_remove() {
         let dir = std::env::temp_dir().join(format!("chisel-autosave-{}", std::process::id()));
-        let path = dir.join("m.kmap~");
+        let path = dir.join("m.kscene~");
         write(&Map::new(), &path).unwrap();
         assert!(path.exists());
         assert!(
-            is_newer(&path, Some(&dir.join("m.kmap"))),
+            is_newer(&path, Some(&dir.join("m.kscene"))),
             "no map: the copy is all there is"
         );
         remove(&path);

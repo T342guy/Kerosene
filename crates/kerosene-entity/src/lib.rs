@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! The entity system and its I/O graph.
 //!
-//! Alongside brush geometry, entity I/O is what makes a Source level a level
+//! Alongside geometry, entity I/O is what makes a Source level a level
 //! rather than a model. A button's `OnPressed` fires a door's `Open` after a
 //! delay; the door's `OnFullyOpen` fires a relay; the relay fires three more
 //! things. No scripting language, no code -- just outputs wired to inputs in

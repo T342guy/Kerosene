@@ -20,8 +20,8 @@
 //!   sloped surface is not foreshortened.
 //! * **Justify** -- push the texture to an edge or the middle of the face.
 
-use kerosene_map::{Side, Solid, TextureAxis};
-use kerosene_math::{Plane, Vec3, Winding};
+use kerosene_map::{MeshFace, TextureAxis};
+use kerosene_math::{Plane, Vec3};
 
 /// Which edge to push a texture towards.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,15 +52,15 @@ impl Justify {
 ///
 /// Returned in texels rather than normalised, because the texture's size is
 /// not known here and every operation below works in texels anyway.
-pub fn texel_bounds(side: &Side, winding: &Winding) -> Option<((f32, f32), (f32, f32))> {
-    if winding.points.is_empty() {
+pub fn texel_bounds(face: &MeshFace, points: &[Vec3]) -> Option<((f32, f32), (f32, f32))> {
+    if points.is_empty() {
         return None;
     }
     let mut min = (f32::MAX, f32::MAX);
     let mut max = (f32::MIN, f32::MIN);
-    for point in &winding.points {
-        let u = point.dot(side.uaxis.axis) / side.uaxis.safe_scale() + side.uaxis.offset;
-        let v = point.dot(side.vaxis.axis) / side.vaxis.safe_scale() + side.vaxis.offset;
+    for point in points {
+        let u = point.dot(face.uaxis.axis) / face.uaxis.safe_scale() + face.uaxis.offset;
+        let v = point.dot(face.vaxis.axis) / face.vaxis.safe_scale() + face.vaxis.offset;
         min = (min.0.min(u), min.1.min(v));
         max = (max.0.max(u), max.1.max(v));
     }
@@ -68,11 +68,11 @@ pub fn texel_bounds(side: &Side, winding: &Winding) -> Option<((f32, f32), (f32,
 }
 
 /// Multiply both scales, keeping the texture anchored where it is.
-pub fn scale_by(side: &mut Side, factor_u: f32, factor_v: f32) {
+pub fn scale_by(face: &mut MeshFace, factor_u: f32, factor_v: f32) {
     set_scale(
-        side,
-        side.uaxis.scale * factor_u,
-        side.vaxis.scale * factor_v,
+        face,
+        face.uaxis.scale * factor_u,
+        face.vaxis.scale * factor_v,
     );
 }
 
@@ -82,9 +82,9 @@ pub fn scale_by(side: &mut Side, factor_u: f32, factor_v: f32) {
 /// dividing by it produces infinite texture coordinates that poison the
 /// lightmap packer several stages later. Refusing it here is cheaper than
 /// finding it there.
-pub fn set_scale(side: &mut Side, u: f32, v: f32) {
-    side.uaxis.scale = clean_scale(u);
-    side.vaxis.scale = clean_scale(v);
+pub fn set_scale(face: &mut MeshFace, u: f32, v: f32) {
+    face.uaxis.scale = clean_scale(u);
+    face.vaxis.scale = clean_scale(v);
 }
 
 fn clean_scale(v: f32) -> f32 {
@@ -96,14 +96,14 @@ fn clean_scale(v: f32) -> f32 {
 }
 
 /// Move the texture across the face, in texels.
-pub fn shift_by(side: &mut Side, u: f32, v: f32) {
-    side.uaxis.offset += u;
-    side.vaxis.offset += v;
+pub fn shift_by(face: &mut MeshFace, u: f32, v: f32) {
+    face.uaxis.offset += u;
+    face.vaxis.offset += v;
 }
 
-pub fn set_shift(side: &mut Side, u: f32, v: f32) {
-    side.uaxis.offset = if u.is_finite() { u } else { 0.0 };
-    side.vaxis.offset = if v.is_finite() { v } else { 0.0 };
+pub fn set_shift(face: &mut MeshFace, u: f32, v: f32) {
+    face.uaxis.offset = if u.is_finite() { u } else { 0.0 };
+    face.vaxis.offset = if v.is_finite() { v } else { 0.0 };
 }
 
 /// Turn the texture within the face's plane, in degrees.
@@ -111,38 +111,36 @@ pub fn set_shift(side: &mut Side, u: f32, v: f32) {
 /// The offsets are recomputed so the texture pivots about the face's centre
 /// rather than about the world origin -- otherwise rotating a face a long way
 /// from the origin flings its texture off somewhere unreachable.
-pub fn rotate_by(side: &mut Side, plane: &Plane, winding: &Winding, degrees: f32) {
-    let pivot = winding.center();
+pub fn rotate_by(face: &mut MeshFace, plane: &Plane, points: &[Vec3], degrees: f32) {
+    let pivot = points.iter().sum::<Vec3>() / points.len().max(1) as f32;
     let before = (
-        pivot.dot(side.uaxis.axis) / side.uaxis.safe_scale() + side.uaxis.offset,
-        pivot.dot(side.vaxis.axis) / side.vaxis.safe_scale() + side.vaxis.offset,
+        pivot.dot(face.uaxis.axis) / face.uaxis.safe_scale() + face.uaxis.offset,
+        pivot.dot(face.vaxis.axis) / face.vaxis.safe_scale() + face.vaxis.offset,
     );
 
-    let (u, v) = kerosene_map::texture::rotate_axes(plane, side.uaxis, side.vaxis, degrees);
-    side.uaxis = u;
-    side.vaxis = v;
-    side.rotation = (side.rotation + degrees).rem_euclid(360.0);
+    let (u, v) = kerosene_map::texture::rotate_axes(plane, face.uaxis, face.vaxis, degrees);
+    face.uaxis = u;
+    face.vaxis = v;
 
     // Put the pivot back where it was in texture space.
-    side.uaxis.offset = before.0 - pivot.dot(side.uaxis.axis) / side.uaxis.safe_scale();
-    side.vaxis.offset = before.1 - pivot.dot(side.vaxis.axis) / side.vaxis.safe_scale();
+    face.uaxis.offset = before.0 - pivot.dot(face.uaxis.axis) / face.uaxis.safe_scale();
+    face.vaxis.offset = before.1 - pivot.dot(face.vaxis.axis) / face.vaxis.safe_scale();
 }
 
 /// Give the face the default world-aligned projection.
 ///
 /// What every face starts with, and what makes the faces of a long wall share
 /// a continuous texture rather than each starting over.
-pub fn align_to_world(side: &mut Side, plane: &Plane) {
+pub fn align_to_world(face: &mut MeshFace, plane: &Plane) {
     let scale = (
-        side.uaxis.scale.abs().max(1e-4),
-        side.vaxis.scale.abs().max(1e-4),
+        face.uaxis.scale.abs().max(1e-4),
+        face.vaxis.scale.abs().max(1e-4),
     );
     let (mut u, mut v) = kerosene_map::texture::default_axes_for_plane(plane, 0.25);
     u.scale = scale.0;
     v.scale = scale.1;
-    side.uaxis = u;
-    side.vaxis = v;
-    side.rotation = 0.0;
+    face.uaxis = u;
+    face.vaxis = v;
 }
 
 /// Lay the texture in the face's own plane.
@@ -151,7 +149,7 @@ pub fn align_to_world(side: &mut Side, plane: &Plane) {
 /// this makes it square again, at the cost of no longer lining up with the
 /// faces around it. Which one you want depends on the surface, which is why
 /// both are here.
-pub fn align_to_face(side: &mut Side, plane: &Plane) {
+pub fn align_to_face(face: &mut MeshFace, plane: &Plane) {
     let normal = plane.normal;
     // Any vector not parallel to the normal gives a starting tangent; the
     // world axis the face is least aligned with is the stablest choice.
@@ -166,25 +164,24 @@ pub fn align_to_face(side: &mut Side, plane: &Plane) {
         return;
     }
 
-    side.uaxis = TextureAxis::new(u, 0.0, side.uaxis.scale.abs().max(1e-4));
-    side.vaxis = TextureAxis::new(v, 0.0, side.vaxis.scale.abs().max(1e-4));
-    side.rotation = 0.0;
+    face.uaxis = TextureAxis::new(u, 0.0, face.uaxis.scale.abs().max(1e-4));
+    face.vaxis = TextureAxis::new(v, 0.0, face.vaxis.scale.abs().max(1e-4));
 }
 
 /// Push the texture to an edge, the centre, or make it span the face once.
-pub fn justify(side: &mut Side, winding: &Winding, how: Justify, texture: (u32, u32)) {
+pub fn justify(face: &mut MeshFace, points: &[Vec3], how: Justify, texture: (u32, u32)) {
     let (width, height) = (texture.0.max(1) as f32, texture.1.max(1) as f32);
 
     if how == Justify::Fit {
         // Work out the face's extent along each axis in world units, then
         // choose the scale that makes the texture cover it exactly once.
-        let span = axis_span(side, winding);
+        let span = axis_span(face, points);
         if span.0 > 1e-4 && span.1 > 1e-4 {
-            set_scale(side, span.0 / width, span.1 / height);
+            set_scale(face, span.0 / width, span.1 / height);
         }
     }
 
-    let Some((min, max)) = texel_bounds(side, winding) else {
+    let Some((min, max)) = texel_bounds(face, points) else {
         return;
     };
     let (du, dv) = match how {
@@ -203,33 +200,23 @@ pub fn justify(side: &mut Side, winding: &Winding, how: Justify, texture: (u32, 
     } else {
         (du, dv)
     };
-    shift_by(side, du, dv);
+    shift_by(face, du, dv);
 }
 
 /// How far the face reaches along each texture axis, in world units.
-fn axis_span(side: &Side, winding: &Winding) -> (f32, f32) {
+fn axis_span(face: &MeshFace, points: &[Vec3]) -> (f32, f32) {
     let mut min = (f32::MAX, f32::MAX);
     let mut max = (f32::MIN, f32::MIN);
-    for point in &winding.points {
-        let u = point.dot(side.uaxis.axis);
-        let v = point.dot(side.vaxis.axis);
+    for point in points {
+        let u = point.dot(face.uaxis.axis);
+        let v = point.dot(face.vaxis.axis);
         min = (min.0.min(u), min.1.min(v));
         max = (max.0.max(u), max.1.max(v));
     }
-    if winding.points.is_empty() {
+    if points.is_empty() {
         return (0.0, 0.0);
     }
     (max.0 - min.0, max.1 - min.1)
-}
-
-/// The winding of one side of a solid, for the operations that need the
-/// face's shape.
-pub fn winding_of(solid: &Solid, side_id: u32) -> Option<(Plane, Winding)> {
-    solid
-        .face_windings()
-        .into_iter()
-        .find(|(s, _)| s.id == side_id)
-        .and_then(|(s, w)| s.plane().map(|p| (p, w)))
 }
 
 #[cfg(test)]

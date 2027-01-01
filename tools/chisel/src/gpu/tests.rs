@@ -56,7 +56,7 @@ fn the_matrix_agrees_with_the_pick_ray() {
 #[test]
 fn a_face_wound_towards_the_camera_is_counter_clockwise_on_screen() {
     // The face pipelines cull clockwise triangles, so this is what decides
-    // whether a brush is drawn from outside or inside out.
+    // whether a mesh is drawn from outside or inside out.
     let m = view_projection(
         Vec3::new(-256.0, 0.0, 0.0),
         Angles::ZERO.vectors(),
@@ -129,7 +129,7 @@ fn at(pixels: &[[u8; 4]], x: u32, y: u32) -> [u8; 4] {
 }
 
 #[test]
-fn a_brush_draws_on_the_gpu_and_the_sky_around_it_stays_background() {
+fn a_mesh_draws_on_the_gpu_and_the_sky_around_it_stays_background() {
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -148,12 +148,8 @@ fn a_brush_draws_on_the_gpu_and_the_sky_around_it_stays_background() {
     );
     let bg = colors::BACKGROUND;
     let centre = at(&pixels, SIZE / 2, SIZE / 2);
-    assert_ne!(
-        &centre[..3],
-        &[bg.r(), bg.g(), bg.b()],
-        "the brush is drawn"
-    );
-    // Grey, and lit: the shaded view's brush colour darkened by facing.
+    assert_ne!(&centre[..3], &[bg.r(), bg.g(), bg.b()], "the mesh is drawn");
+    // Grey, and lit: the shaded view's mesh colour darkened by facing.
     assert!(centre[0] > 60 && centre[0] < 200, "{centre:?}");
     let corner = at(&pixels, 0, 0);
     assert_eq!(
@@ -175,20 +171,16 @@ fn a_prop_is_drawn_as_its_model_and_not_as_a_marker() {
     // A tall thin model: a marker box would be square on screen, the model
     // is not -- so its top shows at a height a marker's never would.
     let mut model = kerosene_asset::Model::new();
-    let solid = kerosene_map::Solid::cube(
+    let mesh = kerosene_map::Mesh::cube(
         Aabb::new(Vec3::new(-4.0, -4.0, -8.0), Vec3::new(4.0, 4.0, 120.0)),
         "x",
     );
-    for (side, winding) in solid.face_windings() {
-        let normal = side.plane().unwrap().normal;
+    for (at, face) in mesh.faces.iter().enumerate() {
+        let normal = mesh.face_normal(at);
         let base = model.vertices.len() as u32;
-        let mut points = winding.points.clone();
-        let facing = (points[1] - points[0])
-            .cross(points[2] - points[0])
-            .dot(normal);
-        if facing < 0.0 {
-            points.reverse();
-        }
+        // A model's triangles go round the other way from a mesh's faces.
+        let mut points = mesh.face_points(face);
+        points.reverse();
         for p in &points {
             model
                 .vertices

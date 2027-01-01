@@ -2,7 +2,7 @@
 //! Naming, finding and moving map files.
 //!
 //! The editor used to have exactly one thing it could do with a file: write
-//! it to `maps/untitled.kmap`. There was no way to name a map, no way to
+//! it to `maps/untitled.kscene`. There was no way to name a map, no way to
 //! rename one, and a new document -- which is what the editor opens with --
 //! had no path at all, so ctrl-S put "no path to save to" in the status bar
 //! and did nothing else. From the outside that is an editor that cannot save.
@@ -30,7 +30,7 @@ pub const ARTEFACTS: &[&str] = &[
 /// Turn what someone typed into the path of a map.
 ///
 /// A bare name means a map in this project: `arena` is
-/// `<content>/maps/arena.kmap`, which is where the compilers and the game
+/// `<content>/maps/arena.kscene`, which is where the compilers and the game
 /// will look for it. An absolute path is taken at its word, for the case
 /// where a map genuinely lives somewhere else.
 pub fn resolve(typed: &str, content_root: &Path) -> Result<PathBuf, String> {
@@ -55,10 +55,10 @@ pub fn resolve(typed: &str, content_root: &Path) -> Result<PathBuf, String> {
     Ok(with_map_extension(&base))
 }
 
-/// The same path, ending in `.kmap`.
+/// The same path, ending in `.kscene`.
 ///
 /// Appended rather than replaced: `arena.v2` is a name someone chose, and
-/// turning it into `arena.kmap` would silently save over a different map.
+/// turning it into `arena.kscene` would silently save over a different map.
 pub fn with_map_extension(path: &Path) -> PathBuf {
     if path
         .extension()
@@ -74,7 +74,7 @@ pub fn with_map_extension(path: &Path) -> PathBuf {
 
 /// The name to show for a map path, relative to the project when it is in it.
 ///
-/// `maps/arena.kmap` rather than the full path, because the full path is
+/// `maps/arena.kscene` rather than the full path, because the full path is
 /// mostly the same forty characters on every map and the name is the part
 /// being read.
 pub fn label(path: &Path, content_root: &Path) -> String {

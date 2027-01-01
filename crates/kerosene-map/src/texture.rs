@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Brush face texture projection.
+//! How a texture lies on a face.
 //!
-//! A brush face carries no UVs. Instead it carries two *texture axes* -- world
-//! vectors that a point is projected onto to get U and V. This is what makes
-//! brush texturing feel the way it does in Hammer: drag a brush and the
-//! texture stays locked to world space rather than sliding with the geometry.
+//! A face carries no texture coordinates of its own. It carries two *texture
+//! axes*: directions in the world that a point is measured along to get U and
+//! V. That is what keeps a texture the same size however a face is stretched,
+//! and lines it up from one wall to the next.
 //!
 //! `u = (point . uaxis) / uscale + uoffset`
 //!
-//! The `.kmap` spelling matches Source's: `"[x y z offset] scale"`.
+//! Written the way Source writes it: `"[x y z offset] scale"`.
 
 use kerosene_math::{Plane, Vec3};
 

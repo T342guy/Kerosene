@@ -2,7 +2,7 @@
 //! Kiln -- building a project's content.
 //!
 //! Everything a project ships has a source that is not what the engine loads:
-//! `.png` becomes `.ktex`, `.obj` becomes `.kmdl`, `.kmap` becomes a
+//! `.png` becomes `.ktex`, `.obj` becomes `.kmdl`, `.kscene` becomes a
 //! `.kscene_c` with visibility and lighting baked into it, and the lot is
 //! packed into a `.vault`. Running those in the right order over a whole tree
 //! is a job, and it used to be a shell script in the repository.
@@ -286,9 +286,15 @@ pub fn build(settings: &Settings) -> Result<Report> {
 
     if settings.runs(Stage::Maps) {
         say("maps");
-        let maps = sources(&settings.content.join("maps"), "kmap");
+        let maps = sources(&settings.content.join("maps"), kerosene_map::EXTENSION);
         if maps.is_empty() {
-            println!("  no .kmap sources under maps/")
+            println!("  no .kscene sources under maps/")
+        }
+        for old in left_behind(&settings.content) {
+            println!(
+                "  warning: {} is from before .kscene and is not built; open and save it in Chisel",
+                old.display()
+            );
         }
         // Cleave sizes every face by its texture, Resonance reads every
         // material and Radiance bakes the shadows of models, so a map is only
@@ -611,7 +617,7 @@ fn build_map(settings: &Settings, map: &Path) -> Result<()> {
 /// What goes into the archive.
 ///
 /// Compiled formats and the loose data the engine reads directly. Sources --
-/// `.png`, `.obj`, `.wav`, `.kmap` -- are deliberately left out: shipping
+/// `.png`, `.obj`, `.wav`, `.kscene` -- are deliberately left out: shipping
 /// them doubles the download to deliver files the engine can read a smaller
 /// version of.
 pub const PACKED: &[&str] = kerosene_vfs::ext::PACKED;
@@ -636,6 +642,14 @@ fn pack(settings: &Settings, archive: &Path) -> Result<()> {
 }
 
 /// Every file with an extension under a directory, in a stable order.
+/// Maps in the format from before `.kscene` that nobody has opened and saved
+/// since. One that has been is beside what it became, and says nothing.
+fn left_behind(content: &Path) -> Vec<PathBuf> {
+    let mut old = sources(&content.join("maps"), kerosene_map::OLD_EXTENSION);
+    old.retain(|map| !map.with_extension(kerosene_map::EXTENSION).exists());
+    old
+}
+
 fn sources(dir: &Path, extension: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     collect(dir, extension, &mut found);

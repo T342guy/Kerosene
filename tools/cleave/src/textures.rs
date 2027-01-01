@@ -18,12 +18,8 @@ pub fn of_map(map: &Map, content: &Path) -> HashMap<String, Texture> {
     let vfs = Vfs::of_content(content);
     let mut found = HashMap::new();
     let worn = map
-        .all_solids()
-        .flat_map(|(_, s)| s.sides.iter().map(|side| &side.material))
-        .chain(
-            map.all_meshes()
-                .flat_map(|(_, m)| m.faces.iter().map(|face| &face.material)),
-        );
+        .all_meshes()
+        .flat_map(|(_, m)| m.faces.iter().map(|face| &face.material));
     for name in worn {
         let key = name.to_ascii_lowercase();
         if !found.contains_key(&key)

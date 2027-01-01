@@ -100,8 +100,8 @@ pub type Targets<'a> = &'a dyn Fn(&str) -> Vec<Vec3>;
 
 /// Everything drawn for one entity.
 ///
-/// `origin` is where it stands -- a brush entity's is the middle of its
-/// brushes, which its own `origin` key does not say. `extras` is whether to
+/// `origin` is where it stands -- for one with a shape the middle of that,
+/// which its own `origin` key does not say. `extras` is whether to
 /// draw more than its model: the caller decides from [`HelperMode`].
 pub fn for_entity(
     entity: &kerosene_map::Entity,
@@ -128,7 +128,7 @@ pub fn for_entity(
             .map(|m| model_name(&m).to_string()),
         _ => entity_model(entity, spec),
     };
-    if entity.solids.is_empty()
+    if !entity.has_meshes()
         && let Some(path) = model
     {
         out.push(Helper::Model {
@@ -509,16 +509,10 @@ pub fn rect(
     ]
 }
 
-/// Where an entity stands: its origin, or for a brush entity the middle of
-/// its brushes -- a door's `origin` key is its pivot, not where it is.
+/// Where an entity stands: the middle of its shape if it has one -- a door's
+/// `origin` key is its pivot, not where it is -- or else its origin.
 pub fn entity_centre(entity: &kerosene_map::Entity) -> Vec3 {
-    if entity.solids.is_empty() {
-        return entity.origin();
-    }
-    let mut bounds = kerosene_math::Aabb::EMPTY;
-    for solid in &entity.solids {
-        bounds = bounds.union(&solid.bounds());
-    }
+    let bounds = entity.mesh_bounds();
     if bounds.is_empty() {
         entity.origin()
     } else {

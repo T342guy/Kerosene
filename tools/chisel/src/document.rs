@@ -7,76 +7,94 @@
 //!
 //! Undo is implemented by snapshotting the map. That is the unglamorous
 //! choice -- a command pattern with inverse operations is more elegant and
-//! uses far less memory -- but a `.kmap` for a large level is a few megabytes,
+//! uses far less memory -- but the map of a large level is a few megabytes,
 //! and correctness here is worth more than the memory. An inverse operation
 //! that is subtly wrong corrupts the level silently.
 
 use crate::grid::Grid;
-use kerosene_map::{Entity, Map, ObjectId, Side, Solid, WalkmapRule};
-use kerosene_math::{Aabb, Plane, Vec3, Winding};
+use kerosene_map::{Edge, EditError, Entity, Map, Mesh, MeshFace, WalkmapRule};
+use kerosene_math::{Aabb, Plane, Vec3};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 mod geometry;
+mod parts;
 mod visibility;
 pub use geometry::ClipMode;
+pub use parts::{Part, SelectMode, place};
 pub use visibility::AutoGroup;
 
 /// How many undo steps to keep.
 pub const MAX_UNDO: usize = 128;
 
-/// What is currently selected.
+/// What is currently selected: whole objects, and parts of meshes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Selection {
-    pub solids: HashSet<u32>,
-    pub entities: HashSet<u32>,
-    /// World meshes, by mesh id.
+    /// Meshes, by id. One that belongs to an entity is usually selected by
+    /// its entity instead.
     pub meshes: HashSet<u32>,
-    /// Individual faces, for the face editor: `(solid id, side id)`.
+    pub entities: HashSet<u32>,
+    /// Single faces: `(mesh id, face id)`.
     pub faces: HashSet<(u32, u32)>,
+    /// Single edges: the mesh's id, and the corners at the edge's ends.
+    pub edges: HashSet<(u32, Edge)>,
+    /// Single corners: the mesh's id, and the corner's place in its list.
+    pub vertices: HashSet<(u32, u32)>,
 }
 
 impl Selection {
     pub fn is_empty(&self) -> bool {
-        self.solids.is_empty()
-            && self.entities.is_empty()
-            && self.meshes.is_empty()
-            && self.faces.is_empty()
+        self.len() == 0 && !self.has_parts()
     }
 
+    /// Whether anything less than a whole object is picked.
+    pub fn has_parts(&self) -> bool {
+        !(self.faces.is_empty() && self.edges.is_empty() && self.vertices.is_empty())
+    }
+
+    /// How many things are selected. Edges and corners are not counted: they
+    /// are only ever picked on a mesh that is.
     pub fn len(&self) -> usize {
-        self.solids.len() + self.entities.len() + self.meshes.len() + self.faces.len()
+        self.entities.len() + self.meshes.len() + self.faces.len()
     }
 
     pub fn clear(&mut self) {
-        self.solids.clear();
-        self.entities.clear();
-        self.meshes.clear();
+        *self = Selection::default();
+    }
+
+    /// Let go of faces, edges and corners, and keep the objects.
+    pub fn clear_parts(&mut self) {
         self.faces.clear();
+        self.edges.clear();
+        self.vertices.clear();
+    }
+
+    /// Let go of one mesh's faces, edges and corners.
+    pub fn clear_parts_of(&mut self, mesh: u32) {
+        self.faces.retain(|(m, _)| *m != mesh);
+        self.edges.retain(|(m, _)| *m != mesh);
+        self.vertices.retain(|(m, _)| *m != mesh);
     }
 }
 
 /// Objects copied out of a map, ready to paste into it or another.
 #[derive(Clone, Debug, Default)]
 pub struct Clipboard {
-    pub solids: Vec<Solid>,
-    pub meshes: Vec<kerosene_map::Mesh>,
-    /// Whole entities, brushes and all.
+    /// The world's own meshes.
+    pub meshes: Vec<Mesh>,
+    /// Whole entities, with their meshes.
     pub entities: Vec<Entity>,
-    /// Single brushes picked out of a brush entity, with that entity's id.
-    pub entity_solids: Vec<(u32, Solid)>,
+    /// Single meshes picked out of an entity, with that entity's id.
+    pub entity_meshes: Vec<(u32, Mesh)>,
 }
 
 impl Clipboard {
     pub fn is_empty(&self) -> bool {
-        self.solids.is_empty()
-            && self.meshes.is_empty()
-            && self.entities.is_empty()
-            && self.entity_solids.is_empty()
+        self.len() == 0
     }
 
     pub fn len(&self) -> usize {
-        self.solids.len() + self.meshes.len() + self.entities.len() + self.entity_solids.len()
+        self.meshes.len() + self.entities.len() + self.entity_meshes.len()
     }
 }
 
@@ -102,7 +120,7 @@ pub struct Document {
     pub selection: Selection,
     pub grid: Grid,
     pub path: Option<PathBuf>,
-    /// Material applied to newly created brushes.
+    /// Material put on whatever is made next.
     pub current_material: String,
     /// Auto visgroups switched off this session. See [`AutoGroup`].
     pub auto_hidden: HashSet<AutoGroup>,
@@ -157,9 +175,22 @@ impl Document {
             .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
         let map =
             Map::parse(&text).map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
+        if !is_old(&path) {
+            return Ok(Document {
+                map,
+                path: Some(path),
+                ..Document::new()
+            });
+        }
+        // A map from when they were made of brushes. It is saved beside
+        // itself under the new extension, and until it is there is work to
+        // save -- unless a map of that name is there already, and then saving
+        // asks what to call it.
+        let new = path.with_extension(kerosene_map::EXTENSION);
         Ok(Document {
             map,
-            path: Some(path),
+            path: (!new.exists()).then_some(new),
+            saved_at: None,
             ..Document::new()
         })
     }
@@ -168,6 +199,12 @@ impl Document {
         let target = path
             .or_else(|| self.path.clone())
             .ok_or_else(|| anyhow::anyhow!("no path to save to"))?;
+        // The old extension is a promise of brushes, and there are none.
+        let target = if is_old(&target) {
+            target.with_extension(kerosene_map::EXTENSION)
+        } else {
+            target
+        };
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| anyhow::anyhow!("creating {}: {e}", parent.display()))?;
@@ -291,43 +328,28 @@ impl Document {
 
     // ---- editing ---------------------------------------------------------
 
-    /// Create a box brush, snapped to the grid, and select it.
+    /// Make a box, snapped to the grid, and select it.
     pub fn create_block(&mut self, min: Vec3, max: Vec3) -> u32 {
         let (lo, hi) = self.grid.snap_box(min.min(max), min.max(max));
-        let material = self.current_material.clone();
-        self.apply("create block", move |doc| {
-            let solid = Solid::cube(Aabb::new(lo, hi), &material);
-            let id = doc.map.add_world_solid(solid);
+        let mesh = Mesh::cube(Aabb::new(lo, hi), &self.current_material);
+        self.create_mesh(mesh, "block")
+    }
+
+    /// Add a mesh to the world, and select it.
+    pub fn create_mesh(&mut self, mesh: Mesh, label: &str) -> u32 {
+        self.apply(format!("create {label}"), move |doc| {
+            let id = doc.map.add_world_mesh(mesh);
             doc.selection.clear();
-            doc.selection.solids.insert(id);
+            doc.selection.meshes.insert(id);
             id
         })
     }
 
-    /// Add a group of brushes as one edit, and select them.
-    ///
-    /// One undo step for the whole group, because a sixteen-segment arch is
-    /// one thing a person made and sixteen presses of ctrl-Z to take it back
-    /// is not undo, it is punishment.
-    pub fn create_shape(&mut self, solids: Vec<Solid>, label: &str) -> Vec<u32> {
-        if solids.is_empty() {
-            return Vec::new();
-        }
-        let label = label.to_string();
-        self.apply(format!("create {label}"), move |doc| {
-            doc.selection.clear();
-            solids
-                .into_iter()
-                .map(|solid| {
-                    let id = doc.map.add_world_solid(solid);
-                    doc.selection.solids.insert(id);
-                    id
-                })
-                .collect()
-        })
+    /// Create an entity at a position.
+    pub fn create_entity(&mut self, classname: &str, position: Vec3) -> u32 {
+        self.create_entity_with(classname, position, &[])
     }
 
-    /// Create a point entity at a position.
     /// [`Self::create_entity`], starting with some keys already set -- a
     /// model picked from the browser -- as the same one undo step.
     pub fn create_entity_with(
@@ -337,13 +359,11 @@ impl Document {
         keys: &[(String, String)],
     ) -> u32 {
         let position = self.grid.snap_point(position);
-        let classname = classname.to_string();
-        let keys = keys.to_vec();
-        self.apply(format!("create {classname}"), move |doc| {
+        self.apply(format!("create {classname}"), |doc| {
             let id = doc.map.next_id();
-            let mut entity = Entity::new(id, &classname);
+            let mut entity = Entity::new(id, classname);
             entity.set_origin(position);
-            for (key, value) in &keys {
+            for (key, value) in keys {
                 entity.set(key, value.clone());
             }
             doc.map.entities.push(entity);
@@ -353,140 +373,140 @@ impl Document {
         })
     }
 
-    /// Put edited brushes back where they were, by id, as one undo step --
-    /// the end of a vertex, edge or face drag.
-    pub fn replace_solids(&mut self, label: impl Into<String>, solids: Vec<Solid>) -> usize {
-        if solids.is_empty() {
+    /// Put other meshes where some were, in the world or the entity that had
+    /// them: the number of each mesh replaced, and what to put there.
+    ///
+    /// The first keeps the numbers it came with, so that one mesh changed
+    /// into another is still the same one to whatever refers to it. Those
+    /// that were selected leave what they became selected. Returns how many
+    /// were put.
+    fn swap_meshes(&mut self, swaps: Vec<(u32, Vec<Mesh>)>) -> usize {
+        let mut put = 0;
+        for (id, mut meshes) in swaps {
+            for (i, mesh) in meshes.iter_mut().enumerate() {
+                if i == 0 {
+                    mesh.id = id;
+                    self.map.number(mesh);
+                } else {
+                    self.map.renumber(mesh);
+                }
+            }
+            put += meshes.len();
+            self.selection.clear_parts_of(id);
+            if self.selection.meshes.remove(&id) {
+                self.selection.meshes.extend(meshes.iter().map(|m| m.id));
+            }
+            for entity in all_entities_mut(&mut self.map) {
+                if let Some(at) = entity.meshes.iter().position(|m| m.id == id) {
+                    entity.meshes.splice(at..=at, meshes);
+                    break;
+                }
+            }
+        }
+        self.drop_emptied();
+        put
+    }
+
+    /// Take away the entities that had a shape and have none left. A door
+    /// with nothing to it is not a door.
+    fn drop_emptied(&mut self) {
+        let had: HashSet<u32> = self.undo.last().map_or_else(HashSet::new, |before| {
+            let shaped = before.map.entities.iter().filter(|e| e.has_meshes());
+            shaped.map(|e| e.id).collect()
+        });
+        let gone = |e: &Entity| !e.has_meshes() && had.contains(&e.id);
+        let selected = &mut self.selection.entities;
+        for e in self.map.entities.iter().filter(|e| gone(e)) {
+            selected.remove(&e.id);
+        }
+        self.map.entities.retain(|e| !gone(e));
+    }
+
+    /// Put edited meshes back where they were, by id, as one undo step.
+    pub fn replace_meshes(&mut self, label: impl Into<String>, meshes: Vec<Mesh>) -> usize {
+        if meshes.is_empty() {
             return 0;
         }
         self.apply(label, move |doc| {
-            let mut replaced = 0;
-            for edited in solids {
-                if let Some(slot) = all_solids_mut(&mut doc.map).find(|s| s.id == edited.id) {
-                    *slot = edited;
-                    replaced += 1;
-                }
-            }
-            replaced
+            doc.swap_meshes(meshes.into_iter().map(|m| (m.id, vec![m])).collect())
         })
     }
 
-    /// Merge the selected brushes into one, when together they are convex.
-    /// The first keeps its id and whatever it belonged to; the rest go.
-    pub fn merge_selected_solids(&mut self) -> Result<u32, crate::brush_edit::EditError> {
-        let ids = self.selected_solid_ids();
-        let solids: Vec<&Solid> = ids.iter().filter_map(|id| self.find_solid(*id)).collect();
-        let merged = crate::brush_edit::merge(&solids)?;
-        let keep = merged.id;
-        let gone: Vec<u32> = ids.iter().copied().filter(|id| *id != keep).collect();
-        self.apply("merge brushes", move |doc| {
-            if let Some(slot) = all_solids_mut(&mut doc.map).find(|s| s.id == keep) {
-                *slot = merged;
-            }
-            doc.map.world.solids.retain(|s| !gone.contains(&s.id));
-            for entity in &mut doc.map.entities {
-                entity.solids.retain(|s| !gone.contains(&s.id));
-            }
-            doc.selection.solids.retain(|id| !gone.contains(id));
+    /// Make one mesh of those selected. The first keeps its number and
+    /// whatever it belonged to; the rest go.
+    pub fn join_selection(&mut self) -> Result<u32, EditError> {
+        let ids = self.selected_mesh_ids();
+        let (Some(&keep), true) = (ids.first(), ids.len() > 1) else {
+            return Err(EditError::Nothing);
+        };
+        let meshes: Vec<&Mesh> = ids
+            .iter()
+            .filter_map(|id| self.map.find_mesh(*id))
+            .collect();
+        let joined = Mesh::join(&meshes)?;
+        self.apply("join meshes", move |doc| {
+            let mut swaps: Vec<(u32, Vec<Mesh>)> =
+                ids[1..].iter().map(|id| (*id, Vec::new())).collect();
+            swaps.push((keep, vec![joined]));
+            doc.swap_meshes(swaps);
         });
         Ok(keep)
     }
 
-    pub fn create_entity(&mut self, classname: &str, position: Vec3) -> u32 {
-        let position = self.grid.snap_point(position);
-        let classname = classname.to_string();
-        self.apply(format!("create {classname}"), move |doc| {
-            let id = doc.map.next_id();
-            let mut entity = Entity::new(id, &classname);
-            entity.set_origin(position);
-            doc.map.entities.push(entity);
-            doc.selection.clear();
-            doc.selection.entities.insert(id);
-            id
-        })
-    }
-
     /// Delete everything selected.
     pub fn delete_selection(&mut self) -> usize {
-        if self.selection.is_empty() {
+        let count = self.selection.entities.len() + self.selection.meshes.len();
+        if count == 0 {
             return 0;
         }
         self.apply("delete", |doc| {
-            let solids = doc.selection.solids.clone();
-            let entities = doc.selection.entities.clone();
-
-            let meshes = doc.selection.meshes.clone();
-            doc.map.world.solids.retain(|s| !solids.contains(&s.id));
-            doc.map.world.meshes.retain(|m| !meshes.contains(&m.id));
-            for entity in &mut doc.map.entities {
-                entity.solids.retain(|s| !solids.contains(&s.id));
+            let selection = std::mem::take(&mut doc.selection);
+            for entity in all_entities_mut(&mut doc.map) {
+                entity.meshes.retain(|m| !selection.meshes.contains(&m.id));
             }
-            // A brush entity with no brushes left is a ghost; remove it too.
-            doc.map.entities.retain(|e| {
-                !entities.contains(&e.id) && !(e.solids.is_empty() && e.get("origin").is_none())
-            });
-
-            let count = solids.len() + entities.len() + meshes.len();
-            doc.selection.clear();
-            count
-        })
+            doc.map
+                .entities
+                .retain(|e| !selection.entities.contains(&e.id));
+            doc.drop_emptied();
+        });
+        count
     }
 
-    /// Select every visible brush and entity in the map.
+    /// Select every visible mesh and entity in the map.
     pub fn select_all(&mut self) -> usize {
-        self.selection.clear();
-        let solids: Vec<u32> = self
-            .visible_solids()
-            .filter(|(owner, _)| owner.classname() == "worldspawn")
-            .map(|(_, s)| s.id)
-            .collect();
-        self.selection.solids.extend(solids);
-        let meshes: Vec<u32> = self.visible_meshes().map(|m| m.id).collect();
-        self.selection.meshes.extend(meshes);
-        let entities: Vec<u32> = self
-            .map
-            .entities
-            .iter()
-            .filter(|e| self.is_visible(ObjectId::Entity(e.id)))
-            .map(|e| e.id)
-            .collect();
-        self.selection.entities.extend(entities);
+        let world = self.map.world.id;
+        let meshes = self.visible_meshes();
+        let meshes = meshes.filter(|(owner, _)| owner.id == world);
+        let entities = self.map.entities.iter().filter(|e| self.entity_visible(e));
+        self.selection = Selection {
+            meshes: meshes.map(|(_, m)| m.id).collect(),
+            entities: entities.map(|e| e.id).collect(),
+            ..Selection::default()
+        };
         self.selection.len()
     }
 
     /// What is selected, as something that can be pasted.
     ///
-    /// Brushes picked out of a brush entity remember which entity, so a paste
-    /// into the same map puts them back in it; a paste that finds it gone
-    /// (cut, then pasted) puts them in the world instead.
+    /// Meshes picked out of an entity remember which entity, so a paste into
+    /// the same map puts them back in it; a paste that finds it gone (cut,
+    /// then pasted) puts them in the world instead.
     pub fn copy_selection(&self) -> Clipboard {
         let sel = &self.selection;
+        let picked = |e: &Entity| {
+            let meshes = e.meshes.iter().filter(|m| sel.meshes.contains(&m.id));
+            meshes.cloned().collect::<Vec<_>>()
+        };
         let mut clip = Clipboard {
-            solids: self
-                .map
-                .world
-                .solids
-                .iter()
-                .filter(|s| sel.solids.contains(&s.id))
-                .cloned()
-                .collect(),
-            meshes: self
-                .map
-                .world
-                .meshes
-                .iter()
-                .filter(|m| sel.meshes.contains(&m.id))
-                .cloned()
-                .collect(),
+            meshes: picked(&self.map.world),
             ..Clipboard::default()
         };
         for entity in &self.map.entities {
             if sel.entities.contains(&entity.id) {
                 clip.entities.push(entity.clone());
             } else {
-                for solid in entity.solids.iter().filter(|s| sel.solids.contains(&s.id)) {
-                    clip.entity_solids.push((entity.id, solid.clone()));
-                }
+                let picked = picked(entity).into_iter();
+                clip.entity_meshes.extend(picked.map(|m| (entity.id, m)));
             }
         }
         clip
@@ -502,7 +522,7 @@ impl Document {
     /// Add a copy of the clipboard's contents, offset by `delta`, and select
     /// the copies. Returns how many objects were added.
     ///
-    /// Copies get fresh ids throughout -- a brush, its sides, an entity --
+    /// Copies get fresh ids throughout -- a mesh, its faces, an entity --
     /// because ids are how undo, I/O and selection tell objects apart, and a
     /// paste that shared one would be the same object to all three. A copied
     /// entity keeps its keyvalues but not its `targetname`, which names one
@@ -512,58 +532,44 @@ impl Document {
             return 0;
         }
         self.apply(label, |doc| {
-            let mut new_selection = Selection::default();
-
-            for mut copy in clip.solids.iter().cloned() {
+            let map = &mut doc.map;
+            let mut selection = Selection::default();
+            let fresh = |map: &mut Map, mesh: &Mesh| {
+                let mut copy = mesh.clone();
                 copy.translate(delta);
-                let id = doc.map.add_world_solid(copy);
-                new_selection.solids.insert(id);
-            }
+                map.renumber(&mut copy);
+                copy
+            };
 
-            for mut copy in clip.meshes.iter().cloned() {
-                copy.translate(delta);
-                copy.id = doc.map.next_id();
-                for face in &mut copy.faces {
-                    face.id = doc.map.next_id();
-                }
-                new_selection.meshes.insert(copy.id);
-                doc.map.world.meshes.push(copy);
+            for mesh in &clip.meshes {
+                let copy = fresh(map, mesh);
+                selection.meshes.insert(copy.id);
+                map.world.meshes.push(copy);
             }
-
-            for mut copy in clip.entities.iter().cloned() {
-                copy.id = doc.map.next_id();
+            for entity in &clip.entities {
+                let mut copy = entity.clone();
+                copy.id = map.next_id();
                 copy.remove("targetname");
-                for solid in &mut copy.solids {
-                    solid.translate(delta);
-                    solid.id = doc.map.next_id();
-                    for side in &mut solid.sides {
-                        side.id = doc.map.next_id();
-                    }
+                for mesh in &mut copy.meshes {
+                    *mesh = fresh(map, mesh);
                 }
                 if let Some(origin) = copy.get_vec3("origin") {
                     copy.set_origin(origin + delta);
                 }
-                new_selection.entities.insert(copy.id);
-                doc.map.entities.push(copy);
+                selection.entities.insert(copy.id);
+                map.entities.push(copy);
             }
-
-            for (owner, solid) in &clip.entity_solids {
-                let mut copy = solid.clone();
-                copy.translate(delta);
-                copy.id = doc.map.next_id();
-                for side in &mut copy.sides {
-                    side.id = doc.map.next_id();
-                }
-                new_selection.solids.insert(copy.id);
-                match doc.map.entities.iter_mut().find(|e| e.id == *owner) {
-                    Some(entity) => entity.solids.push(copy),
-                    None => doc.map.world.solids.push(copy),
+            for (owner, mesh) in &clip.entity_meshes {
+                let copy = fresh(map, mesh);
+                selection.meshes.insert(copy.id);
+                match map.entities.iter_mut().find(|e| e.id == *owner) {
+                    Some(entity) => entity.meshes.push(copy),
+                    None => map.world.meshes.push(copy),
                 }
             }
 
-            let count = new_selection.len();
-            doc.selection = new_selection;
-            count
+            doc.selection = selection;
+            doc.selection.len()
         })
     }
 
@@ -575,6 +581,32 @@ impl Document {
         self.paste(&clip, delta, "duplicate")
     }
 
+    /// Do one thing to everything selected, as one undo step: `shape` to each
+    /// mesh, and `place` to each entity that is somewhere.
+    ///
+    /// An entity's meshes go with it when it is what is selected, or one by
+    /// one when they are.
+    fn change_selected(
+        &mut self,
+        label: &str,
+        shape: impl Fn(&mut Mesh),
+        place: impl Fn(&mut Entity),
+    ) {
+        self.apply(label, |doc| {
+            for entity in all_entities_mut(&mut doc.map) {
+                let whole = doc.selection.entities.contains(&entity.id);
+                for mesh in &mut entity.meshes {
+                    if whole || doc.selection.meshes.contains(&mesh.id) {
+                        shape(mesh);
+                    }
+                }
+                if whole {
+                    place(entity);
+                }
+            }
+        });
+    }
+
     /// Move everything selected.
     pub fn move_selection(&mut self, delta: Vec3) {
         if self.selection.is_empty() || delta == Vec3::ZERO {
@@ -584,36 +616,11 @@ impl Document {
         if delta == Vec3::ZERO {
             return;
         }
-
-        self.apply("move", |doc| {
-            let solids = doc.selection.solids.clone();
-            let entities = doc.selection.entities.clone();
-
-            for solid in doc.map.world.solids.iter_mut() {
-                if solids.contains(&solid.id) {
-                    solid.translate(delta);
-                }
-            }
-            let meshes = doc.selection.meshes.clone();
-            for mesh in doc.map.world.meshes.iter_mut() {
-                if meshes.contains(&mesh.id) {
-                    mesh.translate(delta);
-                }
-            }
-            for entity in doc.map.entities.iter_mut() {
-                let selected = entities.contains(&entity.id);
-                for solid in entity.solids.iter_mut() {
-                    // A brush entity moves as a unit when the entity is
-                    // selected, or brush by brush when its brushes are.
-                    if selected || solids.contains(&solid.id) {
-                        solid.translate(delta);
-                    }
-                }
-                if selected && let Some(origin) = entity.get_vec3("origin") {
-                    entity.set_origin(origin + delta);
-                }
-            }
-        });
+        self.change_selected(
+            "move",
+            |mesh| mesh.translate(delta),
+            |entity| move_origin(entity, |origin| origin + delta),
+        );
     }
 
     /// Scale everything selected about a point.
@@ -623,121 +630,67 @@ impl Document {
     /// axis alone, which is what dragging an edge handle rather than a corner
     /// asks for.
     ///
-    /// A point entity has no size, so it is *moved* by the same transform
-    /// rather than scaled: scaling a group of lights should spread them out,
-    /// not leave them where they were while the walls slide past.
+    /// An entity that is only a place has no size, so it is *moved* by the
+    /// same transform rather than scaled: scaling a group of lights should
+    /// spread them out, not leave them where they were while the walls slide
+    /// past.
     pub fn scale_selection(&mut self, anchor: Vec3, factor: Vec3) {
         if self.selection.is_empty() || factor == Vec3::ONE {
             return;
         }
-        // Zero collapses a brush to nothing, and there is no undoing that in
-        // any way a person would recognise as undoing -- the brush is still
-        // there, and infinitely thin.
+        // Zero collapses a shape to nothing, and there is no undoing that in
+        // any way a person would recognise as undoing -- it is still there,
+        // and infinitely thin.
         if factor.x == 0.0 || factor.y == 0.0 || factor.z == 0.0 {
             return;
         }
-
-        self.apply("resize", |doc| {
-            let solids = doc.selection.solids.clone();
-            let entities = doc.selection.entities.clone();
-
-            for solid in doc.map.world.solids.iter_mut() {
-                if solids.contains(&solid.id) {
-                    solid.scale(anchor, factor);
-                }
-            }
-            // A mesh scales by its vertices; its texture stays where it is in
-            // world space, as a brush's does.
-            let meshes = doc.selection.meshes.clone();
-            for mesh in doc.map.world.meshes.iter_mut() {
-                if meshes.contains(&mesh.id) {
-                    for v in &mut mesh.vertices {
-                        *v = anchor + (*v - anchor) * factor;
-                    }
-                }
-            }
-            for entity in doc.map.entities.iter_mut() {
-                let selected = entities.contains(&entity.id);
-                for solid in entity.solids.iter_mut() {
-                    if selected || solids.contains(&solid.id) {
-                        solid.scale(anchor, factor);
-                    }
-                }
-                if selected && let Some(origin) = entity.get_vec3("origin") {
-                    entity.set_origin(anchor + (origin - anchor) * factor);
-                }
-            }
-        });
+        self.scale_selected("resize", anchor, factor);
     }
 
-    /// Apply the current material to every selected face, or to every face of
-    /// every selected brush when no individual faces are picked.
+    fn scale_selected(&mut self, label: &str, anchor: Vec3, factor: Vec3) {
+        self.change_selected(
+            label,
+            |mesh| mesh.scale(anchor, factor),
+            |entity| move_origin(entity, |origin| anchor + (origin - anchor) * factor),
+        );
+    }
+
+    /// Change every face that is picked, or every face of everything
+    /// selected when none are. Returns how many.
     ///
-    /// A selected brush *entity* counts too: selecting a `door` and
-    /// applying a material should retexture the door, not silently do
-    /// nothing.
+    /// A selected *entity* counts too: selecting a `door` and applying a
+    /// material should retexture the door, not silently do nothing.
+    fn change_faces(&mut self, label: String, change: impl Fn(&mut MeshFace)) -> usize {
+        let whole = match self.selection.faces.is_empty() {
+            true => self.selected_mesh_ids(),
+            false => Vec::new(),
+        };
+        self.apply(label, |doc| {
+            let mut changed = 0;
+            for mesh in all_meshes_mut(&mut doc.map) {
+                let all = whole.contains(&mesh.id);
+                for face in &mut mesh.faces {
+                    if all || doc.selection.faces.contains(&(mesh.id, face.id)) {
+                        change(face);
+                        changed += 1;
+                    }
+                }
+            }
+            changed
+        })
+    }
+
+    /// Put the current material on what is picked.
     pub fn apply_material(&mut self) -> usize {
         let material = self.current_material.clone();
-        self.apply(format!("apply {material}"), move |doc| {
-            let faces = doc.selection.faces.clone();
-            let solids = doc.selected_solid_ids();
-            let mut changed = 0;
-
-            let meshes = doc.selection.meshes.clone();
-            for mesh in doc.map.world.meshes.iter_mut() {
-                if meshes.contains(&mesh.id) {
-                    for face in &mut mesh.faces {
-                        face.material = material.clone();
-                    }
-                    changed += mesh.faces.len();
-                }
-            }
-            for solid in all_solids_mut(&mut doc.map) {
-                if solids.contains(&solid.id) {
-                    solid.set_material(&material);
-                    changed += solid.sides.len();
-                    continue;
-                }
-                for side in solid.sides.iter_mut() {
-                    if faces.contains(&(solid.id, side.id)) {
-                        side.material = material.clone();
-                        changed += 1;
-                    }
-                }
-            }
-            changed
+        self.change_faces(format!("apply {material}"), |face| {
+            face.material = material.clone()
         })
     }
 
-    /// Apply a walkmap rule to every selected face, or to every face of every
-    /// selected brush when no individual faces are picked.
-    ///
-    /// Mirrors [`Document::apply_material`]: the rule is a per-face property,
-    /// and the face selection (or the whole brush, when a brush is picked
-    /// rather than a face) is the thing being edited.
+    /// Say whether NPCs may walk on what is picked.
     pub fn apply_walkmap(&mut self, rule: WalkmapRule) -> usize {
-        self.apply(format!("walkmap {rule}"), move |doc| {
-            let faces = doc.selection.faces.clone();
-            let solids = doc.selected_solid_ids();
-            let mut changed = 0;
-
-            for solid in all_solids_mut(&mut doc.map) {
-                if solids.contains(&solid.id) {
-                    for side in &mut solid.sides {
-                        side.walkmap = rule;
-                    }
-                    changed += solid.sides.len();
-                    continue;
-                }
-                for side in solid.sides.iter_mut() {
-                    if faces.contains(&(solid.id, side.id)) {
-                        side.walkmap = rule;
-                        changed += 1;
-                    }
-                }
-            }
-            changed
-        })
+        self.change_faces(format!("walkmap {rule}"), |face| face.walkmap = rule)
     }
 
     // ---- face editing ----------------------------------------------------
@@ -746,139 +699,74 @@ impl Document {
         self.selection.faces.len()
     }
 
-    /// The selected faces, each with the plane and winding it sits on.
+    /// The selected faces, each with its plane and its corners.
     ///
     /// Copies rather than borrows, because every caller is a panel that wants
     /// to read the numbers and then hand back an edit -- and holding a borrow
     /// across that is the shape of code that cannot compile.
     pub fn selected_face_specs(&self) -> Vec<FaceSpec> {
         let mut out = Vec::with_capacity(self.selection.faces.len());
-        for (_, solid) in self.map.all_solids() {
-            for side in &solid.sides {
-                if !self.selection.faces.contains(&(solid.id, side.id)) {
-                    continue;
-                }
-                let Some((plane, winding)) = crate::faces::winding_of(solid, side.id) else {
-                    continue;
-                };
+        for &(mesh_id, face_id) in &self.selection.faces {
+            if let Some(mesh) = self.map.find_mesh(mesh_id)
+                && let Some(at) = mesh.face_index(face_id)
+            {
                 out.push(FaceSpec {
-                    solid: solid.id,
-                    side: side.clone(),
-                    plane,
-                    winding,
+                    mesh: mesh_id,
+                    face: mesh.faces[at].clone(),
+                    plane: mesh.face_plane(at),
+                    points: mesh.face_points(&mesh.faces[at]),
                 });
             }
         }
         // Stable order, so a panel showing "the first selected face" shows the
         // same one from frame to frame.
-        out.sort_by_key(|f| (f.solid, f.side.id));
+        out.sort_by_key(|f| (f.mesh, f.face.id));
         out
     }
 
-    /// Apply an edit to every selected face, as one undo step.
+    /// Change how every selected face looks, as one undo step.
     ///
     /// One step for the whole selection rather than one per face: a designer
     /// who nudged a texture across six faces means one nudge, and six presses
     /// of ctrl-Z to take it back is a bug in everything but name.
     ///
-    /// The winding is computed before the edit and passed in, because every
-    /// operation that needs it -- fit, justify, rotate about the centre --
-    /// wants the face's shape as it is now, and the shape does not change.
+    /// The edit is given the face's plane and corners, because lining a
+    /// texture up with a face needs its shape.
     pub fn edit_faces(
         &mut self,
         label: impl Into<String>,
-        edit: impl Fn(&mut Side, &Plane, &Winding),
+        edit: impl Fn(&mut MeshFace, &Plane, &[Vec3]),
     ) -> usize {
-        if self.selection.faces.is_empty() {
+        let mut faces = self.selected_face_specs();
+        if faces.is_empty() {
             return 0;
         }
-
-        // Worked out first: `all_solids_mut` hands out one solid at a time, and
-        // a face's winding needs the whole solid.
-        let shapes: std::collections::HashMap<(u32, u32), (Plane, Winding)> = self
-            .selected_face_specs()
-            .into_iter()
-            .map(|f| ((f.solid, f.side.id), (f.plane, f.winding)))
-            .collect();
-        if shapes.is_empty() {
-            return 0;
+        for f in &mut faces {
+            edit(&mut f.face, &f.plane, &f.points);
         }
-
-        self.apply(label, move |doc| {
-            let faces = doc.selection.faces.clone();
-            let mut changed = 0;
-            for solid in all_solids_mut(&mut doc.map) {
-                for side in solid.sides.iter_mut() {
-                    if !faces.contains(&(solid.id, side.id)) {
-                        continue;
-                    }
-                    let Some((plane, winding)) = shapes.get(&(solid.id, side.id)) else {
-                        continue;
-                    };
-                    edit(side, plane, winding);
-                    changed += 1;
+        self.apply(label, |doc| {
+            let count = faces.len();
+            for f in faces {
+                if let Some(mesh) = doc.map.find_mesh_mut(f.mesh)
+                    && let Some(at) = mesh.face_index(f.face.id)
+                {
+                    mesh.faces[at] = f.face;
                 }
             }
-            changed
+            count
         })
     }
 
-    /// Turn the selected brushes into a brush entity of the given class.
+    /// Every mesh the current selection is about.
     ///
-    /// This is how a designer makes a door: build the brush in the world, then
-    /// tie it to a `door`.
-    pub fn tie_to_entity(&mut self, classname: &str) -> Option<u32> {
-        if self.selection.solids.is_empty() {
-            return None;
-        }
-        let classname = classname.to_string();
-        self.apply(format!("tie to {classname}"), move |doc| {
-            let selected = doc.selection.solids.clone();
-            let mut moved: Vec<Solid> = Vec::new();
-
-            doc.map.world.solids.retain(|s| {
-                if selected.contains(&s.id) {
-                    moved.push(s.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            for entity in doc.map.entities.iter_mut() {
-                entity.solids.retain(|s| {
-                    if selected.contains(&s.id) {
-                        moved.push(s.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
-            }
-            if moved.is_empty() {
-                return None;
-            }
-
-            let id = doc.map.next_id();
-            let mut entity = Entity::new(id, &classname);
-            entity.solids = moved;
-            doc.map.entities.push(entity);
-
-            doc.selection.clear();
-            doc.selection.entities.insert(id);
-            Some(id)
-        })
-    }
-
-    /// Every solid the current selection is about.
-    ///
-    /// Either the brushes picked directly, or the brushes of a picked brush
-    /// entity -- clicking a door selects the door, and "what am I editing" has
-    /// to mean the same thing either way.
-    pub fn selected_solid_ids(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self.selection.solids.iter().copied().collect();
+    /// Either the ones picked directly, or those of a picked entity --
+    /// clicking a door selects the door, and "what am I editing" has to mean
+    /// the same thing either way.
+    pub fn selected_mesh_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.selection.meshes.iter().copied().collect();
         for entity in &self.map.entities {
             if self.selection.entities.contains(&entity.id) {
-                ids.extend(entity.solids.iter().map(|s| s.id));
+                ids.extend(entity.meshes.iter().map(|m| m.id));
             }
         }
         ids.sort();
@@ -886,48 +774,40 @@ impl Document {
         ids
     }
 
-    /// The brush entity the selection belongs to, if it belongs to exactly one.
-    pub fn selected_brush_class(&self) -> Option<(u32, String)> {
-        let ids = self.selected_solid_ids();
-        if ids.is_empty() {
-            return None;
-        }
-        let mut found: Option<(u32, String)> = None;
-        for entity in &self.map.entities {
-            if entity.solids.is_empty() {
-                continue;
-            }
-            if !entity.solids.iter().any(|s| ids.contains(&s.id)) {
-                continue;
-            }
-            match &found {
-                // Two different entities: no single answer.
-                Some((id, _)) if *id != entity.id => return None,
-                Some(_) => {}
-                None => found = Some((entity.id, entity.classname().to_string())),
-            }
-        }
-        found
+    /// The entity the selected meshes belong to, if it is exactly one.
+    pub fn selected_mesh_class(&self) -> Option<(u32, String)> {
+        let ids = self.selected_mesh_ids();
+        let mut owners = self
+            .map
+            .entities
+            .iter()
+            .filter(|e| e.meshes.iter().any(|m| ids.contains(&m.id)));
+        let owner = owners.next()?;
+        // Two different entities: no single answer.
+        owners
+            .next()
+            .is_none()
+            .then(|| (owner.id, owner.classname().to_string()))
     }
 
-    /// Set what the selected brushes *are*.
+    /// Set what the selected meshes *are*: build a door's shape in the world,
+    /// then make it a `door`.
     ///
     /// `None` puts them back in the world. This is one operation rather than
-    /// an untie followed by a tie, because a designer changing a trigger into
-    /// a door is doing one thing and expects one press of ctrl-Z to undo it.
+    /// taking them out of one entity and then putting them in another, because
+    /// a designer changing a trigger into a door is doing one thing and
+    /// expects one press of ctrl-Z to undo it.
     ///
     /// Keys the new class does not have are kept rather than dropped. A
     /// `targetname` should survive changing a door into a platform, and the
     /// compiler ignores keys nothing reads -- whereas throwing away a name
     /// silently breaks every output wired to it.
-    pub fn set_brush_class(&mut self, class: Option<&str>) -> bool {
-        let ids = self.selected_solid_ids();
+    pub fn set_mesh_class(&mut self, class: Option<&str>) -> bool {
+        let ids = self.selected_mesh_ids();
         if ids.is_empty() {
             return false;
         }
-        let current = self.selected_brush_class();
-
-        match (class, &current) {
+        match (class, &self.selected_mesh_class()) {
             // Already what it is.
             (Some(want), Some((_, have))) if want == have => return false,
             (None, None) => return false,
@@ -936,111 +816,61 @@ impl Document {
 
         let label = match class {
             Some(class) => format!("make it a {class}"),
-            None => "make it world geometry".to_string(),
+            None => "make it part of the world".to_string(),
         };
-        let class = class.map(str::to_string);
-
-        self.apply(label, move |doc| {
-            // Collect the brushes wherever they are, world or entity, and
-            // leave nothing behind: an entity emptied of brushes is a ghost
-            // that still shows up in the compiler's entity lump.
-            let mut moved: Vec<Solid> = Vec::new();
-            let mut keys: Vec<(String, String)> = Vec::new();
-            let mut connections = Vec::new();
-
-            doc.map.world.solids.retain(|s| {
-                if ids.contains(&s.id) {
-                    moved.push(s.clone());
-                    false
-                } else {
-                    true
-                }
-            });
+        self.apply(label, |doc| {
+            // Collect the meshes wherever they are, and leave nothing behind:
+            // an entity emptied of them is a ghost that still shows up in the
+            // compiled scene.
+            let mut moved: Vec<Mesh> = Vec::new();
+            let mut was: Option<Entity> = None;
+            let mut take = |e: &mut Entity| {
+                let (mine, rest) = std::mem::take(&mut e.meshes)
+                    .into_iter()
+                    .partition(|m| ids.contains(&m.id));
+                e.meshes = rest;
+                moved.extend::<Vec<Mesh>>(mine);
+            };
+            take(&mut doc.map.world);
             doc.map.entities.retain_mut(|e| {
-                if e.solids.is_empty() {
-                    return true;
+                let had = e.has_meshes();
+                take(e);
+                let emptied = had && !e.has_meshes();
+                if emptied {
+                    // Its keys and wiring come with its shape.
+                    was = Some(e.clone());
                 }
-                let mine = e.solids.iter().any(|s| ids.contains(&s.id));
-                if !mine {
-                    return true;
-                }
-                e.solids.retain(|s| {
-                    if ids.contains(&s.id) {
-                        moved.push(s.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
-                if e.solids.is_empty() {
-                    // Its keys and wiring come with the brushes.
-                    keys = e.properties.clone();
-                    connections = std::mem::take(&mut e.connections);
-                    return false;
-                }
-                true
+                !emptied
             });
-            if moved.is_empty() {
-                return false;
-            }
 
             doc.selection.clear();
-            match class {
-                None => {
-                    for solid in moved {
-                        let id = doc.map.add_world_solid(solid);
-                        doc.selection.solids.insert(id);
-                    }
+            let Some(class) = class else {
+                doc.selection.meshes.extend(moved.iter().map(|m| m.id));
+                doc.map.world.meshes.append(&mut moved);
+                return true;
+            };
+            // A class that knows what its shape should look like says so now,
+            // rather than leaving a trigger visible and solid until someone
+            // remembers to texture it.
+            if let Some(material) = crate::about::material_for_class(class) {
+                for mesh in &mut moved {
+                    mesh.set_material(material)
                 }
-                Some(class) => {
-                    // A class that knows what its brushes should look like
-                    // says so now, rather than leaving a trigger visible and
-                    // solid until someone remembers to texture it.
-                    if let Some(material) = crate::brush::material_for_class(&class) {
-                        for solid in &mut moved {
-                            solid.set_material(material)
-                        }
-                    }
-
-                    let id = doc.map.next_id();
-                    let mut entity = Entity::new(id, &class);
-                    for (key, value) in keys {
-                        if key == "classname" {
-                            continue;
-                        }
+            }
+            let id = doc.map.next_id();
+            let mut entity = Entity::new(id, class);
+            if let Some(was) = was {
+                for (key, value) in was.properties {
+                    if key != "classname" {
                         entity.set(&key, value);
                     }
-                    entity.connections = connections;
-                    entity.solids = moved;
-                    doc.map.entities.push(entity);
-                    doc.selection.entities.insert(id);
                 }
+                entity.connections = was.connections;
             }
+            entity.meshes = moved;
+            doc.map.entities.push(entity);
+            doc.selection.entities.insert(id);
             true
-        })
-    }
-
-    /// Move a brush entity's brushes back into the world.
-    pub fn untie_to_world(&mut self) -> usize {
-        if self.selection.entities.is_empty() {
-            return 0;
-        }
-        self.apply("move to world", |doc| {
-            let selected = doc.selection.entities.clone();
-            let mut freed = Vec::new();
-
-            doc.map.entities.retain_mut(|e| {
-                if !selected.contains(&e.id) || e.solids.is_empty() {
-                    return true;
-                }
-                freed.append(&mut e.solids);
-                false
-            });
-
-            let count = freed.len();
-            doc.map.world.solids.extend(freed);
-            doc.selection.clear();
-            count
         })
     }
 
@@ -1049,22 +879,16 @@ impl Document {
     /// Bounds of everything selected.
     pub fn selection_bounds(&self) -> Option<Aabb> {
         let mut bounds = Aabb::EMPTY;
-        for (entity, solid) in self.map.all_solids() {
-            if self.selection.solids.contains(&solid.id)
+        for (entity, mesh) in self.map.all_meshes() {
+            if self.selection.meshes.contains(&mesh.id)
                 || self.selection.entities.contains(&entity.id)
             {
-                bounds = bounds.union(&solid.bounds());
-            }
-        }
-        for mesh in &self.map.world.meshes {
-            if self.selection.meshes.contains(&mesh.id) {
                 bounds = bounds.union(&mesh.bounds());
             }
         }
-        for entity in self.map.all_entities() {
-            if self.selection.entities.contains(&entity.id) && entity.solids.is_empty() {
-                // Point entities have no geometry, so give them a small box to
-                // select and drag by.
+        for entity in &self.map.entities {
+            if self.selection.entities.contains(&entity.id) && !entity.has_meshes() {
+                // What is only a place gets a small box to select and drag by.
                 let o = entity.origin();
                 bounds = bounds.union(&Aabb::from_center_half(o, Vec3::splat(8.0)));
             }
@@ -1074,67 +898,19 @@ impl Document {
 
     /// Bounds of the selection when it is something that can be resized.
     ///
-    /// Only world brushes resize. A point entity has no size to scale, and a
-    /// brush entity is a door or trigger to be configured, not a box to be
-    /// stretched -- so neither shows resize grips. The move still works for
+    /// Only meshes resize. What is only a place has no size to scale, and an
+    /// entity with a shape is a door or trigger to be configured, not a box to
+    /// be stretched -- so neither shows resize grips. The move still works for
     /// either; only the grips are gated on this.
     pub fn resizable_bounds(&self) -> Option<Aabb> {
-        if (self.selection.solids.is_empty() && self.selection.meshes.is_empty())
-            || !self.selection.entities.is_empty()
-        {
+        if self.selection.meshes.is_empty() || !self.selection.entities.is_empty() {
             return None;
         }
-        let mut bounds = Aabb::EMPTY;
-        for solid in &self.map.world.solids {
-            if self.selection.solids.contains(&solid.id) {
-                bounds = bounds.union(&solid.bounds());
-            }
-        }
-        for mesh in &self.map.world.meshes {
-            if self.selection.meshes.contains(&mesh.id) {
-                bounds = bounds.union(&mesh.bounds());
-            }
-        }
-        (!bounds.is_empty()).then_some(bounds)
-    }
-
-    /// Turn the selected world brushes into meshes, and select the meshes.
-    ///
-    /// Source 2's workflow: block a space out in brushes, where the grid
-    /// keeps it honest, then convert the pieces that want sculpting. Each
-    /// face keeps its material, alignment and lightmap scale, and the piece
-    /// compiles to exactly what it did.
-    pub fn convert_selection_to_meshes(&mut self) -> usize {
-        let chosen: Vec<u32> = self
-            .map
-            .world
-            .solids
-            .iter()
-            .filter(|s| self.selection.solids.contains(&s.id))
-            .map(|s| s.id)
-            .collect();
-        if chosen.is_empty() {
-            return 0;
-        }
-        self.apply("convert to mesh", |doc| {
-            let mut converted = Vec::new();
-            for id in &chosen {
-                let Some(solid) = doc.map.world.solids.iter().find(|s| s.id == *id).cloned() else {
-                    continue;
-                };
-                let mesh = kerosene_map::Mesh::from_solid(&solid);
-                converted.push(mesh.id);
-                doc.map.world.meshes.push(mesh);
-            }
-            doc.map.world.solids.retain(|s| !chosen.contains(&s.id));
-            doc.selection.clear();
-            doc.selection.meshes.extend(converted.iter().copied());
-            converted.len()
-        })
+        self.selection_bounds()
     }
 
     /// Select what `query` names: an object's id (the number Cleave prints
-    /// in `brush 12`), or part of an entity's name or class. Returns how
+    /// in `mesh 12`), or part of an entity's name or class. Returns how
     /// many objects were selected; the selection is left alone when nothing
     /// matches.
     pub fn go_to(&mut self, query: &str) -> usize {
@@ -1144,20 +920,11 @@ impl Document {
         }
         let mut found = Selection::default();
         if let Ok(id) = query.parse::<u32>() {
-            let in_entity = |id: u32| {
-                self.map
-                    .entities
-                    .iter()
-                    .any(|e| e.solids.iter().any(|s| s.id == id))
-            };
-            if self.map.world.solids.iter().any(|s| s.id == id) || in_entity(id) {
-                found.solids.insert(id);
+            if self.map.find_mesh(id).is_some() {
+                found.meshes.insert(id);
             }
             if self.map.entities.iter().any(|e| e.id == id) {
                 found.entities.insert(id);
-            }
-            if self.map.world.meshes.iter().any(|m| m.id == id) {
-                found.meshes.insert(id);
             }
         } else {
             let needle = query.to_lowercase();
@@ -1175,8 +942,8 @@ impl Document {
         n
     }
 
-    pub fn find_solid(&self, id: u32) -> Option<&Solid> {
-        self.map.find_solid(id)
+    pub fn find_mesh(&self, id: u32) -> Option<&Mesh> {
+        self.map.find_mesh(id)
     }
 
     pub fn find_entity(&self, id: u32) -> Option<&Entity> {
@@ -1184,9 +951,7 @@ impl Document {
     }
 
     pub fn find_entity_mut(&mut self, id: u32) -> Option<&mut Entity> {
-        std::iter::once(&mut self.map.world)
-            .chain(self.map.entities.iter_mut())
-            .find(|e| e.id == id)
+        all_entities_mut(&mut self.map).find(|e| e.id == id)
     }
 
     /// Problems that would stop the map compiling, for the status bar.
@@ -1196,7 +961,7 @@ impl Document {
 
     /// A one-line summary for the title bar.
     ///
-    /// A map with no path is "untitled", not "untitled.kmap": the second
+    /// A map with no path is "untitled", not "untitled.kscene": the second
     /// looks like a file, and a name that looks like a file is why saving
     /// appeared to have already happened.
     pub fn title(&self) -> String {
@@ -1214,20 +979,35 @@ impl Document {
     }
 }
 
-/// Every solid in the map, mutably.
 /// One selected face, with everything a panel needs to describe it.
 #[derive(Clone, Debug)]
 pub struct FaceSpec {
-    pub solid: u32,
-    pub side: Side,
+    pub mesh: u32,
+    pub face: MeshFace,
     pub plane: Plane,
-    pub winding: Winding,
+    /// Its corners, in order.
+    pub points: Vec<Vec3>,
 }
 
-fn all_solids_mut(map: &mut Map) -> impl Iterator<Item = &mut Solid> {
-    std::iter::once(&mut map.world)
-        .chain(map.entities.iter_mut())
-        .flat_map(|e| e.solids.iter_mut())
+/// Whether a file is called what maps were when they were made of brushes.
+fn is_old(path: &std::path::Path) -> bool {
+    kerosene_vfs::ext::is(path, kerosene_map::OLD_EXTENSION)
+}
+
+fn all_entities_mut(map: &mut Map) -> impl Iterator<Item = &mut Entity> {
+    std::iter::once(&mut map.world).chain(map.entities.iter_mut())
+}
+
+fn all_meshes_mut(map: &mut Map) -> impl Iterator<Item = &mut Mesh> {
+    all_entities_mut(map).flat_map(|e| e.meshes.iter_mut())
+}
+
+/// Move an entity that says where it is. One that does not is where its
+/// shape is, and goes with that.
+fn move_origin(entity: &mut Entity, to: impl Fn(Vec3) -> Vec3) {
+    if let Some(origin) = entity.get_vec3("origin") {
+        entity.set_origin(to(origin));
+    }
 }
 
 #[cfg(test)]

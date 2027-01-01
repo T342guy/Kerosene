@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! What a trigger volume does to the player: the engine's side of triggers.
 //!
-//! A trigger is a brush that is not solid but that the player can be inside
+//! A trigger is a shape that is not solid but that the player can be inside
 //! of. Working out *whether* the player is inside is the engine's business
-//! -- it has the level, the player box and the brush models -- and so is what
+//! -- it has the level, the player box and the shapes of entities -- and so is what
 //! happens then, because every consequence is to the player: a door's
 //! outputs fire, a hurt volume takes health, a push pad throws them, a
 //! teleporter moves them. None of that needs a game's opinion, so it is an

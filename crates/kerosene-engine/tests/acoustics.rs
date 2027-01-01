@@ -14,7 +14,7 @@ use kerosene_engine::acoustics::{self, Ear, Reach};
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
 use kerosene_entity::EntityWorld;
-use kerosene_map::{Entity, Map, Solid};
+use kerosene_map::{Entity, Map, Mesh};
 use kerosene_math::{Aabb, Angles, Vec3};
 use kerosene_world::World;
 
@@ -44,7 +44,7 @@ fn shell(map: &mut Map, inner: Aabb, materials: [&str; 6]) {
         Aabb::new(Vec3::new(lo.x, hi.y, lo.z), Vec3::new(hi.x, hi.y + t, hi.z)),
     ];
     for (slab, material) in slabs.into_iter().zip(materials) {
-        map.add_world_solid(Solid::cube(slab, material));
+        map.add_world_mesh(Mesh::cube(slab, material));
     }
 }
 
@@ -94,8 +94,8 @@ fn hall_and_closet() -> Map {
         ],
     );
     map.world
-        .solids
-        .retain(|s| s.sides.iter().all(|side| side.material != "tools/nodraw"));
+        .meshes
+        .retain(|m| m.faces.iter().all(|f| f.material != "tools/nodraw"));
     let (x0, x1) = (HALL.max.x, CLOSET.min.x);
     for slab in [
         Aabb::new(
@@ -112,7 +112,7 @@ fn hall_and_closet() -> Map {
         ),
         Aabb::new(Vec3::new(x0, DOOR_Y.0, -WALL), Vec3::new(x1, DOOR_Y.1, 0.0)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "concrete/a"));
+        map.add_world_mesh(Mesh::cube(slab, "concrete/a"));
     }
     shell(&mut map, VAULT, ["concrete/a"; 6]);
 

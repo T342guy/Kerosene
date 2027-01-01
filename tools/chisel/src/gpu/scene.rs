@@ -3,7 +3,7 @@
 //!
 //! Everything here is CPU work with no device in sight, so "what does the
 //! pane show" is a question the tests can ask without a GPU: which faces
-//! went into which batch, what colour a selected brush is, whether a prop
+//! went into which batch, what colour a selected mesh is, whether a prop
 //! came out as its model or as a marker box. The renderer next door only
 //! uploads what this produces.
 //!
@@ -58,7 +58,7 @@ pub struct Batch {
     pub count: u32,
     /// Drawn after everything solid, blended, without writing depth.
     pub translucent: bool,
-    /// Whether back faces are drawn. Brush faces are wound consistently
+    /// Whether back faces are drawn. Mesh faces are wound consistently
     /// and culled; a model's author may not have been so careful.
     pub two_sided: bool,
 }
@@ -68,9 +68,9 @@ pub struct Batch {
 pub struct Scene {
     pub triangles: Vec<Vertex>,
     pub batches: Vec<Batch>,
-    /// Depth-tested lines: brush edges, entity boxes, helpers.
+    /// Depth-tested lines: mesh edges, entity boxes, helpers.
     pub lines: Vec<LineVertex>,
-    /// Lines drawn through everything, faintly: the selection, so a brush
+    /// Lines drawn through everything, faintly: the selection, so a mesh
     /// selected behind a wall can still be found.
     pub xray: Vec<LineVertex>,
     /// The textures the batches name, for the renderer to upload.
@@ -212,53 +212,21 @@ fn wound(points: &[Vec3], normal: Vec3) -> Vec<Vec3> {
 pub fn build(document: &Document, helpers: &[Helper], options: &mut Options<'_>) -> Scene {
     let mut builder = Builder::default();
 
-    // Brushes.
-    for (entity, solid) in document.visible_solids() {
-        let selected = document.selection.solids.contains(&solid.id)
+    // Picking one face out of a mesh has to show, and would not if the whole
+    // mesh were tinted for being selected.
+    let by_face = !document.selection.faces.is_empty();
+    for (entity, mesh) in document.visible_meshes() {
+        let selected = document.selection.meshes.contains(&mesh.id)
             || document.selection.entities.contains(&entity.id);
-        let brush_entity = entity.classname() != "worldspawn";
-        for (side, winding) in solid.face_windings() {
-            let Some(plane) = side.plane() else { continue };
-            let face_selected = document.selection.faces.contains(&(solid.id, side.id));
-            let points = wound(&winding.points, plane.normal);
-            let uvs: Vec<(f32, f32)> = points.iter().map(|p| draw::texel_for(side, *p)).collect();
-            face(
-                &mut builder,
-                &points,
-                &uvs,
-                plane.normal,
-                &side.material,
-                colors::walkmap(side.walkmap),
-                selected || face_selected,
-                options,
-            );
-            let edge = if selected {
-                colors::SELECTED
-            } else if brush_entity {
-                colors::BRUSH_ENTITY.gamma_multiply(0.8)
-            } else {
-                Color32::from_rgb(12, 13, 15)
-            };
-            for i in 0..points.len() {
-                let (a, b) = (points[i], points[(i + 1) % points.len()]);
-                builder.line(a, b, edge, false);
-                if selected {
-                    builder.line(a, b, colors::SELECTED.gamma_multiply(0.35), true);
-                }
-            }
-        }
-    }
-
-    // Meshes, piece by piece, as Cleave compiles them.
-    for mesh in document.visible_meshes() {
-        let selected = document.selection.meshes.contains(&mesh.id);
         for mesh_face in &mesh.faces {
+            let face_selected = document.selection.faces.contains(&(mesh.id, mesh_face.id));
+            // Piece by piece, as Cleave compiles them.
             for piece in mesh.face_pieces(mesh_face) {
                 let normal = kerosene_map::polygon_normal(&piece);
                 let points = wound(&piece, normal);
                 let uvs: Vec<(f32, f32)> = points
                     .iter()
-                    .map(|p| draw::texel_for_axes(&mesh_face.uaxis, &mesh_face.vaxis, *p))
+                    .map(|p| draw::texel_for(mesh_face, *p))
                     .collect();
                 face(
                     &mut builder,
@@ -267,18 +235,25 @@ pub fn build(document: &Document, helpers: &[Helper], options: &mut Options<'_>)
                     normal,
                     &mesh_face.material,
                     colors::walkmap(mesh_face.walkmap),
-                    selected,
+                    face_selected || (selected && !by_face),
                     options,
                 );
             }
-            let points = mesh.face_points(mesh_face);
-            let edge = if selected {
-                colors::SELECTED
-            } else {
-                colors::MESH.gamma_multiply(0.5)
+        }
+        let color = if selected {
+            colors::SELECTED
+        } else if entity.id != document.map.world.id {
+            colors::ENTITY_MESH.gamma_multiply(0.8)
+        } else {
+            Color32::from_rgb(12, 13, 15)
+        };
+        for edge in mesh.edges() {
+            let Some((a, b)) = mesh.edge_points(edge) else {
+                continue;
             };
-            for i in 0..points.len() {
-                builder.line(points[i], points[(i + 1) % points.len()], edge, false);
+            builder.line(a, b, color, false);
+            if selected {
+                builder.line(a, b, colors::SELECTED.gamma_multiply(0.35), true);
             }
         }
     }
@@ -387,7 +362,7 @@ pub fn build(document: &Document, helpers: &[Helper], options: &mut Options<'_>)
     scene
 }
 
-/// One brush or mesh face, fanned into triangles.
+/// One flat piece of a face, fanned into triangles.
 #[allow(clippy::too_many_arguments)]
 fn face(
     builder: &mut Builder,
@@ -414,7 +389,7 @@ fn face(
             Some(_) => Color32::WHITE,
             None => rgb(TextureCache::fallback_colour(material)),
         },
-        Shading::Shaded => colors::BRUSH,
+        Shading::Shaded => colors::MESH,
     };
     let texture = resolved.filter(|_| options.shading == Shading::Textured);
     let (w, h) = texture

@@ -9,7 +9,7 @@
 //! not, without a designer placing anything.
 //!
 //! ```text
-//! cleave     map.kmap      ->  map.kscene_c
+//! cleave     map.kscene    ->  map.kscene_c
 //! umbra      map.kscene_c  ->  with visibility
 //! resonance  map.kscene_c  ->  with acoustics   <- you are here
 //! radiance   map.kscene_c  ->  with lighting

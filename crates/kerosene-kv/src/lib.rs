@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! KeyValues -- the text format Kerosene uses for anything human-editable.
 //!
-//! This is Source's KeyValues, and it shows up in the same places: `.kmap`
+//! This is Source's KeyValues, and it shows up in the same places: `.kscene`
 //! source maps, `.kmat` materials, the entity lump inside a compiled `.kscene_c`,
 //! game configuration, and the FGD-adjacent entity metadata Chisel reads.
 //!
@@ -23,7 +23,7 @@
 //! * **Keys repeat.** A `world` block holds many `solid` blocks; an entity's
 //!   `connections` block holds several outputs with the same name. So entries
 //!   are an ordered [`Vec`], never a map -- a `HashMap` would silently eat
-//!   brushes.
+//!   meshes.
 //! * **Order is meaningful.** Round-tripping a map through Chisel must not
 //!   reshuffle it, or every save produces a noisy diff.
 
@@ -326,7 +326,7 @@ world
         assert_eq!(
             ids,
             vec!["1", "2"],
-            "a map format cannot afford to drop brushes"
+            "a map format cannot afford to drop meshes"
         );
     }
 

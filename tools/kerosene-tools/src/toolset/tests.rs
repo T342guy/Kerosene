@@ -65,7 +65,7 @@ fn a_project_naming_a_game_package_is_what_f9_launches() {
     )
     .unwrap();
     // Found through the map, the way a double-clicked map is.
-    let map = root.join("maps").join("mine.kmap");
+    let map = root.join("maps").join("mine.kscene");
     std::fs::create_dir_all(map.parent().unwrap()).unwrap();
     std::fs::write(&map, chisel::app::starter_document().map.to_text()).unwrap();
     let toolset = Toolset::open(Launch {
@@ -188,11 +188,11 @@ fn the_palette_lists_the_contents_maps() {
     let commands = toolset.commands();
     let room = commands
         .iter()
-        .find(|c| c.title == "kerosene_room.kmap")
+        .find(|c| c.title == "kerosene_room.kscene")
         .expect("the shipped map is offered");
     assert_eq!(
         commands::action_for(&room.id),
-        Some(Action::OpenMap(content.join("maps/kerosene_room.kmap")))
+        Some(Action::OpenMap(content.join("maps/kerosene_room.kscene")))
     );
     assert!(commands.iter().any(|c| c.id == "act:build"));
     assert!(commands.iter().any(|c| c.group == "Model"));
@@ -201,7 +201,7 @@ fn the_palette_lists_the_contents_maps() {
 #[test]
 fn opening_a_map_from_the_home_page_goes_to_the_editor() {
     let (mut toolset, root) = toolset_in("open-map");
-    let map = root.join("maps").join("arena.kmap");
+    let map = root.join("maps").join("arena.kscene");
     std::fs::create_dir_all(map.parent().unwrap()).unwrap();
     toolset.editor.document = chisel::app::starter_document();
     assert!(toolset.editor.save(Some(map.clone())));
@@ -280,7 +280,7 @@ fn new_or_open_on_an_unsaved_map_asks_rather_than_doing_nothing() {
     toolset.act(Action::NewMap);
     assert_eq!(toolset.pending_close, Some(AfterClose::NewMap));
     assert!(toolset.editor.document.is_modified(), "kept until answered");
-    toolset.act(Action::OpenMap(dir.join("maps/other.kmap")));
+    toolset.act(Action::OpenMap(dir.join("maps/other.kscene")));
     assert!(matches!(
         toolset.pending_close,
         Some(AfterClose::OpenMap(_))

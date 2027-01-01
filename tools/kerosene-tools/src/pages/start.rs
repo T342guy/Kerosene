@@ -469,7 +469,7 @@ mod tests {
     fn a_content_only_project_is_made_and_opens() {
         let dir = scratch("new");
         let content = crate::new::create(&dir.join("drift"), "Drift", true).unwrap();
-        assert!(content.join("maps/drift_start.kmap").is_file());
+        assert!(content.join("maps/drift_start.kscene").is_file());
         assert_eq!(resolve(&dir.join("drift")).unwrap(), content);
         assert!(
             crate::new::create(&dir.join("drift"), "Drift", true).is_err(),

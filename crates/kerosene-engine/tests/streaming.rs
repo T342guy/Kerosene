@@ -10,7 +10,7 @@ use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
 use kerosene_engine::streaming::SectionState;
 use kerosene_entity::SceneId;
-use kerosene_map::{Entity, Map, Solid};
+use kerosene_map::{Entity, Map, Mesh};
 use kerosene_math::{Aabb, Vec3};
 use kerosene_world::World;
 
@@ -34,7 +34,7 @@ fn hall() -> Map {
         Aabb::new(Vec3::new(0.0, -t, 0.0), Vec3::new(len, 0.0, tall)),
         Aabb::new(Vec3::new(0.0, wide, 0.0), Vec3::new(len, wide + t, tall)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "dev/grid"));
+        map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
     }
     // Three walls with offset doorways: the PAS reaches one doorway past
     // what can be seen, so the far end has to be two doorways past that.
@@ -52,7 +52,7 @@ fn hall() -> Map {
             ),
         ] {
             if slab.size().min_element() > 0.0 {
-                map.add_world_solid(Solid::cube(slab, "dev/grid"));
+                map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
             }
         }
     }
@@ -60,9 +60,9 @@ fn hall() -> Map {
         Aabb::new(Vec3::new(1200.0, 96.0, 0.0), Vec3::new(1264.0, 160.0, 64.0)),
         Aabb::new(Vec3::new(1400.0, 32.0, 0.0), Vec3::new(1464.0, 96.0, 48.0)),
     ] {
-        let mut crate_ = Solid::cube(slab, "dev/grid");
+        let mut crate_ = Mesh::cube(slab, "dev/grid");
         crate_.set("section", "Far");
-        map.add_world_solid(crate_);
+        map.add_world_mesh(crate_);
     }
     let id = map.next_id();
     let mut spawn = Entity::new(id, "info_player_start");

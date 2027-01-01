@@ -30,18 +30,14 @@ impl ToolKind {
     pub(super) fn describe(self) -> &'static str {
         match self {
             ToolKind::Select => "Click to select; drag to move. Shift adds to the selection.",
-            ToolKind::Block => {
-                "Drag a box in a 2D pane to make a brush, snapped outward to the grid."
-            }
+            ToolKind::Block => "Drag out a box in a 2D pane, snapped outward to the grid.",
             ToolKind::Entity => {
                 "Click in a pane to place the chosen class; in 3D it lands on the surface under the pointer."
             }
             ToolKind::Texture => {
                 "Click a face in the 3D pane to select it; the inspector edits how its material sits."
             }
-            ToolKind::Shape => {
-                "Drag a box in a 2D pane and fill it with a wedge, cylinder, cone, arch or stairs."
-            }
+            ToolKind::Shape => "Drag out a box in a 2D pane to fill it with the shape chosen here.",
             ToolKind::Clip => {
                 "Drag a line across the selection in a 2D pane; Enter cuts along it. \
                  6 again cycles which side is kept."

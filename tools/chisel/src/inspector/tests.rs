@@ -271,22 +271,22 @@ fn vectors_parse_however_they_were_written() {
 }
 
 #[test]
-fn a_brush_and_a_face_show_exactly_the_keys_they_carry() {
-    use kerosene_map::Solid;
+fn a_mesh_and_a_face_show_exactly_the_keys_they_carry() {
+    use kerosene_map::Mesh;
     use kerosene_math::{Aabb, Vec3};
-    let mut solid = Solid::cube(Aabb::new(Vec3::ZERO, Vec3::splat(64.0)), "dev/grid");
-    solid.set("detail", "1");
-    solid.sides[0].set("hint", "yes");
+    let mut mesh = Mesh::cube(Aabb::new(Vec3::ZERO, Vec3::splat(64.0)), "dev/grid");
+    mesh.set("detail", "1");
+    mesh.faces[0].set("hint", "yes");
 
-    let rows = rows_for(Target::Solid(&solid));
+    let rows = rows_for(Target::Mesh(&mesh));
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key, "detail");
-    assert!(!rows[0].described, "no schema describes a brush key");
+    assert!(!rows[0].described, "no schema describes a mesh key");
 
-    let rows = rows_for(Target::Face(&solid.sides[0]));
+    let rows = rows_for(Target::Face(&mesh.faces[0]));
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key, "hint");
-    assert!(rows_for(Target::Face(&solid.sides[1])).is_empty());
+    assert!(rows_for(Target::Face(&mesh.faces[1])).is_empty());
 }
 
 #[test]

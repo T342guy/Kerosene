@@ -2,7 +2,7 @@
 //! The card that comes up when the pointer rests on something in a pane.
 //!
 //! A level is full of things that look alike: a dozen marker boxes, forty
-//! grey brushes. Selecting each to read what it is costs a click and loses
+//! grey boxes. Selecting each to read what it is costs a click and loses
 //! the selection you had. Hammer 5 answers with a card under the pointer --
 //! what it is, what it is called, what it is wired to -- and so does this.
 
@@ -13,13 +13,12 @@ use kerosene_toolui::theme::{self, colors};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hovered {
     Entity(u32),
-    /// One face of a brush, in a 3D pane.
+    /// One face of a mesh, in a 3D pane.
     Face {
-        solid: u32,
-        side: u32,
+        mesh: u32,
+        face: u32,
     },
-    /// A brush, in a 2D pane, which cannot say which face.
-    Solid(u32),
+    /// A mesh, in a 2D pane, which cannot say which face.
     Mesh(u32),
 }
 
@@ -35,19 +34,8 @@ impl ChiselApp {
         ui.set_max_width(300.0);
         match hovered {
             Hovered::Entity(id) => self.entity_card(ui, id),
-            Hovered::Face { solid, side } => self.brush_card(ui, solid, Some(side)),
-            Hovered::Solid(solid) => self.brush_card(ui, solid, None),
-            Hovered::Mesh(id) => {
-                let faces = self
-                    .document
-                    .visible_meshes()
-                    .find(|m| m.id == id)
-                    .map_or(0, |m| m.faces.len());
-                ui.label(RichText::new(format!("mesh {id}")).monospace().strong());
-                ui.label(theme::caption(format!(
-                    "{faces} faces -- detail geometry, never part of the tree"
-                )));
-            }
+            Hovered::Face { mesh, face } => self.mesh_card(ui, mesh, Some(face)),
+            Hovered::Mesh(mesh) => self.mesh_card(ui, mesh, None),
         }
     }
 
@@ -144,43 +132,38 @@ impl ChiselApp {
         ui.label(theme::caption("double-click for its properties").weak());
     }
 
-    fn brush_card(&self, ui: &mut egui::Ui, solid_id: u32, side: Option<u32>) {
-        let Some((owner, solid)) = self
-            .document
-            .map
-            .all_solids()
-            .find(|(_, s)| s.id == solid_id)
-        else {
+    fn mesh_card(&self, ui: &mut egui::Ui, id: u32, face: Option<u32>) {
+        let mut all = self.document.map.all_meshes();
+        let Some((owner, mesh)) = all.find(|(_, m)| m.id == id) else {
             return;
         };
+        let name = format!("mesh {id}");
         ui.horizontal(|ui| {
-            if owner.classname() == "worldspawn" {
-                ui.label(
-                    RichText::new(format!("brush {solid_id}"))
-                        .monospace()
-                        .strong(),
-                );
+            if owner.id == self.document.map.world.id {
+                ui.label(RichText::new(name).monospace().strong());
             } else {
                 ui.label(RichText::new(owner.classname()).monospace().strong());
                 if let Some(name) = owner.targetname().filter(|n| !n.trim().is_empty()) {
                     ui.label(RichText::new(name).monospace().color(colors::ACCENT));
                 }
-                ui.label(theme::caption(format!("brush {solid_id}")));
+                ui.label(theme::caption(name));
             }
         });
-        let size = solid.bounds().size();
+        let size = mesh.bounds().size();
         ui.label(theme::caption(format!(
-            "{} x {} x {}",
+            "{} x {} x {}, {} faces",
             kerosene_math::units::length_short(size.x),
             kerosene_math::units::length_short(size.y),
             kerosene_math::units::length_short(size.z),
+            mesh.faces.len(),
         )));
-        if let Some(side) = side.and_then(|id| solid.sides.iter().find(|s| s.id == id)) {
+        if let Some(at) = face.and_then(|id| mesh.face_index(id)) {
+            let material = &mesh.faces[at].material;
             ui.horizontal(|ui| {
                 ui.label(theme::caption("face"));
-                ui.label(theme::mono(&side.material).color(colors::TEXT));
+                ui.label(theme::mono(material).color(colors::TEXT));
             });
-            if let Some(problem) = self.textures.problem(&side.material) {
+            if let Some(problem) = self.textures.problem(material) {
                 ui.label(RichText::new(problem).size(11.0).color(colors::WARN));
             }
         }

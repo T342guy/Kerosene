@@ -160,7 +160,7 @@ fn a_save_from_before_the_component_still_loads() {
 #[test]
 fn the_editor_is_offered_every_key_a_component_declares() {
     let registry = world().registry.clone();
-    let schema = crate::Schema::parse(r#"class { "name" "door" "kind" "brush" }"#)
+    let schema = crate::Schema::parse(r#"class { "name" "door" "kind" "mesh" }"#)
         .unwrap()
         .with_component_keys(&registry);
     let spec = schema.get("door").unwrap();
@@ -180,7 +180,7 @@ fn the_editor_is_offered_every_key_a_component_declares() {
 #[test]
 fn a_written_key_that_disagrees_with_the_component_is_caught() {
     let registry = world().registry.clone();
-    let text = r#"class { "name" "door" "kind" "brush"
+    let text = r#"class { "name" "door" "kind" "mesh"
         key { "name" "speed" "type" "float" "default" "90" } }"#;
     let schema = crate::Schema::parse(text)
         .unwrap()

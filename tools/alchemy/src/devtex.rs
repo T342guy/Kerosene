@@ -28,7 +28,7 @@ use std::path::Path;
 ///
 /// At the default texture scale of 0.25 world units per texel this covers 64
 /// kerosene units, so the 4x4 grid drawn on it reads as 16-unit cells -- the grid
-/// size most brushwork is actually done at.
+/// size most building is actually done at.
 pub const DEV_SIZE: u32 = 256;
 
 /// Side length of a `tools/` texture. Smaller: they carry a word, not detail.
@@ -241,7 +241,7 @@ pub fn tool(colour: Rgb, label: &str) -> Canvas {
     let size = TOOL_SIZE as i32;
     let mut canvas = Canvas::new(TOOL_SIZE, TOOL_SIZE, colour);
 
-    // Hatching, so a tool brush is obvious even edge-on where a flat colour
+    // Hatching, so a tool mesh is obvious even edge-on where a flat colour
     // could pass for wall.
     let dark = shade(colour, 0.72);
     for y in 0..size {
@@ -252,7 +252,7 @@ pub fn tool(colour: Rgb, label: &str) -> Canvas {
         }
     }
 
-    // A border, so two abutting tool brushes are two brushes.
+    // A border, so two abutting tool meshes are two meshes.
     for p in 0..size {
         for edge in [0, 1, size - 2, size - 1] {
             canvas.set(edge, p, shade(colour, 0.55));

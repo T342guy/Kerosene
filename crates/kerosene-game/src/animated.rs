@@ -2,7 +2,7 @@
 //! `prop_dynamic`: a model that animates.
 //!
 //! What a designer uses for a turret that swivels, a fan, a door made of a
-//! model rather than a brush, a character standing at a console. It plays
+//! model rather than a shape, a character standing at a console. It plays
 //! its `defaultanim` from the start, switches clip on `SetAnimation`, and
 //! fires `OnAnimationDone` when a clip that does not loop reaches its end --
 //! after which it goes back to its default, as Source's does.

@@ -16,8 +16,10 @@ use kerosene_toolui::widgets;
 pub enum ReportKind {
     #[default]
     All,
+    /// Those that are only a place.
     Point,
-    Brush,
+    /// Those with a shape.
+    Shaped,
 }
 
 /// The report window's state.
@@ -37,7 +39,7 @@ pub struct ReportRow {
     pub classname: String,
     pub targetname: String,
     pub origin: Vec3,
-    pub brushes: usize,
+    pub meshes: usize,
     /// Outputs whose target names no entity in the map.
     pub dangling: Vec<String>,
 }
@@ -54,8 +56,8 @@ impl ChiselApp {
             .iter()
             .filter(|e| match self.report.kind {
                 ReportKind::All => true,
-                ReportKind::Point => e.solids.is_empty(),
-                ReportKind::Brush => !e.solids.is_empty(),
+                ReportKind::Point => !e.has_meshes(),
+                ReportKind::Shaped => e.has_meshes(),
             })
             .map(|e| {
                 let dangling = e
@@ -73,7 +75,7 @@ impl ChiselApp {
                     classname: e.classname().to_string(),
                     targetname: e.targetname().unwrap_or("").to_string(),
                     origin: e.origin(),
-                    brushes: e.solids.len(),
+                    meshes: e.meshes.len(),
                     dangling,
                 }
             })
@@ -127,7 +129,7 @@ impl ChiselApp {
                     for (kind, label) in [
                         (ReportKind::All, "all"),
                         (ReportKind::Point, "point"),
-                        (ReportKind::Brush, "brush"),
+                        (ReportKind::Shaped, "with meshes"),
                     ] {
                         if ui
                             .selectable_label(self.report.kind == kind, label)
@@ -176,11 +178,8 @@ impl ChiselApp {
                                         go = Some((row.id, false));
                                     }
                                     ui.label(theme::mono(&row.targetname).color(colors::TEXT));
-                                    if row.brushes > 0 {
-                                        ui.label(theme::caption(format!(
-                                            "{} brushes",
-                                            row.brushes
-                                        )));
+                                    if row.meshes > 0 {
+                                        ui.label(theme::caption(format!("{} meshes", row.meshes)));
                                     } else {
                                         ui.label(theme::caption(format!(
                                             "{} {} {}",

@@ -317,7 +317,7 @@ impl Engine {
         }
 
         // Otherwise, a prop in the crosshair is picked up first; only when
-        // there is none does the press fall through to a brush entity's Use.
+        // there is none does the press fall through to an entity's own Use.
         if let Some((prop, rotation)) = self.physics.pick_prop(eye, forward, range, &self.entities)
         {
             let grabbed = Angles::from_quat(rotation);

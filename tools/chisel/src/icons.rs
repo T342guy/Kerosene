@@ -67,7 +67,7 @@ impl Kind {
 
     /// The colour this family is drawn in when it is not selected.
     ///
-    /// Chosen to be distinguishable from each other and from the brush
+    /// Chosen to be distinguishable from each other and from the mesh
     /// outlines, and to mean something: lights are lamp-coloured, logic is
     /// the colour of nothing in the world because it is not in the world.
     pub fn colour(self) -> Color32 {

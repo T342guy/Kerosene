@@ -1004,7 +1004,7 @@ mod tests {
                 ui,
                 icons::MAP_TRIFOLD,
                 "arena",
-                "maps/arena.kmap",
+                "maps/arena.kscene",
                 false,
                 |ui| {
                     badge(ui, "compiled", Tone::Ok);

@@ -15,7 +15,7 @@ impl ChiselApp {
             let error = prompt.error.clone();
 
             // A modal rather than a floating window: it dims what is behind
-            // it and swallows the clicks, so nobody draws half a brush into a
+            // it and swallows the clicks, so nobody draws half a mesh into a
             // map that is mid-way through being renamed.
             let modal = widgets::dialog(
                 ctx,
@@ -229,7 +229,7 @@ pub(super) const SHORTCUTS: [(&str, &[(&str, &str)]); 6] = [
         ],
     ),
     (
-        "brushes",
+        "meshes",
         &[
             ("[ / ]", "finer / coarser grid"),
             ("ctrl-B", "align to the grid"),

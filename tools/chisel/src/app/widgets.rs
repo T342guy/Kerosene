@@ -391,7 +391,7 @@ pub(super) fn property_grid(
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     // Column 1: the key. Schema keys are fixed labels; custom
-                    // keys are renamed in place, which is how a brush gains a
+                    // keys are renamed in place, which is how a mesh gains a
                     // `playercollision`.
                     ui.allocate_ui_with_layout(
                         egui::vec2(KEY_COLUMN, ui.spacing().interact_size.y),

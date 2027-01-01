@@ -59,7 +59,7 @@ with what to do about them.
 - `$selfillumscale`, how many times brighter than its texture a
   `$selfillummask` glows, for bloom to spread.
 - `r_speeds` counts the props drawn, and the props there are.
-- `smoothing`, a key of a mesh in a `.kmap`: the angle, in degrees, under which
+- `smoothing`, a key of a mesh in a `.kscene`: the angle, in degrees, under which
   two of its faces that meet are shaded as one curve. Without it they are flat.
 - A mesh in a level is solid, lit and hides what is behind it, as it is. It
   collided as a stack of 8-unit slabs, and hid nothing.
@@ -97,8 +97,27 @@ with what to do about them.
   back off them. One that is `$translucent` or `$alphatest`, or has a `parent`,
   casts none. Radiance reads their models from the content tree, which
   `--content` says the whereabouts of as it does for the other compilers.
+- **Chisel edits meshes.** The select tool picks corners, edges and faces as
+  well as whole things (`shift-1` to `shift-4`), in the 3D view as in the flat
+  ones, and what is picked is dragged where it should go. A face follows the way
+  it looks, and with `shift` held it grows new faces behind it. Dragging from
+  empty space picks what is in the box. The gizmo moves and turns what is
+  picked.
+- Ten shapes to draw, each one mesh: box, wedge, cylinder, cone, sphere, torus,
+  pipe, arch, curved ramp and stairs. What is round is shaded as round.
+- Chisel says whether a mesh collides as one solid piece or face by face.
 
 ### Changed
+- **Maps are made of meshes, in `.kscene` files.** Brushes are gone. Chisel
+  opens a `.kmap`, makes meshes of what is in it and saves it as a `.kscene`
+  beside it; do that once for each map, and delete the old one. Kiln builds only
+  `.kscene` files, and names any `.kmap` it finds without one.
+- In class definitions, `"kind" "brush"` is `"kind" "mesh"`, and `ClassKind` and
+  `ClassKind::takes_meshes` say the same. The `brush` class, a wall that can be
+  switched off, is `wall`.
+- Chisel's *Tie to entity* and *Convert to mesh* are gone. What a mesh is -- part
+  of the world, a door, a trigger -- is chosen at the top of its panel. *Merge*
+  is *Join*.
 - **The engine has scenes, not a map**, and its Rust API says so. Rename these:
 
   | Was | Is |
@@ -125,7 +144,7 @@ with what to do about them.
   and not from the middle of the world, so nothing shakes a long way out. Depth
   runs from 1 at the eye to 0 far off. Materials are shared by everything that
   wears them, in `Renderer::materials`, and levels upload from any thread.
-- **A level is no longer a BSP.** Cleave compiles a `.kmap` to a `.kscene_c`,
+- **A level is no longer a BSP.** Cleave compiles a map to a `.kscene_c`,
   which holds its triangles in chunks, its collision as convex solids and
   triangles in a bounding-box tree, and its open space as cells. The `.kbsp`,
   `.kprt`, `.kwalk` and `.kleak` files are gone: delete them, and build a
@@ -136,8 +155,8 @@ with what to do about them.
   leak line and its check box. `tools/hint`, `tools/skip` and `areaportal` do
   nothing, and nothing needs them: take them out.
 - A level may reach 131072 units from its middle, up from 16384.
-- A door, platform or any other brush entity's `origin` is where it is: the
-  middle of its brushes, or where its `origin` key puts its hinge. It was how
+- The `origin` of a door, a platform or anything else with a shape is where it
+  is: the middle of its meshes, or where its `origin` key puts its hinge. It was how
   far it had moved from where it was built, so a shut door was at `0 0 0`. Code
   that compared one with zero asks `Mover::closed` instead. A turned one turns
   about that place.

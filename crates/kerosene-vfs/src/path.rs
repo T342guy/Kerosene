@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(parent("a/b/c.kmat"), "a/b");
         assert_eq!(parent("c.kmat"), "");
         assert_eq!(
-            with_extension("maps/kerosene_room.kmap", "kscene_c"),
+            with_extension("maps/kerosene_room.kscene", "kscene_c"),
             "maps/kerosene_room.kscene_c"
         );
         assert_eq!(

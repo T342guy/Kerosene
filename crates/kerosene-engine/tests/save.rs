@@ -6,7 +6,7 @@ use kerosene_engine::Game;
 use kerosene_engine::engine::{Engine, EngineConfig, report_unhandled, take_console_requests};
 use kerosene_engine::input::InputState;
 use kerosene_entity::{ClassRegistry, Target};
-use kerosene_map::{Connection, Entity, Map, Solid};
+use kerosene_map::{Connection, Entity, Map, Mesh};
 use kerosene_math::{Aabb, Vec3};
 use kerosene_ui::Value;
 use std::path::PathBuf;
@@ -88,7 +88,7 @@ fn room(len: f32, landmark: Vec3) -> Map {
         Aabb::new(Vec3::new(0.0, -t, 0.0), Vec3::new(len, 0.0, tall)),
         Aabb::new(Vec3::new(0.0, wide, 0.0), Vec3::new(len, wide + t, tall)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "dev/grid"));
+        map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
     }
     point(
         &mut map,

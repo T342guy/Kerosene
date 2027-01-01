@@ -20,9 +20,9 @@ base
 class
 {
     "name" "door"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Targetname"
-    "help" "A brush that slides open and shut."
+    "help" "A mesh that slides open and shut."
     key { "name" "speed" "type" "float" "default" "100" "help" "Units per second." }
     key { "name" "movedir" "type" "vec3" "default" "0 0 1" }
     input  { "name" "Open" }
@@ -129,16 +129,16 @@ fn an_input_can_document_its_parameter() {
 }
 
 #[test]
-fn kinds_decide_what_can_be_tied_to_brushes() {
+fn kinds_decide_what_can_be_made_of_meshes() {
     let schema = sample();
-    assert_eq!(schema.get("door").unwrap().kind, ClassKind::Brush);
+    assert_eq!(schema.get("door").unwrap().kind, ClassKind::Mesh);
     // Unstated kind means a point entity, which is the common case.
     assert_eq!(schema.get("light").unwrap().kind, ClassKind::Point);
-    assert!(ClassKind::Brush.takes_brushes());
-    assert!(ClassKind::Any.takes_brushes());
-    assert!(!ClassKind::Point.takes_brushes());
+    assert!(ClassKind::Mesh.takes_meshes());
+    assert!(ClassKind::Any.takes_meshes());
+    assert!(!ClassKind::Point.takes_meshes());
     assert_eq!(schema.names_of_kind(ClassKind::Point), ["light"]);
-    assert_eq!(schema.names_of_kind(ClassKind::Brush), ["door"]);
+    assert_eq!(schema.names_of_kind(ClassKind::Mesh), ["door"]);
 }
 
 #[test]

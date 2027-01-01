@@ -9,7 +9,7 @@ use crate::viewport::ViewportKind;
 fn the_starter_map_is_a_sealed_room_that_compiles() {
     let document = starter_document();
     assert!(document.problems().is_empty(), "{:?}", document.problems());
-    assert_eq!(document.map.world.solids.len(), 6);
+    assert_eq!(document.map.world.meshes.len(), 6);
     assert!(document.map.by_classname("info_player_start").count() == 1);
     assert!(document.map.by_classname("light").count() == 1);
 }
@@ -21,7 +21,7 @@ fn the_preview_cache_key_tracks_face_selection() {
     // stale image until the camera moves and invalidates it by accident.
     let mut app = ChiselApp::new(std::path::PathBuf::from("/definitely/not/here"));
     let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
-    let side = app.document.find_solid(id).unwrap().sides[0].id;
+    let side = app.document.find_mesh(id).unwrap().faces[0].id;
 
     let before = app.preview_key(0, 160, 120);
     app.document.selection.faces.insert((id, side));
@@ -34,7 +34,7 @@ fn the_preview_cache_key_tracks_face_selection() {
 }
 
 #[test]
-fn object_properties_targets_the_brush_itself_and_the_world_when_nothing_is_selected() {
+fn object_properties_targets_the_mesh_itself_and_the_world_when_nothing_is_selected() {
     let mut app = app_with_shipped_content();
     app.document = starter_document();
     let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
@@ -43,21 +43,21 @@ fn object_properties_targets_the_brush_itself_and_the_world_when_nothing_is_sele
         app.properties_targets(),
         vec![TargetId::Entity(app.document.map.world.id)]
     );
-    app.document.selection.solids.insert(id);
-    assert_eq!(app.properties_targets(), vec![TargetId::Solid(id)]);
+    app.document.selection.meshes.insert(id);
+    assert_eq!(app.properties_targets(), vec![TargetId::Mesh(id)]);
 }
 
 #[test]
-fn object_properties_opens_on_the_brush_entity_not_the_world() {
+fn object_properties_opens_on_the_entity_with_a_shape_not_the_world() {
     let mut app = app_with_shipped_content();
     app.document = starter_document();
     let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
     app.document.selection.clear();
-    app.document.selection.solids.insert(id);
-    app.document.set_brush_class(Some("door"));
+    app.document.selection.meshes.insert(id);
+    app.document.set_mesh_class(Some("door"));
 
     let [TargetId::Entity(target)] = app.properties_targets()[..] else {
-        panic!("the brush entity is the target");
+        panic!("the entity with a shape is the target");
     };
     assert_ne!(target, app.document.map.world.id);
     assert_eq!(
@@ -67,26 +67,26 @@ fn object_properties_opens_on_the_brush_entity_not_the_world() {
 }
 
 #[test]
-fn a_world_brush_can_carry_an_arbitrary_keyvalue() {
+fn a_world_mesh_can_carry_an_arbitrary_keyvalue() {
     let mut app = app_with_shipped_content();
     app.document = starter_document();
     let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
     app.document.selection.clear();
-    app.document.selection.solids.insert(id);
+    app.document.selection.meshes.insert(id);
 
     app.open_property_window();
     let window = app.property_window.as_mut().unwrap();
-    assert_eq!(window.edit.targets, vec![TargetId::Solid(id)]);
-    assert!(window.edit.rows.is_empty(), "a fresh brush carries no keys");
+    assert_eq!(window.edit.targets, vec![TargetId::Mesh(id)]);
+    assert!(window.edit.rows.is_empty(), "a fresh mesh carries no keys");
 
     // A mapper can add a key the game has no name for, the way
-    // `playercollision` lands on a Source brush -- on the brush itself,
+    // `playercollision` lands on a Source mesh -- on the mesh itself,
     // not on the world.
     add_key(&mut window.edit, "playercollision", "1".into());
     app.commit_property_window();
 
-    let brush = app.document.map.find_solid(id).unwrap();
-    assert_eq!(brush.get("playercollision"), Some("1"));
+    let mesh = app.document.map.find_mesh(id).unwrap();
+    assert_eq!(mesh.get("playercollision"), Some("1"));
     assert_eq!(app.document.map.world.get("playercollision"), None);
 
     // With nothing selected the popup is on the world, whose keys are
@@ -145,7 +145,7 @@ fn a_face_carries_its_own_keys() {
     let mut app = app_with_shipped_content();
     app.document = starter_document();
     let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
-    let side = app.document.map.find_solid(id).unwrap().sides[0].id;
+    let side = app.document.map.find_mesh(id).unwrap().faces[0].id;
     app.document.selection.clear();
     app.document.selection.faces.insert((id, side));
 
@@ -154,7 +154,7 @@ fn a_face_carries_its_own_keys() {
     let window = app.property_window.as_mut().unwrap();
     add_key(&mut window.edit, "smoothing_hint", "1".into());
     app.commit_property_window();
-    let face = &app.document.map.find_solid(id).unwrap().sides[0];
+    let face = &app.document.map.find_mesh(id).unwrap().faces[0];
     assert_eq!(face.get("smoothing_hint"), Some("1"));
     assert_eq!(face.material, "dev/grid", "the typed fields are untouched");
 }
@@ -602,9 +602,9 @@ fn app_with_shipped_content() -> ChiselApp {
 fn the_clip_tool_lays_a_line_and_enter_cuts_along_it() {
     let mut app = app_with_shipped_content();
     app.document = starter_document();
-    app.document.map.world.solids.clear();
+    app.document.map.world.meshes.clear();
     let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
-    app.document.selection.solids.insert(id);
+    app.document.selection.meshes.insert(id);
 
     // Drag a line down the middle of the top view, x = 32.
     app.tool.set_kind(ToolKind::Clip);
@@ -633,12 +633,12 @@ fn the_clip_tool_lays_a_line_and_enter_cuts_along_it() {
     assert_eq!(app.tool.clip_mode, ClipMode::Both);
     app.apply_clip();
     assert!(app.tool.clip_line.is_none());
-    assert_eq!(app.document.map.world.solids.len(), 2);
+    assert_eq!(app.document.map.world.meshes.len(), 2);
     let widths: Vec<f32> = app
         .document
         .map
         .world
-        .solids
+        .meshes
         .iter()
         .map(|s| s.bounds().size().x)
         .collect();
@@ -649,16 +649,16 @@ fn the_clip_tool_lays_a_line_and_enter_cuts_along_it() {
 fn the_transform_dialog_rotates_the_selection_by_numbers() {
     let mut app = app_with_shipped_content();
     app.document = starter_document();
-    app.document.map.world.solids.clear();
+    app.document.map.world.meshes.clear();
     let id = app
         .document
         .create_block(Vec3::ZERO, Vec3::new(64.0, 32.0, 32.0));
-    app.document.selection.solids.insert(id);
+    app.document.selection.meshes.insert(id);
     app.transform.mode = TransformMode::Rotate;
     app.transform.value = [0.0, 0.0, 90.0];
     app.transform.about_origin = true;
     app.apply_transform();
-    let b = app.document.map.find_solid(id).unwrap().bounds();
+    let b = app.document.map.find_mesh(id).unwrap().bounds();
     assert!(
         (b.min - Vec3::new(-32.0, 0.0, 0.0)).length() < 1e-2,
         "{b:?}"
@@ -672,7 +672,7 @@ fn the_transform_dialog_rotates_the_selection_by_numbers() {
     app.transform.value = [1.0, 1.0, 2.0];
     app.transform.about_origin = true;
     app.apply_transform();
-    let z = app.document.map.find_solid(id).unwrap().bounds().max.z;
+    let z = app.document.map.find_mesh(id).unwrap().bounds().max.z;
     assert!((z - 64.0).abs() < 1e-3, "{z}");
 }
 
@@ -751,15 +751,15 @@ fn the_entity_menus_come_from_the_games_definitions() {
         "a door is not placed as a point"
     );
 
-    let brushes = app.brush_classes();
-    assert!(brushes.iter().any(|c| c == "door"));
-    assert!(brushes.iter().any(|c| c == "trigger_multiple"));
+    let meshes = app.mesh_classes();
+    assert!(meshes.iter().any(|c| c == "door"));
+    assert!(meshes.iter().any(|c| c == "trigger_multiple"));
     assert!(
-        !brushes.iter().any(|c| c == "light"),
-        "a light is not made of brushes"
+        !meshes.iter().any(|c| c == "light"),
+        "a light is not made of meshes"
     );
     assert!(
-        !brushes.iter().any(|c| c == "worldspawn"),
+        !meshes.iter().any(|c| c == "worldspawn"),
         "the world is not something to tie to"
     );
 }
@@ -776,7 +776,7 @@ fn the_menus_still_offer_something_without_a_content_tree() {
         !app.point_classes().is_empty(),
         "the entity tool must not be dead"
     );
-    assert!(!app.brush_classes().is_empty());
+    assert!(!app.mesh_classes().is_empty());
     assert!(
         app.status.contains("built in"),
         "and it says so: {}",
@@ -845,7 +845,7 @@ fn a_typed_name_saves_into_the_projects_maps_directory() {
     app.prompt.as_mut().unwrap().name = "arena".into();
     assert!(app.confirm_prompt());
 
-    let expected = root.join("maps/arena.kmap");
+    let expected = root.join("maps/arena.kscene");
     assert_eq!(app.document.path.as_deref(), Some(expected.as_path()));
     assert!(expected.is_file(), "the map is on disk");
     assert!(
@@ -853,7 +853,7 @@ fn a_typed_name_saves_into_the_projects_maps_directory() {
         "and no longer counts as unsaved"
     );
     assert!(app.prompt.is_none());
-    assert!(app.status.contains("maps/arena.kmap"), "{}", app.status);
+    assert!(app.status.contains("maps/arena.kscene"), "{}", app.status);
 
     // And it is a map, not an empty file.
     let text = std::fs::read_to_string(&expected).unwrap();
@@ -879,7 +879,7 @@ fn a_name_that_will_not_do_leaves_the_prompt_open_and_says_why() {
 #[test]
 fn saving_again_writes_the_same_file_without_asking() {
     let (mut app, root) = app_in("save-again");
-    app.save(Some(root.join("maps/arena.kmap")));
+    app.save(Some(root.join("maps/arena.kscene")));
     app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
     assert!(app.document.is_modified());
 
@@ -896,13 +896,13 @@ fn saving_again_writes_the_same_file_without_asking() {
 #[test]
 fn renaming_moves_the_map_and_what_was_compiled_from_it() {
     let (mut app, root) = app_in("rename");
-    app.save(Some(root.join("maps/old.kmap")));
+    app.save(Some(root.join("maps/old.kscene")));
     std::fs::write(root.join("maps/old.kscene_c"), b"compiled").unwrap();
 
     app.begin_prompt(PromptKind::Rename);
     assert_eq!(
         app.prompt.as_ref().unwrap().name,
-        "old.kmap",
+        "old.kscene",
         "filled in with the current name"
     );
     app.prompt.as_mut().unwrap().name = "new".into();
@@ -910,9 +910,9 @@ fn renaming_moves_the_map_and_what_was_compiled_from_it() {
 
     assert_eq!(
         app.document.path.as_deref(),
-        Some(root.join("maps/new.kmap").as_path())
+        Some(root.join("maps/new.kscene").as_path())
     );
-    assert!(!root.join("maps/old.kmap").exists());
+    assert!(!root.join("maps/old.kscene").exists());
     assert!(
         root.join("maps/new.kscene_c").is_file(),
         "the compiled map came too"
@@ -925,8 +925,8 @@ fn renaming_moves_the_map_and_what_was_compiled_from_it() {
 #[test]
 fn renaming_over_an_existing_map_is_refused() {
     let (mut app, root) = app_in("rename-clash");
-    app.save(Some(root.join("maps/old.kmap")));
-    std::fs::write(root.join("maps/taken.kmap"), "someone else's work").unwrap();
+    app.save(Some(root.join("maps/old.kscene")));
+    std::fs::write(root.join("maps/taken.kscene"), "someone else's work").unwrap();
 
     app.begin_prompt(PromptKind::Rename);
     app.prompt.as_mut().unwrap().name = "taken".into();
@@ -942,11 +942,11 @@ fn renaming_over_an_existing_map_is_refused() {
             .contains("already exists")
     );
     assert_eq!(
-        std::fs::read_to_string(root.join("maps/taken.kmap")).unwrap(),
+        std::fs::read_to_string(root.join("maps/taken.kscene")).unwrap(),
         "someone else's work",
         "and the map that was there is untouched"
     );
-    assert!(root.join("maps/old.kmap").is_file());
+    assert!(root.join("maps/old.kscene").is_file());
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -958,7 +958,7 @@ fn renaming_a_map_that_was_never_saved_just_saves_it() {
     app.prompt.as_mut().unwrap().name = "first".into();
     assert!(app.confirm_prompt());
 
-    assert!(root.join("maps/first.kmap").is_file());
+    assert!(root.join("maps/first.kscene").is_file());
     assert!(!app.document.is_modified());
 
     let _ = std::fs::remove_dir_all(&root);
@@ -967,15 +967,15 @@ fn renaming_a_map_that_was_never_saved_just_saves_it() {
 #[test]
 fn renaming_carries_unsaved_changes_to_the_new_name() {
     let (mut app, root) = app_in("rename-dirty");
-    app.save(Some(root.join("maps/old.kmap")));
-    let before = std::fs::read_to_string(root.join("maps/old.kmap")).unwrap();
+    app.save(Some(root.join("maps/old.kscene")));
+    let before = std::fs::read_to_string(root.join("maps/old.kscene")).unwrap();
     app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
 
     app.begin_prompt(PromptKind::Rename);
     app.prompt.as_mut().unwrap().name = "new".into();
     assert!(app.confirm_prompt());
 
-    let after = std::fs::read_to_string(root.join("maps/new.kmap")).unwrap();
+    let after = std::fs::read_to_string(root.join("maps/new.kscene")).unwrap();
     assert_ne!(
         after, before,
         "the file under the new name is the map as it stands"
@@ -988,16 +988,16 @@ fn renaming_carries_unsaved_changes_to_the_new_name() {
 #[test]
 fn opening_a_map_with_unsaved_changes_asks_first() {
     let (mut app, root) = app_in("discard");
-    app.save(Some(root.join("maps/arena.kmap")));
-    let other = root.join("maps/other.kmap");
-    std::fs::copy(root.join("maps/arena.kmap"), &other).unwrap();
+    app.save(Some(root.join("maps/arena.kscene")));
+    let other = root.join("maps/other.kscene");
+    std::fs::copy(root.join("maps/arena.kscene"), &other).unwrap();
     app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
 
     app.discard_or_ask(Discarding::Open(other.clone()));
     assert_eq!(app.discarding, Some(Discarding::Open(other.clone())));
     assert_eq!(
         app.document.path.as_deref(),
-        Some(root.join("maps/arena.kmap").as_path())
+        Some(root.join("maps/arena.kscene").as_path())
     );
 
     // Answering the question goes through with it.
@@ -1011,7 +1011,7 @@ fn opening_a_map_with_unsaved_changes_asks_first() {
 #[test]
 fn a_saved_map_is_replaced_without_a_question() {
     let (mut app, root) = app_in("no-question");
-    app.save(Some(root.join("maps/arena.kmap")));
+    app.save(Some(root.join("maps/arena.kscene")));
 
     app.discard_or_ask(Discarding::New);
     assert!(
@@ -1034,7 +1034,7 @@ fn compiling_an_unnamed_map_asks_for_a_name_rather_than_inventing_one() {
         Some(PromptKind::SaveAs)
     );
     assert!(
-        !root.join("maps/untitled.kmap").exists(),
+        !root.join("maps/untitled.kscene").exists(),
         "and no `untitled` is left behind"
     );
 
@@ -1044,14 +1044,14 @@ fn compiling_an_unnamed_map_asks_for_a_name_rather_than_inventing_one() {
 #[test]
 fn the_maps_offered_to_open_are_the_ones_in_the_project() {
     let (mut app, root) = app_in("map-list");
-    app.save(Some(root.join("maps/arena.kmap")));
-    app.save(Some(root.join("maps/lobby.kmap")));
+    app.save(Some(root.join("maps/arena.kscene")));
+    app.save(Some(root.join("maps/lobby.kscene")));
 
     let names: Vec<String> = files::maps_in(&root)
         .iter()
         .map(|p| files::label(p, &root))
         .collect();
-    assert_eq!(names, vec!["maps/arena.kmap", "maps/lobby.kmap"]);
+    assert_eq!(names, vec!["maps/arena.kscene", "maps/lobby.kscene"]);
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1112,7 +1112,7 @@ fn the_entity_ghost_draws_without_falling_over() {
 
 #[test]
 fn the_gizmo_draws_without_falling_over_with_a_selection() {
-    // A brush-and-pixel regression test, not a geometry one -- the math
+    // A mesh-and-pixel regression test, not a geometry one -- the math
     // itself is `gizmo`'s own. This exists so a field renamed on one side
     // of the `ChiselApp` <-> `viewports` boundary is caught by `cargo
     // test`, not by opening the editor and watching it panic.
@@ -1123,7 +1123,7 @@ fn the_gizmo_draws_without_falling_over_with_a_selection() {
     ] {
         let (mut app, root) = app_in("frame-gizmo");
         let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
-        app.document.selection.solids.insert(id);
+        app.document.selection.meshes.insert(id);
         app.gizmo_mode = mode;
 
         let output = draw_a_frame(&mut app);
@@ -1169,11 +1169,11 @@ fn the_window_title_names_the_map_and_whether_it_is_saved() {
     let (mut app, root) = app_in("title");
     assert_eq!(app.window_title(), "untitled -- Chisel");
 
-    app.save(Some(root.join("maps/arena.kmap")));
-    assert_eq!(app.window_title(), "arena.kmap -- Chisel");
+    app.save(Some(root.join("maps/arena.kscene")));
+    assert_eq!(app.window_title(), "arena.kscene -- Chisel");
 
     app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
-    assert_eq!(app.window_title(), "arena.kmap * -- Chisel");
+    assert_eq!(app.window_title(), "arena.kscene * -- Chisel");
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1181,7 +1181,7 @@ fn the_window_title_names_the_map_and_whether_it_is_saved() {
 #[test]
 fn a_modal_takes_the_keyboard_from_the_shortcuts_behind_it() {
     let (mut app, root) = app_in("modal-keys");
-    app.save(Some(root.join("maps/arena.kmap")));
+    app.save(Some(root.join("maps/arena.kscene")));
     app.begin_prompt(PromptKind::SaveAs);
 
     // Ctrl-S with the dialog open must not save under the old name --
@@ -1207,37 +1207,37 @@ fn a_modal_takes_the_keyboard_from_the_shortcuts_behind_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// ---- the brush panel -------------------------------------------------
+// ---- the mesh panel -------------------------------------------------
 
-/// The editor with one world brush selected.
-fn app_with_a_brush(name: &str) -> (ChiselApp, PathBuf) {
+/// The editor with one world mesh selected.
+fn app_with_a_mesh(name: &str) -> (ChiselApp, PathBuf) {
     let (mut app, root) = app_in(name);
-    app.document.map.world.solids.clear();
+    app.document.map.world.meshes.clear();
     let id = app.document.create_block(Vec3::ZERO, Vec3::splat(128.0));
     app.document.selection.clear();
-    app.document.selection.solids.insert(id);
+    app.document.selection.meshes.insert(id);
     (app, root)
 }
 
 #[test]
-fn a_world_brush_draws_its_panel() {
-    let (mut app, root) = app_with_a_brush("panel-world");
+fn a_world_mesh_draws_its_panel() {
+    let (mut app, root) = app_with_a_mesh("panel-world");
     let output = draw_a_frame(&mut app);
     assert!(!output.shapes.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn giving_a_brush_a_type_draws_its_settings_in_the_same_panel() {
-    // No mode change, no second page: the type is a setting on the brush
+fn giving_a_mesh_a_type_draws_its_settings_in_the_same_panel() {
+    // No mode change, no second page: the type is a setting on the mesh
     // and everything else follows from it.
-    let (mut app, root) = app_with_a_brush("panel-typed");
-    assert!(app.document.set_brush_class(Some("trigger_multiple")));
+    let (mut app, root) = app_with_a_mesh("panel-typed");
+    assert!(app.document.set_mesh_class(Some("trigger_multiple")));
     draw_a_frame(&mut app);
 
     // The buffer the panel edits is pointed at the entity that now owns
-    // the brushes, without anyone having selected it by hand.
-    let (id, class) = app.document.selected_brush_class().unwrap();
+    // the meshes, without anyone having selected it by hand.
+    let (id, class) = app.document.selected_mesh_class().unwrap();
     assert_eq!(class, "trigger_multiple");
     assert_eq!(
         app.document.selection.entities.iter().copied().next(),
@@ -1248,12 +1248,12 @@ fn giving_a_brush_a_type_draws_its_settings_in_the_same_panel() {
 }
 
 #[test]
-fn every_brush_class_draws_without_falling_over() {
+fn every_mesh_class_draws_without_falling_over() {
     // Including the ones with no settings at all, which is the case that
     // used to look identical to a door.
-    let (mut app, root) = app_with_a_brush("panel-all");
-    for class in app.brush_classes() {
-        app.document.set_brush_class(Some(&class));
+    let (mut app, root) = app_with_a_mesh("panel-all");
+    for class in app.mesh_classes() {
+        app.document.set_mesh_class(Some(&class));
         let output = draw_a_frame(&mut app);
         assert!(!output.shapes.is_empty(), "{class}");
     }
@@ -1261,14 +1261,14 @@ fn every_brush_class_draws_without_falling_over() {
 }
 
 #[test]
-fn putting_a_brush_back_in_the_world_draws_too() {
-    let (mut app, root) = app_with_a_brush("panel-untied");
-    app.document.set_brush_class(Some("door"));
+fn putting_a_mesh_back_in_the_world_draws_too() {
+    let (mut app, root) = app_with_a_mesh("panel-untied");
+    app.document.set_mesh_class(Some("door"));
     draw_a_frame(&mut app);
-    assert!(app.document.set_brush_class(None));
+    assert!(app.document.set_mesh_class(None));
     draw_a_frame(&mut app);
 
-    assert!(app.document.selected_brush_class().is_none());
+    assert!(app.document.selected_mesh_class().is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1486,11 +1486,11 @@ fn a_pane_can_be_maximised_and_put_back() {
 
 #[test]
 fn the_materials_tab_applies_to_the_selection() {
-    let (mut app, root) = app_with_a_brush("materials-tab");
+    let (mut app, root) = app_with_a_mesh("materials-tab");
     let material = app.materials[1].clone();
     app.apply_browsed(&Browsing::Material, &material);
     assert_eq!(app.document.current_material, material);
-    let faces = app.document.map.world.solids[0].sides.iter();
+    let faces = app.document.map.world.meshes[0].faces.iter();
     assert!(
         faces.clone().all(|s| s.material == material),
         "applied to every face"
@@ -1501,7 +1501,7 @@ fn the_materials_tab_applies_to_the_selection() {
 #[test]
 fn starting_a_compile_closes_the_settings_and_feeds_the_output_panel() {
     let (mut app, root) = app_in("compile-output");
-    app.save(Some(root.join("maps/arena.kmap")));
+    app.save(Some(root.join("maps/arena.kscene")));
     app.show_compile = true;
     app.compile_now(Quality::Fast);
     assert!(
@@ -1528,20 +1528,20 @@ fn starting_a_compile_closes_the_settings_and_feeds_the_output_panel() {
 
 #[test]
 fn copy_then_paste_adds_a_copy_a_step_over_and_a_cut_pastes_in_place() {
-    let (mut app, root) = app_with_a_brush("clipboard");
+    let (mut app, root) = app_with_a_mesh("clipboard");
     app.copy(&egui::Context::default());
     app.paste();
-    assert_eq!(app.document.map.world.solids.len(), 2);
+    assert_eq!(app.document.map.world.meshes.len(), 2);
     let step = app.document.grid.size;
-    let moved = app.document.map.world.solids[1].bounds().min;
+    let moved = app.document.map.world.meshes[1].bounds().min;
     assert_eq!(moved, Vec3::new(step, step, 0.0));
 
     app.cut(&egui::Context::default());
-    assert_eq!(app.document.map.world.solids.len(), 1);
+    assert_eq!(app.document.map.world.meshes.len(), 1);
     app.paste();
-    assert_eq!(app.document.map.world.solids.len(), 2);
+    assert_eq!(app.document.map.world.meshes.len(), 2);
     assert_eq!(
-        app.document.map.world.solids[1].bounds().min,
+        app.document.map.world.meshes[1].bounds().min,
         moved,
         "a cut goes back where it came from"
     );
@@ -1552,7 +1552,7 @@ fn copy_then_paste_adds_a_copy_a_step_over_and_a_cut_pastes_in_place() {
 fn ctrl_c_puts_something_on_the_clipboard_and_ctrl_v_pastes_it() {
     // egui keeps a ctrl-V to itself when the clipboard has no text in it,
     // so a copy that leaves it empty can never be pasted.
-    let (mut app, root) = app_with_a_brush("clipboard-keys");
+    let (mut app, root) = app_with_a_mesh("clipboard-keys");
     let output = press(&mut app, egui::Event::Copy);
     let text = output
         .platform_output
@@ -1565,7 +1565,7 @@ fn ctrl_c_puts_something_on_the_clipboard_and_ctrl_v_pastes_it() {
     let text = text.expect("a copy reaches the clipboard");
     assert!(!text.is_empty());
     press(&mut app, egui::Event::Paste(text));
-    assert_eq!(app.document.map.world.solids.len(), 2);
+    assert_eq!(app.document.map.world.meshes.len(), 2);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1591,22 +1591,22 @@ fn chord(modifiers: egui::Modifiers, key: egui::Key) -> egui::Event {
 
 #[test]
 fn ctrl_shift_z_redoes_rather_than_undoing_again() {
-    let (mut app, root) = app_with_a_brush("redo");
+    let (mut app, root) = app_with_a_mesh("redo");
     let ctrl = egui::Modifiers::COMMAND | egui::Modifiers::CTRL;
     app.document
         .create_block(Vec3::new(256.0, 0.0, 0.0), Vec3::new(320.0, 64.0, 64.0));
-    assert_eq!(app.document.map.world.solids.len(), 2);
+    assert_eq!(app.document.map.world.meshes.len(), 2);
 
     press(&mut app, chord(ctrl, egui::Key::Z));
-    assert_eq!(app.document.map.world.solids.len(), 1, "undone");
+    assert_eq!(app.document.map.world.meshes.len(), 1, "undone");
     press(&mut app, chord(ctrl | egui::Modifiers::SHIFT, egui::Key::Z));
-    assert_eq!(app.document.map.world.solids.len(), 2, "and redone");
+    assert_eq!(app.document.map.world.meshes.len(), 2, "and redone");
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn alt_enter_opens_the_properties() {
-    let (mut app, root) = app_with_a_brush("alt-enter");
+    let (mut app, root) = app_with_a_mesh("alt-enter");
     press(&mut app, chord(egui::Modifiers::ALT, egui::Key::Enter));
     assert!(app.property_window.is_some());
     let _ = std::fs::remove_dir_all(&root);
@@ -1627,7 +1627,7 @@ fn no_chord_is_answered_by_a_shorter_one_read_before_it() {
 
 #[test]
 fn a_text_field_keeps_every_key_but_save() {
-    let (mut app, root) = app_with_a_brush("typing");
+    let (mut app, root) = app_with_a_mesh("typing");
     let ctrl = egui::Modifiers::COMMAND | egui::Modifiers::CTRL;
     let ctx = egui::Context::default();
     let mut text = String::from("abc");
@@ -1650,7 +1650,7 @@ fn a_text_field_keeps_every_key_but_save() {
         typed, "x",
         "ctrl-A selected the field's text, and x replaced it"
     );
-    assert_eq!(app.document.map.world.solids.len(), 1);
+    assert_eq!(app.document.map.world.meshes.len(), 1);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1661,12 +1661,12 @@ fn an_edited_map_is_autosaved_once_and_a_save_clears_it() {
 
     app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
     assert!(app.write_autosave());
-    let copy = root.join("maps/untitled.kmap~");
+    let copy = root.join("maps/untitled.kscene~");
     assert!(copy.exists());
     assert!(!app.write_autosave(), "nothing changed since");
 
-    app.save(Some(root.join("maps/a.kmap")));
-    let beside = root.join("maps/a.kmap~");
+    app.save(Some(root.join("maps/a.kscene")));
+    let beside = root.join("maps/a.kscene~");
     app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
     assert!(app.write_autosave());
     assert!(beside.exists());
@@ -1678,23 +1678,23 @@ fn an_edited_map_is_autosaved_once_and_a_save_clears_it() {
 #[test]
 fn a_newer_autosave_is_offered_and_recovering_it_marks_the_map_modified() {
     let (mut app, root) = app_in("recovery");
-    let map = root.join("maps/a.kmap");
+    let map = root.join("maps/a.kscene");
     app.save(Some(map.clone()));
-    let saved_solids = app.document.map.world.solids.len();
+    let saved_solids = app.document.map.world.meshes.len();
 
     app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
     assert!(app.write_autosave());
     // The mtime granularity of some filesystems is coarse.
     std::thread::sleep(std::time::Duration::from_millis(50));
-    crate::autosave::write(&app.document.map, &root.join("maps/a.kmap~")).unwrap();
+    crate::autosave::write(&app.document.map, &root.join("maps/a.kscene~")).unwrap();
 
     app.open(map);
     assert!(app.recovery.is_some(), "a newer autosave is offered");
-    assert_eq!(app.document.map.world.solids.len(), saved_solids);
+    assert_eq!(app.document.map.world.meshes.len(), saved_solids);
 
     let path = app.recovery.take().unwrap();
     app.recover(&path);
-    assert_eq!(app.document.map.world.solids.len(), saved_solids + 1);
+    assert_eq!(app.document.map.world.meshes.len(), saved_solids + 1);
     assert!(app.document.is_modified());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1723,11 +1723,11 @@ fn a_bookmark_brings_a_pane_back_to_where_it_was_taken() {
 
 #[test]
 fn go_to_selects_and_frames() {
-    let (mut app, root) = app_with_a_brush("goto");
-    let id = app.document.map.world.solids[0].id;
+    let (mut app, root) = app_with_a_mesh("goto");
+    let id = app.document.map.world.meshes[0].id;
     app.document.selection.clear();
     assert!(app.go_to(&id.to_string()));
-    assert!(app.document.selection.solids.contains(&id));
+    assert!(app.document.selection.meshes.contains(&id));
     assert!(!app.go_to("zzz"));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1743,8 +1743,8 @@ fn the_autosave_timer_starts_on_the_first_frame_whatever_the_clock_says() {
         ..Default::default()
     };
     let _ = kerosene_toolui::run_undrawn(&ctx, at(1.7e9), |ui| app.tick_autosave(ui.ctx()));
-    assert!(!root.join("maps/untitled.kmap~").exists());
+    assert!(!root.join("maps/untitled.kscene~").exists());
     let _ = kerosene_toolui::run_undrawn(&ctx, at(1.7e9 + 61.0), |ui| app.tick_autosave(ui.ctx()));
-    assert!(root.join("maps/untitled.kmap~").exists());
+    assert!(root.join("maps/untitled.kscene~").exists());
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -1,44 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! `.kmap` -- Kerosene's editable map source format.
+//! `.kscene`: a map as it is made, before it is compiled.
 //!
-//! This is the analogue of Source's `.vmf`: what Chisel saves, what version
-//! control tracks, and what Cleave compiles into a `.kscene_c`. It is KeyValues
-//! text, deliberately, so that a map is reviewable in a diff and repairable in
-//! a text editor when a tool corrupts it.
+//! It is what Chisel saves, what version control keeps, and what Cleave
+//! compiles into a `.kscene_c`. It is KeyValues text, deliberately, so that a
+//! map can be read in a diff and repaired in a text editor when a tool breaks
+//! it. A prefab is a map like any other, placed in another one.
 //!
 //! ```text
-//! versioninfo { "formatversion" "1" }
+//! versioninfo { "formatversion" "2" }
 //! world
 //! {
 //!     "id" "1"
 //!     "classname" "worldspawn"
-//!     solid
+//!     mesh
 //!     {
 //!         "id" "2"
-//!         side
-//!         {
-//!             "id" "3"
-//!             "plane" "(0 0 0) (0 64 0) (64 64 0)"
-//!             "material" "dev/grid"
-//!             "uaxis" "[1 0 0 0] 0.25"
-//!             "vaxis" "[0 -1 0 0] 0.25"
-//!         }
+//!         vertices { "v" "0 0 0" "v" "0 64 0" "v" "64 64 0" "v" "64 0 0" }
+//!         face { "id" "3" "v" "0 1 2 3" "material" "dev/grid" }
 //!     }
 //! }
 //! entity { "id" "9" "classname" "info_player_start" "origin" "0 0 32" }
 //! ```
 //!
-//! **Brushes are stored as planes, not as vertices.** A solid is the
-//! intersection of its faces' half-spaces. That is the single most important
-//! property of the format: it makes a brush convex by construction, it makes
-//! it impossible to author a brush with a hole in it, and it is why Cleave can
-//! do CSG at all. The cost is that a solid's actual polygons only exist once
-//! something computes them -- see [`Solid::windings`].
+//! **Every shape is a mesh**: points, and the polygons between them. See
+//! [`mesh`] for what a face carries, [`shapes`] for ready-made ones, and
+//! [`Mesh`]'s methods for changing them.
+//!
+//! Maps used to be called `.kmap` and be made of brushes, which were written as
+//! the planes around them. [`Map::parse`] still reads those, as meshes.
 
 pub mod editor;
 mod entity;
 pub mod mesh;
-mod ops;
 pub mod shapes;
 mod solid;
 pub mod starter;
@@ -48,9 +41,8 @@ pub use editor::{Cordon, EditorData, Group, ObjectId, VisGroup};
 pub use entity::Entity;
 pub use kerosene_kv::{Connection, ParseConnectionError};
 pub use kerosene_walk::WalkmapRule;
-pub use mesh::{Mesh, MeshError, MeshFace, polygon_normal};
-pub use ops::bounds_of;
-pub use solid::{Side, Solid, SolidError};
+pub use mesh::{Edge, EditError, Mesh, MeshError, MeshFace, Picked, Push, polygon_normal};
+pub use solid::SolidError;
 pub use texture::{TextureAxis, default_axes_for_plane, rotate_axes};
 
 use kerosene_kv::{Entry, KeyValues};
@@ -58,8 +50,15 @@ use kerosene_math::{Aabb, Vec3};
 use std::collections::HashMap;
 use thiserror::Error;
 
-/// Format version written into new files.
-pub const FORMAT_VERSION: u32 = 1;
+/// What a map's file is called, after the dot.
+pub const EXTENSION: &str = "kscene";
+
+/// What it was called when it was made of brushes. Still read, never written.
+pub const OLD_EXTENSION: &str = "kmap";
+
+/// The version of the format written into every file, and the newest that can
+/// be read.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Default lightmap resolution, in world units per luxel.
 ///
@@ -74,7 +73,9 @@ pub enum MapError {
     Kv(#[from] kerosene_kv::ParseError),
     #[error("map has no 'world' block")]
     NoWorld,
-    #[error("solid {id}: {source}")]
+    #[error("format {0} is from a newer Kerosene; this one reads up to {FORMAT_VERSION}")]
+    TooNew(u32),
+    #[error("brush {id}: {source}")]
     Solid {
         id: u32,
         #[source]
@@ -96,14 +97,12 @@ pub enum MapError {
     DuplicateId { id: u32, count: usize },
 }
 
-/// A whole map: the world, plus every point and brush entity in it.
+/// A whole map: the world, and every entity in it.
 #[derive(Clone, Debug)]
 pub struct Map {
-    pub format_version: u32,
     pub editor_version: u32,
-    /// The `worldspawn` entity. Its solids are the static world geometry that
-    /// Cleave compiles into one piece; every other entity's solids become
-    /// separate models.
+    /// The `worldspawn` entity. Its meshes are the level itself, which never
+    /// moves and is compiled in one piece; every other entity's are its own.
     pub world: Entity,
     pub entities: Vec<Entity>,
     /// The editor's visgroup tree. Objects name their groups by id in their
@@ -129,7 +128,6 @@ impl Map {
         let mut world = Entity::new(1, "worldspawn");
         world.set("skyname", "dev/sky_kero");
         Map {
-            format_version: FORMAT_VERSION,
             editor_version: 100,
             world,
             entities: Vec::new(),
@@ -152,12 +150,6 @@ impl Map {
         std::iter::once(&self.world).chain(self.entities.iter())
     }
 
-    /// Every solid in the map, paired with the entity that owns it.
-    pub fn all_solids(&self) -> impl Iterator<Item = (&Entity, &Solid)> {
-        self.all_entities()
-            .flat_map(|e| e.solids.iter().map(move |s| (e, s)))
-    }
-
     /// Every mesh in the map, with the entity that owns it.
     pub fn all_meshes(&self) -> impl Iterator<Item = (&Entity, &Mesh)> {
         self.all_entities()
@@ -175,8 +167,8 @@ impl Map {
             .find(|m| m.id == id)
     }
 
-    pub fn solid_count(&self) -> usize {
-        self.all_entities().map(|e| e.solids.len()).sum()
+    pub fn mesh_count(&self) -> usize {
+        self.all_entities().map(|e| e.meshes.len()).sum()
     }
 
     /// Entities with the given classname.
@@ -191,13 +183,10 @@ impl Map {
             .filter(move |e| e.get("targetname") == Some(name))
     }
 
-    /// Bounding box of every brush in the map.
+    /// The box around every mesh in the map.
     pub fn bounds(&self) -> Aabb {
-        let mut b = Aabb::EMPTY;
-        for (_, solid) in self.all_solids() {
-            b = b.union(&solid.bounds());
-        }
-        b
+        self.all_entities()
+            .fold(Aabb::EMPTY, |b, e| b.union(&e.mesh_bounds()))
     }
 
     // ---- parsing ---------------------------------------------------------
@@ -205,13 +194,13 @@ impl Map {
     pub fn parse(text: &str) -> Result<Map, MapError> {
         let root = KeyValues::parse(text)?;
 
-        let (format_version, editor_version) = match root.block("versioninfo") {
-            Some(v) => (
-                v.get_or("formatversion", FORMAT_VERSION),
-                v.get_or("editorversion", 100u32),
-            ),
-            None => (FORMAT_VERSION, 100),
-        };
+        let version =
+            |key: &str, or: u32| root.block("versioninfo").map_or(or, |v| v.get_or(key, or));
+        // Reading what it can of a newer file would lose the rest on saving.
+        let format = version("formatversion", FORMAT_VERSION);
+        if format > FORMAT_VERSION {
+            return Err(MapError::TooNew(format));
+        }
 
         let world_kv = root.block("world").ok_or(MapError::NoWorld)?;
         let world = Entity::from_kv(world_kv)?;
@@ -229,8 +218,7 @@ impl Map {
         let cordon = root.block("cordon").and_then(Cordon::from_kv);
 
         let mut map = Map {
-            format_version,
-            editor_version,
+            editor_version: version("editorversion", 100),
             world,
             entities,
             visgroups,
@@ -246,7 +234,7 @@ impl Map {
 
     /// Give an id to every object that came in without one.
     ///
-    /// A hand-written map need not number its brushes; `read_id` leaves
+    /// A hand-written map need not number its meshes; `read_id` leaves
     /// those at 0, and two of them would otherwise be reported as a
     /// duplicate of an id nobody wrote. Called after [`Self::reseed_next_id`]
     /// so the fresh ids land past everything the file did number.
@@ -260,12 +248,6 @@ impl Map {
         };
         for e in std::iter::once(&mut self.world).chain(self.entities.iter_mut()) {
             fill(&mut e.id);
-            for s in &mut e.solids {
-                fill(&mut s.id);
-                for side in &mut s.sides {
-                    fill(&mut side.id);
-                }
-            }
             for m in &mut e.meshes {
                 fill(&mut m.id);
                 for face in &mut m.faces {
@@ -298,15 +280,11 @@ impl Map {
         self.next_id = max + 1;
     }
 
-    /// Every id in the map: entities, solids, sides, groups and visgroups.
+    /// Every id in the map: entities, meshes, faces, groups and visgroups.
     fn all_ids(&self) -> Vec<u32> {
         let mut ids = Vec::new();
         for e in self.all_entities() {
             ids.push(e.id);
-            for s in &e.solids {
-                ids.push(s.id);
-                ids.extend(s.sides.iter().map(|side| side.id));
-            }
             for m in &e.meshes {
                 ids.push(m.id);
                 ids.extend(m.faces.iter().map(|face| face.id));
@@ -343,20 +321,12 @@ impl Map {
         }
     }
 
-    /// Check every solid is well formed, collecting all problems at once.
+    /// Check every mesh is well formed, collecting all problems at once.
     ///
-    /// Reporting every bad brush in one pass rather than stopping at the first
+    /// Reporting every bad one in one pass rather than stopping at the first
     /// is the difference between one fix-compile cycle and twenty.
     pub fn validate(&self) -> Vec<MapError> {
         let mut problems = Vec::new();
-        for (_, solid) in self.all_solids() {
-            if let Err(source) = solid.validate() {
-                problems.push(MapError::Solid {
-                    id: solid.id,
-                    source,
-                });
-            }
-        }
         for (_, mesh) in self.all_meshes() {
             if let Err(source) = mesh.validate() {
                 problems.push(MapError::Mesh {
@@ -373,11 +343,11 @@ impl Map {
                     detail: "entity has no classname".into(),
                 });
             }
-            if e.solids.is_empty() && e.meshes.is_empty() && !e.has("origin") {
+            if !e.has_meshes() && !e.has("origin") {
                 problems.push(MapError::Entity {
                     id: e.id,
                     classname: e.classname().to_string(),
-                    detail: "point entity has no origin".into(),
+                    detail: "has neither a shape nor an origin".into(),
                 });
             }
         }
@@ -390,7 +360,7 @@ impl Map {
         let mut root = KeyValues::new("");
         let mut vi = KeyValues::new("versioninfo");
         vi.push_value("editorversion", self.editor_version);
-        vi.push_value("formatversion", self.format_version);
+        vi.push_value("formatversion", FORMAT_VERSION);
         root.push_block(vi);
         if !self.visgroups.is_empty() {
             let mut vg = KeyValues::new("visgroups");
@@ -412,27 +382,15 @@ impl Map {
         root.to_document()
     }
 
-    /// Add a brush entity or point entity, assigning it a fresh id.
+    /// Add an entity, assigning it a fresh id.
     pub fn add_entity(&mut self, classname: &str) -> &mut Entity {
         let id = self.next_id();
         self.entities.push(Entity::new(id, classname));
         self.entities.last_mut().expect("just pushed")
     }
 
-    /// Add a solid to the world, assigning fresh ids to it and its sides.
-    pub fn add_world_solid(&mut self, mut solid: Solid) -> u32 {
-        solid.id = self.next_id();
-        for side in &mut solid.sides {
-            side.id = self.next_id();
-        }
-        let id = solid.id;
-        self.world.solids.push(solid);
-        id
-    }
-
     /// Add a mesh to the world, with fresh ids for it and its faces.
-    pub fn add_world_mesh(&mut self, mesh: impl Into<Mesh>) -> u32 {
-        let mut mesh = mesh.into();
+    pub fn add_world_mesh(&mut self, mut mesh: Mesh) -> u32 {
         self.renumber(&mut mesh);
         let id = mesh.id;
         self.world.meshes.push(mesh);
@@ -465,41 +423,18 @@ impl Map {
         before != self.entities.len()
     }
 
-    /// Find a solid anywhere in the map by id.
-    pub fn find_solid(&self, id: u32) -> Option<&Solid> {
-        self.all_solids().map(|(_, s)| s).find(|s| s.id == id)
-    }
-
-    pub fn find_solid_mut(&mut self, id: u32) -> Option<&mut Solid> {
-        std::iter::once(&mut self.world)
-            .chain(self.entities.iter_mut())
-            .flat_map(|e| e.solids.iter_mut())
-            .find(|s| s.id == id)
-    }
-
-    /// Give fresh ids to a solid and its sides, for a brush the editor made
-    /// by cutting another one up.
-    pub fn assign_ids(&mut self, solid: &mut Solid) {
-        solid.id = self.next_id();
-        for side in &mut solid.sides {
-            side.id = self.next_id();
-        }
-    }
-
     // ---- editor metadata -------------------------------------------------
 
     /// Every object the editor can address, in map order.
     pub fn object_ids(&self) -> Vec<ObjectId> {
         let mut ids: Vec<ObjectId> = self
             .world
-            .solids
+            .meshes
             .iter()
-            .map(|s| ObjectId::Solid(s.id))
+            .map(|m| ObjectId::Mesh(m.id))
             .collect();
-        ids.extend(self.world.meshes.iter().map(|m| ObjectId::Mesh(m.id)));
         for e in &self.entities {
             ids.push(ObjectId::Entity(e.id));
-            ids.extend(e.solids.iter().map(|s| ObjectId::Solid(s.id)));
             ids.extend(e.meshes.iter().map(|m| ObjectId::Mesh(m.id)));
         }
         ids
@@ -507,7 +442,6 @@ impl Map {
 
     pub fn editor_data(&self, id: ObjectId) -> Option<&EditorData> {
         match id {
-            ObjectId::Solid(id) => self.find_solid(id).map(|s| &s.editor),
             ObjectId::Mesh(id) => self.find_mesh(id).map(|m| &m.editor),
             ObjectId::Entity(id) => self.entities.iter().find(|e| e.id == id).map(|e| &e.editor),
         }
@@ -515,7 +449,6 @@ impl Map {
 
     pub fn editor_data_mut(&mut self, id: ObjectId) -> Option<&mut EditorData> {
         match id {
-            ObjectId::Solid(id) => self.find_solid_mut(id).map(|s| &mut s.editor),
             ObjectId::Mesh(id) => self.find_mesh_mut(id).map(|m| &mut m.editor),
             ObjectId::Entity(id) => self
                 .entities
@@ -525,11 +458,11 @@ impl Map {
         }
     }
 
-    /// The entity a solid belongs to, or `None` for a world brush.
-    pub fn owner_of_solid(&self, solid: u32) -> Option<&Entity> {
+    /// The entity a mesh belongs to, or `None` for one of the world's.
+    pub fn owner_of(&self, mesh: u32) -> Option<&Entity> {
         self.entities
             .iter()
-            .find(|e| e.solids.iter().any(|s| s.id == solid))
+            .find(|e| e.meshes.iter().any(|m| m.id == mesh))
     }
 
     /// Every visgroup, depth first, with its depth.
@@ -665,17 +598,15 @@ world
         assert_eq!(back.world.meshes, map.world.meshes);
         assert_eq!(back.find_mesh(2).unwrap().faces[0].material, "dev/floor");
 
-        // A brush reusing the mesh's id is the corruption ids exist to catch.
-        let clash = text.replace(
-            "    mesh",
-            "    solid { \"id\" \"2\" side { \"id\" \"9\" \"plane\" \"(0 0 0) (0 1 0) (1 1 0)\" } }\n    mesh",
-        );
+        // Two meshes sharing an id is the corruption ids exist to catch.
+        let clash = text.replace("    mesh", "    mesh { \"id\" \"2\" }\n    mesh");
         assert!(matches!(
             Map::parse(&clash),
             Err(MapError::DuplicateId { id: 2, .. })
         ));
     }
 
+    /// A map from when they were made of brushes.
     const SAMPLE: &str = r#"
 versioninfo { "editorversion" "100" "formatversion" "1" }
 world
@@ -714,7 +645,7 @@ entity
         let map = Map::parse(SAMPLE).unwrap();
         assert_eq!(map.world.classname(), "worldspawn");
         assert_eq!(map.world.get("skyname"), Some("dev/sky_kero"));
-        assert_eq!(map.world.solids.len(), 1);
+        assert_eq!(map.world.meshes.len(), 1);
         assert_eq!(map.entities.len(), 2);
         assert_eq!(map.by_classname("info_player_start").count(), 1);
     }
@@ -723,10 +654,27 @@ entity
     fn round_trips_through_text() {
         let map = Map::parse(SAMPLE).unwrap();
         let again = Map::parse(&map.to_text()).unwrap();
-        assert_eq!(map.world.solids.len(), again.world.solids.len());
+        assert_eq!(map.world.meshes.len(), again.world.meshes.len());
         assert_eq!(map.entities.len(), again.entities.len());
         assert_eq!(again.entities[1].connections.len(), 1);
         assert_eq!(again.to_text(), map.to_text(), "writing must be stable");
+    }
+
+    #[test]
+    fn an_old_map_opens_as_meshes_and_is_written_as_one() {
+        let map = Map::parse(SAMPLE).unwrap();
+        let mesh = &map.world.meshes[0];
+        assert!(mesh.is_closed() && mesh.is_convex());
+        assert_eq!((mesh.id, mesh.vertices.len(), mesh.faces.len()), (2, 8, 6));
+        let text = map.to_text();
+        assert!(!text.contains("solid") && !text.contains("plane"), "{text}");
+        assert!(text.contains("\"formatversion\" \"2\""));
+    }
+
+    #[test]
+    fn a_map_from_a_newer_kerosene_is_refused_rather_than_cut_down() {
+        let newer = SAMPLE.replace("\"formatversion\" \"1\"", "\"formatversion\" \"3\"");
+        assert!(matches!(Map::parse(&newer), Err(MapError::TooNew(3))));
     }
 
     #[test]
@@ -744,10 +692,10 @@ entity
             .replace("\"id\" \"3\"", "")
             .replace("\"id\" \"4\"", "");
         let map = Map::parse(&unnumbered).expect("missing ids are assigned, not duplicates");
-        let sides = &map.world.solids[0].sides;
-        assert!(sides.iter().all(|s| s.id != 0));
-        assert_ne!(sides[0].id, sides[1].id);
-        assert!(sides[0].id > 10, "fresh ids land past the file's own");
+        let faces = &map.world.meshes[0].faces;
+        assert!(faces.iter().all(|f| f.id != 0));
+        assert_ne!(faces[0].id, faces[1].id);
+        assert!(faces[0].id > 10, "fresh ids land past the file's own");
     }
 
     #[test]
@@ -771,7 +719,7 @@ entity
     }
 
     #[test]
-    fn bounds_cover_the_world_brush() {
+    fn bounds_cover_the_world() {
         let map = Map::parse(SAMPLE).unwrap();
         let b = map.bounds();
         assert_eq!(b.min, Vec3::ZERO);
@@ -779,8 +727,8 @@ entity
     }
 
     #[test]
-    fn validate_reports_every_bad_brush_not_just_the_first() {
-        // Two solids with too few faces to enclose anything.
+    fn validate_reports_every_bad_shape_not_just_the_first() {
+        // Two brushes with too few faces to enclose anything.
         let src = r#"
 world { "id" "1" "classname" "worldspawn"
   solid { "id" "2" side { "id" "3" "plane" "(0 0 0) (0 64 0) (64 64 0)" "material" "x" } }
@@ -804,8 +752,8 @@ world { "id" "1" "classname" "worldspawn"
         let cave = map.add_visgroup("Cave", None);
         let pool = map.add_visgroup("Pool", Some(cave));
         map.visgroup_mut(cave).unwrap().visible = false;
-        let solid = map.world.solids[0].id;
-        map.editor_data_mut(ObjectId::Solid(solid))
+        let mesh = map.world.meshes[0].id;
+        map.editor_data_mut(ObjectId::Mesh(mesh))
             .unwrap()
             .add_to_visgroup(pool);
         let group = map.next_id();
@@ -825,7 +773,7 @@ world { "id" "1" "classname" "worldspawn"
         assert_eq!(again.visgroups, map.visgroups);
         assert_eq!(again.groups, map.groups);
         assert_eq!(again.cordon, map.cordon);
-        assert_eq!(again.world.solids[0].editor.visgroups, vec![pool]);
+        assert_eq!(again.world.meshes[0].editor.visgroups, vec![pool]);
         assert_eq!(again.entities[0].editor.group, Some(group));
         assert_eq!(again.entities[0].editor.comments, "spawn");
         assert_eq!(again.to_text(), text, "writing must be stable");
@@ -838,7 +786,7 @@ world { "id" "1" "classname" "worldspawn"
                 .all(|(k, _)| k != "comments")
         );
 
-        assert_eq!(again.visgroup_members(pool), vec![ObjectId::Solid(solid)]);
+        assert_eq!(again.visgroup_members(pool), vec![ObjectId::Mesh(mesh)]);
         assert_eq!(again.group_members(group), vec![ObjectId::Entity(9)]);
         assert!(
             !again.is_visgroup_visible(pool),
@@ -852,8 +800,8 @@ world { "id" "1" "classname" "worldspawn"
         let mut map = Map::parse(SAMPLE).unwrap();
         let cave = map.add_visgroup("Cave", None);
         let pool = map.add_visgroup("Pool", Some(cave));
-        let solid = map.world.solids[0].id;
-        let data = map.editor_data_mut(ObjectId::Solid(solid)).unwrap();
+        let mesh = map.world.meshes[0].id;
+        let data = map.editor_data_mut(ObjectId::Mesh(mesh)).unwrap();
         data.add_to_visgroup(cave);
         data.add_to_visgroup(pool);
 
@@ -861,7 +809,7 @@ world { "id" "1" "classname" "worldspawn"
         assert!(!map.remove_visgroup(cave));
         assert_eq!(map.visgroups.len(), 1);
         assert_eq!(map.visgroups[0].id, pool, "the child moved up");
-        assert_eq!(map.world.solids[0].editor.visgroups, vec![pool]);
+        assert_eq!(map.world.meshes[0].editor.visgroups, vec![pool]);
     }
 
     #[test]
@@ -884,7 +832,7 @@ world { "id" "1" "classname" "worldspawn"
             let map = crate::starter::room(with_pickup);
             let again = Map::parse(&map.to_text()).unwrap();
             assert_eq!(again.to_text(), map.to_text());
-            assert_eq!(again.solid_count(), map.solid_count());
+            assert_eq!(again.mesh_count(), map.mesh_count());
             assert_eq!(again.entities.len(), map.entities.len());
         }
     }
@@ -892,18 +840,11 @@ world { "id" "1" "classname" "worldspawn"
     #[test]
     fn editing_helpers_keep_ids_unique() {
         let mut map = Map::new();
-        let cube = Solid::cube(Aabb::new(Vec3::ZERO, Vec3::splat(64.0)), "dev/grid");
-        map.add_world_solid(cube.clone());
-        map.add_world_solid(cube);
+        let cube = Mesh::cube(Aabb::new(Vec3::ZERO, Vec3::splat(64.0)), "dev/grid");
+        map.add_world_mesh(cube.clone());
+        map.add_world_mesh(cube);
         map.add_entity("light");
-        let mut ids = Vec::new();
-        for e in map.all_entities() {
-            ids.push(e.id);
-            for s in &e.solids {
-                ids.push(s.id);
-                ids.extend(s.sides.iter().map(|x| x.id));
-            }
-        }
+        let ids = map.all_ids();
         let unique: std::collections::HashSet<_> = ids.iter().collect();
         assert_eq!(unique.len(), ids.len(), "ids collided: {ids:?}");
     }

@@ -230,7 +230,7 @@ pub fn usage(options: &Options) -> String {
 
 usage:
   {name:<26} open the toolset window, on the project page
-  {name} chisel [map.kmap]     open the editor
+  {name} chisel [map.kscene]   open the editor
   {name} timbre                   open the sound editor
 
 headless stages, for scripts and build servers:
@@ -265,16 +265,16 @@ mod tests {
     #[test]
     fn editor_arguments_are_a_map_and_a_content_flag() {
         let (content, map) =
-            parse_editor_args(&args(&["a.kmap", "--content", "c", "--no-build"])).unwrap();
+            parse_editor_args(&args(&["a.kscene", "--content", "c", "--no-build"])).unwrap();
         assert_eq!(content, Some(PathBuf::from("c")));
-        assert_eq!(map, Some(PathBuf::from("a.kmap")));
+        assert_eq!(map, Some(PathBuf::from("a.kscene")));
     }
 
     #[test]
     fn a_mistyped_editor_argument_is_an_error_not_a_guess() {
         assert!(parse_editor_args(&args(&["--contnet", "c"])).is_err());
         assert!(parse_editor_args(&args(&["--content"])).is_err());
-        assert!(parse_editor_args(&args(&["a.kmap", "b.kmap"])).is_err());
+        assert!(parse_editor_args(&args(&["a.kscene", "b.kscene"])).is_err());
     }
 
     #[test]

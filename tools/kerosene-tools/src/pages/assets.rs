@@ -814,7 +814,7 @@ mod tests {
 
     #[test]
     fn files_are_known_by_their_extension() {
-        assert_eq!(Kind::of("maps/arena.kmap"), Kind::Map);
+        assert_eq!(Kind::of("maps/arena.kscene"), Kind::Map);
         assert_eq!(Kind::of("maps/arena.KSCENE_C"), Kind::CompiledMap);
         assert_eq!(Kind::of("materials/dev/grid.kmat"), Kind::Material);
         assert_eq!(
@@ -833,13 +833,13 @@ mod tests {
     #[test]
     fn a_source_is_compiled_stale_or_missing() {
         let root = scratch("status");
-        let fresh = write(&root, "maps/fresh.kmap");
+        let fresh = write(&root, "maps/fresh.kscene");
         age(&fresh);
         write(&root, "maps/fresh.kscene_c");
         let stale = write(&root, "maps/stale.kscene_c");
         age(&stale);
-        write(&root, "maps/stale.kmap");
-        write(&root, "maps/never.kmap");
+        write(&root, "maps/stale.kscene");
+        write(&root, "maps/never.kscene");
         write(&root, "sound/ui/click.wav");
         write(&root, ".git/config");
 
@@ -851,9 +851,9 @@ mod tests {
                 .find(|e| e.relative == name)
                 .map(|e| e.status)
         };
-        assert_eq!(status("maps/fresh.kmap"), Some(Status::Compiled));
-        assert_eq!(status("maps/stale.kmap"), Some(Status::Stale));
-        assert_eq!(status("maps/never.kmap"), Some(Status::Missing));
+        assert_eq!(status("maps/fresh.kscene"), Some(Status::Compiled));
+        assert_eq!(status("maps/stale.kscene"), Some(Status::Stale));
+        assert_eq!(status("maps/never.kscene"), Some(Status::Missing));
         assert_eq!(status("sound/ui/click.wav"), Some(Status::Missing));
         assert_eq!(status("maps/fresh.kscene_c"), Some(Status::NotApplicable));
         assert_eq!(
@@ -869,7 +869,7 @@ mod tests {
     #[test]
     fn opening_follows_what_the_file_is() {
         let root = scratch("open");
-        write(&root, "maps/a.kmap");
+        write(&root, "maps/a.kscene");
         write(&root, "maps/a.kscene_c");
         write(&root, "models/props/crate.kmdl");
         write(&root, "sound/door/move.wav");
@@ -883,12 +883,12 @@ mod tests {
                 .and_then(Entry::open_action)
         };
         assert_eq!(
-            open("maps/a.kmap"),
-            Some(Action::OpenMap(root.join("maps/a.kmap")))
+            open("maps/a.kscene"),
+            Some(Action::OpenMap(root.join("maps/a.kscene")))
         );
         assert_eq!(
             open("maps/a.kscene_c"),
-            Some(Action::OpenMap(root.join("maps/a.kmap")))
+            Some(Action::OpenMap(root.join("maps/a.kscene")))
         );
         assert_eq!(
             open("models/props/crate.kmdl"),
@@ -905,8 +905,8 @@ mod tests {
     #[test]
     fn the_table_filters_by_category_and_query_and_sorts() {
         let root = scratch("filter");
-        write(&root, "maps/arena.kmap");
-        write(&root, "maps/lobby.kmap");
+        write(&root, "maps/arena.kscene");
+        write(&root, "maps/lobby.kscene");
         write(&root, "materials/dev/grid.kmat");
         let index = Index::scan(&root);
         let mut page = AssetsPage {
@@ -915,7 +915,7 @@ mod tests {
         };
         assert_eq!(page.visible(&index).len(), 2);
         page.query = "LOB".into();
-        assert_eq!(page.visible(&index)[0].relative, "maps/lobby.kmap");
+        assert_eq!(page.visible(&index)[0].relative, "maps/lobby.kscene");
         page.query.clear();
         page.category = None;
         page.ascending = false;

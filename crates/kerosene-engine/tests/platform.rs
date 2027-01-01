@@ -9,7 +9,7 @@ use cleave::{Options, compile};
 use kerosene_engine::engine::{Engine, EngineConfig, report_unhandled, take_console_requests};
 use kerosene_engine::input::InputState;
 use kerosene_entity::Target;
-use kerosene_map::{Connection, Entity, Map, Solid};
+use kerosene_map::{Connection, Entity, Map, Mesh};
 use kerosene_math::{Aabb, Vec3};
 use kerosene_platform::{PlatformConfig, StatKind};
 use kerosene_ui::Value;
@@ -50,7 +50,7 @@ fn room() -> Map {
         Aabb::new(Vec3::new(0.0, -t, 0.0), Vec3::new(len, 0.0, tall)),
         Aabb::new(Vec3::new(0.0, wide, 0.0), Vec3::new(len, wide + t, tall)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "dev/grid"));
+        map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
     }
 
     point(&mut map, "logic_ui", "ui", &[]);

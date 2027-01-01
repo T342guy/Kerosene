@@ -11,7 +11,7 @@
 //! walls around it so that a player cannot wander out.
 
 use crate::Warning;
-use kerosene_map::{Map, Mesh, Solid};
+use kerosene_map::{Map, Mesh};
 use kerosene_math::Aabb;
 
 /// A part of a level loaded and unloaded as one.
@@ -80,13 +80,12 @@ pub fn cordon(map: &Map, bounds: Aabb) -> (Map, Vec<Warning>) {
     let mut warnings = Vec::new();
     let mut started = false;
     let keep = |e: &mut kerosene_map::Entity| {
-        e.solids.retain(|s| s.bounds().intersects(&bounds));
         e.meshes.retain(|m| m.bounds().intersects(&bounds));
-        !e.solids.is_empty() || !e.meshes.is_empty()
+        e.has_meshes()
     };
     keep(&mut out.world);
     out.entities.retain_mut(|e| {
-        if !e.solids.is_empty() || !e.meshes.is_empty() {
+        if e.has_meshes() {
             return keep(e);
         }
         // What a baked prefab hangs from costs nothing, and what is left of
@@ -114,7 +113,7 @@ pub fn cordon(map: &Map, bounds: Aabb) -> (Map, Vec<Warning>) {
         let mut high = outer;
         high.min[axis] = bounds.max[axis];
         for wall in [low, high] {
-            out.add_world_solid(Solid::cube(wall, CORDON_MATERIAL));
+            out.add_world_mesh(Mesh::cube(wall, CORDON_MATERIAL));
         }
     }
     (out, warnings)
@@ -127,7 +126,7 @@ mod tests {
 
     fn map_with_two_rooms() -> Map {
         let mut map = Map::new();
-        map.add_world_solid(Solid::cube(
+        map.add_world_mesh(Mesh::cube(
             Aabb::new(Vec3::ZERO, Vec3::new(256.0, 64.0, 64.0)),
             "dev/grid",
         ));
@@ -144,13 +143,13 @@ mod tests {
     fn a_cordon_keeps_what_is_inside_and_seals_it() {
         let map = map_with_two_rooms();
         let (cut, warnings) = cordon(&map, Aabb::new(Vec3::ZERO, Vec3::splat(128.0)));
-        // The one brush, whole though half of it sticks out, and six walls.
-        assert_eq!(cut.world.solids.len(), 7);
-        assert_eq!(cut.world.solids[0].bounds().max.x, 256.0);
+        // The one mesh, whole though half of it sticks out, and six walls.
+        assert_eq!(cut.world.meshes.len(), 7);
+        assert_eq!(cut.world.meshes[0].bounds().max.x, 256.0);
         assert!(
-            cut.world.solids[1..]
+            cut.world.meshes[1..]
                 .iter()
-                .all(|s| s.sides[0].material == CORDON_MATERIAL)
+                .all(|s| s.faces[0].material == CORDON_MATERIAL)
         );
         // The far light is gone; the start was moved in rather than lost.
         assert_eq!(cut.by_classname("light").count(), 1);
@@ -166,7 +165,7 @@ mod tests {
         let mut table = SectionTable::default();
         let at = |x: f32, section: &str| {
             let bounds = Aabb::new(Vec3::splat(x), Vec3::splat(x + 64.0));
-            let mut mesh = Mesh::from_solid(&Solid::cube(bounds, "dev/grid"));
+            let mut mesh = Mesh::cube(bounds, "dev/grid");
             mesh.set("section", section);
             mesh
         };

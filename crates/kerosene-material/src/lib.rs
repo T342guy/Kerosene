@@ -176,7 +176,7 @@ impl MaterialBindings {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            // Brush geometry is floors and walls seen at grazing angles, which
+            // World geometry is floors and walls seen at grazing angles, which
             // is precisely the case trilinear filtering handles worst: the
             // mip is chosen for the shortest axis, so a corridor floor blurs
             // to mush a few metres out. Anisotropy costs a sampler flag.

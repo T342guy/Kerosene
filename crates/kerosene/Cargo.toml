@@ -11,7 +11,7 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
-description = "A Rust game crate for brush-built 3D games: add it, implement Game, and play. Engine and tools in one."
+description = "A Rust game crate for hand-built 3D games: add it, implement Game, and play. Engine and tools in one."
 
 # docs.rs builds the tools too, and not Steam: that links Valve's SDK.
 [package.metadata.docs.rs]

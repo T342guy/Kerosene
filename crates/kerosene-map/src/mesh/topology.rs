@@ -3,7 +3,7 @@
 //! around a corner.
 
 use super::{Mesh, MeshFace, polygon_normal};
-use crate::{Side, Solid};
+use crate::solid::{Side, Solid};
 use kerosene_math::{Plane, Vec3};
 use std::collections::{HashMap, HashSet};
 
@@ -156,24 +156,20 @@ impl Mesh {
 
     /// The same shape as planes, for what is easiest done with planes.
     /// `None` unless it is closed and convex.
-    pub fn to_solid(&self) -> Option<Solid> {
+    pub(super) fn to_solid(&self) -> Option<Solid> {
         if !self.is_closed() || !self.is_convex() {
             return None;
         }
-        let mut solid = Solid::new(self.id, Vec::new());
-        for plane in self.planes() {
-            let face = &self.faces[self.face_facing(plane.normal)?];
-            let mut side = Side::from_plane(face.id, plane, &face.material);
-            side.uaxis = face.uaxis;
-            side.vaxis = face.vaxis;
-            side.lightmap_scale = face.lightmap_scale;
-            side.walkmap = face.walkmap;
-            side.properties = face.properties.clone();
-            solid.sides.push(side);
-        }
-        solid.properties = self.properties.clone();
-        solid.editor = self.editor.clone();
-        Some(solid)
+        let sides = self.planes().into_iter().filter_map(|plane| {
+            let face = self.faces[self.face_facing(plane.normal)?].clone();
+            Some(Side::new(plane, face))
+        });
+        Some(Solid {
+            id: self.id,
+            sides: sides.collect(),
+            properties: self.properties.clone(),
+            editor: self.editor.clone(),
+        })
     }
 
     /// The face that looks most nearly a given way.

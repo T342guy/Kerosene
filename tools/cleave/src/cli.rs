@@ -3,7 +3,7 @@
 //! toolset calls for the `cleave` subcommand.
 //!
 //! ```text
-//! kerosene-tools cleave map.kmap [-o out.kscene_c] [--content DIR] [--dry-run] [-v]
+//! kerosene-tools cleave map.kscene [-o out.kscene_c] [--content DIR] [--dry-run] [-v]
 //! ```
 
 use crate::compile::{Options, UNKNOWN_TEXTURE, compile};
@@ -20,10 +20,10 @@ use std::time::Instant;
 #[command(
     name = "cleave",
     version,
-    about = "Compile the shapes of a .kmap into a .kscene_c"
+    about = "Compile the shapes of a .kscene into a .kscene_c"
 )]
 struct Args {
-    /// The .kmap file to compile.
+    /// The .kscene file to compile.
     map: PathBuf,
 
     /// Where to write the .kscene_c. Defaults to the input path with the extension changed.
@@ -113,7 +113,7 @@ pub fn run_for(args: Vec<String>, schema: &[&str]) -> Result<()> {
     println!(
         "cleave: {} ({} shapes, {} entities)",
         args.map.display(),
-        map.solid_count() + map.all_meshes().count(),
+        map.mesh_count(),
         map.entities.len()
     );
 

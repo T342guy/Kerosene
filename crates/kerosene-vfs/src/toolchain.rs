@@ -60,7 +60,7 @@ pub const ALL: &[&str] = &[
 /// so the editor and a build server cannot build a map two ways.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapStages {
-    /// The `.kmap` source.
+    /// The `.kscene` source.
     pub map: PathBuf,
     /// The content tree its materials come from.
     pub content: PathBuf,
@@ -629,10 +629,13 @@ mod tests {
 
     #[test]
     fn a_map_goes_through_every_compiler_told_the_same_things() {
-        let stages = MapStages::new("c/maps/a.kmap", "c");
+        let stages = MapStages::new("c/maps/a.kscene", "c");
         let names: Vec<&str> = stages.commands().iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["cleave", "umbra", "resonance", "radiance"]);
-        assert_eq!(stages.commands()[0].1, ["c/maps/a.kmap", "--content", "c"]);
+        assert_eq!(
+            stages.commands()[0].1,
+            ["c/maps/a.kscene", "--content", "c"]
+        );
 
         let fast = MapStages {
             fast: true,

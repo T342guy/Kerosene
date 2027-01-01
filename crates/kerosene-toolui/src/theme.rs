@@ -10,10 +10,10 @@
 //! The palette is a layered slate: the canvas darkest, panels a step up,
 //! cards and popups a step above that, so depth reads without needing a
 //! border on everything. It is low in chroma on purpose, because the things
-//! that need colour -- a selection, a leak, a warning -- should be the only
+//! that need colour -- a selection, an error, a warning -- should be the only
 //! colourful things on screen. The selection amber is the same one the
-//! editor's panes use for a selected brush, so "selected" looks like one
-//! thing whether it is a brush or a tab.
+//! editor's panes use for a selected mesh, so "selected" looks like one
+//! thing whether it is a mesh or a tab.
 
 use egui::{
     Color32, CornerRadius, FontDefinitions, FontFamily, FontId, RichText, Stroke, TextStyle, Vec2,
@@ -58,7 +58,7 @@ pub mod colors {
     pub const OK: Color32 = Color32::from_rgb(98, 206, 140);
     /// Something to look at before shipping.
     pub const WARN: Color32 = Color32::from_rgb(240, 196, 84);
-    /// Something broken. The leak-trace red.
+    /// Something broken.
     pub const ERR: Color32 = Color32::from_rgb(246, 96, 96);
     /// Links, a stage heading in a log, the odd thing worth pointing at.
     pub const INFO: Color32 = Color32::from_rgb(112, 168, 255);
@@ -262,7 +262,7 @@ mod tests {
                 ui.label(heading("Build"));
                 ui.label(caption("a caption"));
                 ui.label(icon(icons::HAMMER));
-                ui.label(mono("maps/arena.kmap"));
+                ui.label(mono("maps/arena.kscene"));
             });
         });
         assert!(!output.shapes.is_empty());
@@ -278,7 +278,7 @@ mod tests {
         ctx.fonts_mut(|fonts| {
             for family in [FontFamily::Proportional, FontFamily::Monospace] {
                 let font = FontId::new(13.0, family);
-                assert!(fonts.has_glyphs(&font, "maps/Arena_01.kmap"), "{font:?}");
+                assert!(fonts.has_glyphs(&font, "maps/Arena_01.kscene"), "{font:?}");
             }
             let font = FontId::proportional(15.0);
             assert!(fonts.has_glyphs(&font, icons::HAMMER));

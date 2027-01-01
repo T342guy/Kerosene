@@ -24,31 +24,31 @@ fn a_bare_name_becomes_a_map_in_the_project() {
     let root = Path::new("/projects/game/content");
     assert_eq!(
         resolve("arena", root).unwrap(),
-        PathBuf::from("/projects/game/content/maps/arena.kmap")
+        PathBuf::from("/projects/game/content/maps/arena.kscene")
     );
 }
 
 #[test]
-fn a_name_that_already_says_kmap_is_not_said_twice() {
+fn a_name_that_already_says_kscene_is_not_said_twice() {
     let root = Path::new("/projects/game/content");
     assert_eq!(
-        resolve("arena.kmap", root).unwrap(),
-        PathBuf::from("/projects/game/content/maps/arena.kmap")
+        resolve("arena.kscene", root).unwrap(),
+        PathBuf::from("/projects/game/content/maps/arena.kscene")
     );
     assert_eq!(
-        resolve("arena.KMAP", root).unwrap(),
-        PathBuf::from("/projects/game/content/maps/arena.KMAP")
+        resolve("arena.KSCENE", root).unwrap(),
+        PathBuf::from("/projects/game/content/maps/arena.KSCENE")
     );
 }
 
 #[test]
 fn a_name_with_a_dot_in_it_keeps_the_dot() {
     // `arena.v2` is a name, not an extension to be replaced: saving it as
-    // `arena.kmap` would write over a different map.
+    // `arena.kscene` would write over a different map.
     let root = Path::new("/projects/game/content");
     assert_eq!(
         resolve("arena.v2", root).unwrap(),
-        PathBuf::from("/projects/game/content/maps/arena.v2.kmap")
+        PathBuf::from("/projects/game/content/maps/arena.v2.kscene")
     );
 }
 
@@ -57,7 +57,7 @@ fn a_subdirectory_under_maps_is_allowed() {
     let root = Path::new("/projects/game/content");
     assert_eq!(
         resolve("chapter1/arena", root).unwrap(),
-        PathBuf::from("/projects/game/content/maps/chapter1/arena.kmap")
+        PathBuf::from("/projects/game/content/maps/chapter1/arena.kscene")
     );
 }
 
@@ -66,7 +66,7 @@ fn an_absolute_path_is_taken_at_its_word() {
     let root = Path::new("/projects/game/content");
     assert_eq!(
         resolve("/elsewhere/mine", root).unwrap(),
-        PathBuf::from("/elsewhere/mine.kmap")
+        PathBuf::from("/elsewhere/mine.kscene")
     );
 }
 
@@ -89,7 +89,7 @@ fn surrounding_space_is_not_part_of_a_name() {
     let root = Path::new("/content");
     assert_eq!(
         resolve("  arena \t", root).unwrap(),
-        root.join("maps/arena.kmap")
+        root.join("maps/arena.kscene")
     );
 }
 
@@ -97,8 +97,8 @@ fn surrounding_space_is_not_part_of_a_name() {
 fn a_map_in_the_project_is_labelled_by_its_place_in_it() {
     let root = Path::new("/projects/game/content");
     assert_eq!(
-        label(&root.join("maps/arena.kmap"), root),
-        "maps/arena.kmap"
+        label(&root.join("maps/arena.kscene"), root),
+        "maps/arena.kscene"
     );
 }
 
@@ -106,16 +106,16 @@ fn a_map_in_the_project_is_labelled_by_its_place_in_it() {
 fn a_map_outside_the_project_is_labelled_in_full() {
     let root = Path::new("/projects/game/content");
     assert_eq!(
-        label(Path::new("/elsewhere/mine.kmap"), root),
-        "/elsewhere/mine.kmap"
+        label(Path::new("/elsewhere/mine.kscene"), root),
+        "/elsewhere/mine.kscene"
     );
 }
 
 #[test]
 fn maps_are_listed_from_the_project_including_subdirectories() {
     let root = scratch("list");
-    touch(&root.join("maps/arena.kmap"));
-    touch(&root.join("maps/chapter1/start.kmap"));
+    touch(&root.join("maps/arena.kscene"));
+    touch(&root.join("maps/chapter1/start.kscene"));
     touch(&root.join("maps/arena.kscene_c"));
     touch(&root.join("maps/notes.txt"));
 
@@ -123,8 +123,8 @@ fn maps_are_listed_from_the_project_including_subdirectories() {
     assert_eq!(
         found,
         vec![
-            root.join("maps/arena.kmap"),
-            root.join("maps/chapter1/start.kmap")
+            root.join("maps/arena.kscene"),
+            root.join("maps/chapter1/start.kscene")
         ]
     );
 
@@ -141,12 +141,12 @@ fn listing_a_project_with_no_maps_directory_is_empty_rather_than_an_error() {
 #[test]
 fn renaming_takes_the_compiled_map_with_it() {
     let root = scratch("rename");
-    let from = root.join("maps/old.kmap");
+    let from = root.join("maps/old.kscene");
     touch(&from);
     touch(&root.join("maps/old.kscene_c"));
     touch(&root.join("maps/old.kbuild"));
 
-    let to = root.join("maps/new.kmap");
+    let to = root.join("maps/new.kscene");
     let moved = move_map(&from, &to).unwrap();
 
     assert!(to.is_file());
@@ -167,12 +167,12 @@ fn renaming_takes_the_compiled_map_with_it() {
 #[test]
 fn renaming_a_map_nobody_has_compiled_moves_only_the_map() {
     let root = scratch("rename-uncompiled");
-    let from = root.join("maps/old.kmap");
+    let from = root.join("maps/old.kscene");
     touch(&from);
 
-    let moved = move_map(&from, &root.join("maps/new.kmap")).unwrap();
+    let moved = move_map(&from, &root.join("maps/new.kscene")).unwrap();
     assert!(moved.is_empty());
-    assert!(root.join("maps/new.kmap").is_file());
+    assert!(root.join("maps/new.kscene").is_file());
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -180,11 +180,11 @@ fn renaming_a_map_nobody_has_compiled_moves_only_the_map() {
 #[test]
 fn renaming_into_a_directory_that_does_not_exist_yet_creates_it() {
     let root = scratch("rename-mkdir");
-    let from = root.join("maps/old.kmap");
+    let from = root.join("maps/old.kscene");
     touch(&from);
 
-    move_map(&from, &root.join("maps/chapter2/new.kmap")).unwrap();
-    assert!(root.join("maps/chapter2/new.kmap").is_file());
+    move_map(&from, &root.join("maps/chapter2/new.kscene")).unwrap();
+    assert!(root.join("maps/chapter2/new.kscene").is_file());
 
     let _ = std::fs::remove_dir_all(&root);
 }

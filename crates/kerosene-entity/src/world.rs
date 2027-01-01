@@ -412,7 +412,7 @@ impl EntityWorld {
 
     /// Whether an entity is switched off: the `startdisabled` keyvalue,
     /// which is also where a `Disable` input leaves it. What the engine
-    /// asks of a brush or trigger without knowing the game's components.
+    /// asks of a wall or trigger without knowing the game's components.
     pub fn is_disabled(&self, id: EntityId) -> bool {
         self.keyvalue_bool(id, "startdisabled", false)
     }

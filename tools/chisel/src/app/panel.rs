@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! The inspector panel: faces, brushes and entities.
+//! The inspector panel: faces, meshes and entities.
 
 use super::*;
 use kerosene_toolui::theme::{self, colors, icons};
@@ -71,7 +71,7 @@ impl ChiselApp {
         // A face selection is what you are looking at when you have one,
         // so it comes first, with the faces' own keys under it.
         if self.document.selected_face_count() > 0 {
-            self.brush_properties = None;
+            self.mesh_properties = None;
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -85,21 +85,17 @@ impl ChiselApp {
             return;
         }
 
-        // Brushes and brush entities are the same panel. What a brush
-        // *is* is a setting on it, not a separate ceremony called "tie to
-        // entity" that you have to go through before its settings exist.
-        let brush_entity = targets.iter().any(|t| {
-            matches!(t, TargetId::Entity(id)
-                if self.document.find_entity(*id).is_some_and(|e| e.is_brush_entity()))
-        });
-        if brush_entity || !self.document.selection.solids.is_empty() {
-            self.brush_panel(ui);
+        // A mesh and an entity made of some are the same panel. What a mesh
+        // *is* is a setting on it, not a separate ceremony that you have to
+        // go through before its settings exist.
+        if !self.document.selected_mesh_ids().is_empty() {
+            self.mesh_panel(ui);
             return;
         }
-        self.brush_properties = None;
+        self.mesh_properties = None;
 
         if self.document.selection.is_empty() {
-            self.brush_panel(ui);
+            self.mesh_panel(ui);
             return;
         }
 
@@ -110,7 +106,6 @@ impl ChiselApp {
             return;
         };
         let classname = entity.classname().to_string();
-        let is_brush_entity = entity.is_brush_entity();
         let multi = targets.len() > 1;
         let spec = self.schema.get(&classname).cloned();
 
@@ -173,44 +168,31 @@ impl ChiselApp {
         };
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                match tab {
-                    EntityTab::Properties => self.property_rows(ui, false),
-                    EntityTab::Outputs => self.outputs_section(ui, id, spec.as_ref()),
-                    EntityTab::Inputs => self.inputs_list(ui, id),
-                }
-
-                if is_brush_entity {
-                    ui.add_space(6.0);
-                    ui.separator();
-                    if ui.button("move brushes back to world").clicked() {
-                        let n = self.document.untie_to_world();
-                        self.status = format!("moved {n} brushes to the world");
-                    }
-                }
+            .show(ui, |ui| match tab {
+                EntityTab::Properties => self.property_rows(ui, false),
+                EntityTab::Outputs => self.outputs_section(ui, id, spec.as_ref()),
+                EntityTab::Inputs => self.inputs_list(ui, id),
             });
     }
 
-    /// The inspector for brushes, whatever they are.
+    /// The inspector for meshes, whatever they are.
     ///
-    /// One panel, because a brush's type *is* one of its settings. It used to
+    /// One panel, because a mesh's type *is* one of its settings. It used to
     /// be two: a page headed "properties" that offered only a list of classes
     /// to "tie to", and then, once you had tied, a different page with the
     /// settings on it. That is a step and a mode change to reach something
     /// that was never anywhere else, and it left `detail` -- which has no
     /// settings at all, being a wall -- looking exactly as configurable as a
     /// door.
-    pub(super) fn brush_panel(&mut self, ui: &mut egui::Ui) {
-        use crate::brush::BrushInfo;
-
-        let Some(info) = BrushInfo::of_selection(&self.document) else {
-            self.brush_properties = None;
+    pub(super) fn mesh_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(info) = crate::about::About::selection(&self.document) else {
+            self.mesh_properties = None;
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
                 ui.label(theme::icon(icons::CURSOR).size(28.0).color(colors::BORDER));
                 ui.label(theme::caption("nothing selected"));
                 ui.label(theme::caption(
-                    "Click a brush or an entity in a pane. Right-click one for its object properties.",
+                    "Click a mesh or an entity in a pane. Right-click one for its object properties.",
                 ));
             });
             // With nothing selected the world's own keys are what there is
@@ -232,19 +214,19 @@ impl ChiselApp {
                 });
             return;
         };
-        let current = self.document.selected_brush_class();
+        let current = self.document.selected_mesh_class();
         let spec = current
             .as_ref()
             .and_then(|(_, c)| self.schema.get(c).cloned());
 
         // The main buffer is on the entity when there is one and on the
-        // brushes themselves when there is not; a brush entity's brushes
-        // get their own keys under the entity's.
+        // meshes themselves when there is not; meshes picked out of an
+        // entity get their own keys under the entity's.
         if current.is_some() {
-            let brushes = self.brush_targets();
-            self.sync_brush_properties(brushes);
+            let meshes = self.mesh_targets();
+            self.sync_mesh_properties(meshes);
         } else {
-            self.brush_properties = None;
+            self.mesh_properties = None;
         }
 
         let mut change: Option<Option<String>> = None;
@@ -254,12 +236,8 @@ impl ChiselApp {
                 let size = info.bounds.size();
                 ui.label(format!(
                     "{} {}, {} faces  {} x {} x {}",
-                    info.brushes,
-                    if info.brushes == 1 {
-                        "brush"
-                    } else {
-                        "brushes"
-                    },
+                    info.meshes,
+                    if info.meshes == 1 { "mesh" } else { "meshes" },
                     info.faces,
                     kerosene_math::units::length_short(size.x),
                     kerosene_math::units::length_short(size.y),
@@ -276,18 +254,18 @@ impl ChiselApp {
                 });
                 let label = current
                     .as_ref()
-                    .map_or("world geometry", |(_, c)| c.as_str());
-                egui::ComboBox::from_id_salt("brush-type")
+                    .map_or("part of the world", |(_, c)| c.as_str());
+                egui::ComboBox::from_id_salt("mesh-type")
                     .selected_text(label)
                     .width(280.0)
                     .show_ui(ui, |ui| {
                         if ui
-                            .selectable_label(current.is_none(), "world geometry")
+                            .selectable_label(current.is_none(), "part of the world")
                             .clicked()
                         {
                             change = Some(None);
                         }
-                        for class in self.brush_classes() {
+                        for class in self.mesh_classes() {
                             let selected = current.as_ref().is_some_and(|(_, c)| *c == class);
                             let help = self
                                 .schema
@@ -316,8 +294,14 @@ impl ChiselApp {
                 ui.label(
                     RichText::new(&info.compiles_as)
                         .size(11.0)
-                        .color(draw::colors::BRUSH_ENTITY),
+                        .color(draw::colors::ENTITY_MESH),
                 );
+                ui.label(theme::caption(format!("collides {}", info.collides_as)))
+                    .on_hover_text(
+                        "A closed mesh without dents is solid all through, which is the \
+                         cheapest thing to walk on and the safest to shut a door on. Any \
+                         other collides as the faces it is made of.",
+                    );
                 if let Some(motion) = crate::motion::of_selection(&self.document) {
                     ui.label(
                         RichText::new(motion.label)
@@ -334,7 +318,7 @@ impl ChiselApp {
                     (None, _) => {
                         ui.label(
                             RichText::new(
-                                "World geometry is a wall: the compiler builds it into the \
+                                "Part of the world is a wall: the compiler builds it into the \
                              level itself. Give it a type above to make it a door, a trigger \
                              or a platform. Its own keys are for the compiler and for you: \
                              `section` puts it with everything else of that name, to be \
@@ -358,7 +342,7 @@ impl ChiselApp {
                     (Some(_), Some(spec)) if spec.keys.is_empty() && spec.outputs.is_empty() => {
                         ui.label(
                             RichText::new(
-                                "Nothing to configure. This class is a way of marking brushes \
+                                "Nothing to configure. This class is a way of marking meshes \
                              rather than something with settings.",
                             )
                             .size(11.0)
@@ -378,23 +362,19 @@ impl ChiselApp {
                         }
                     }
                 }
-                if self.brush_properties.is_some() {
+                if self.mesh_properties.is_some() {
                     ui.add_space(6.0);
                     egui::CollapsingHeader::new(theme::caption(format!(
                         "keys on the {} themselves",
-                        if info.brushes == 1 {
-                            "brush"
-                        } else {
-                            "brushes"
-                        }
+                        if info.meshes == 1 { "mesh" } else { "meshes" }
                     )))
-                    .id_salt("brush-keys")
+                    .id_salt("mesh-keys")
                     .show(ui, |ui| {
                         self.property_rows(ui, true);
                     });
                 }
 
-                // Materials last: they matter, but they are not what a brush is.
+                // Materials last: they matter, but they are not what a mesh is.
                 ui.add_space(6.0);
                 ui.separator();
                 ui.label(theme::section_title("materials"));
@@ -407,7 +387,7 @@ impl ChiselApp {
                     ui.label(
                         RichText::new(
                             "faces do not all wear the same material; the most specific one \
-                         decides what the brush is",
+                         decides what the mesh is",
                         )
                         .size(10.0)
                         .color(colors::WARN),
@@ -426,12 +406,12 @@ impl ChiselApp {
             });
 
         if let Some(class) = change {
-            let said = class.clone().unwrap_or_else(|| "world geometry".into());
-            if self.document.set_brush_class(class.as_deref()) {
+            let said = class.clone().unwrap_or_else(|| "part of the world".into());
+            if self.document.set_mesh_class(class.as_deref()) {
                 self.status = format!("now {said}");
                 // The buffers are pointed at whatever the change produced.
                 self.properties = None;
-                self.brush_properties = None;
+                self.mesh_properties = None;
                 let now = self.properties_targets();
                 self.sync_properties(now);
             }
@@ -439,14 +419,14 @@ impl ChiselApp {
     }
 
     /// One widget per key the class defines, typed by the schema -- or, in
-    /// raw mode, the keys the object carries as plain text. `brushes` picks
-    /// the buffer for a brush entity's own brushes.
-    pub(super) fn property_rows(&mut self, ui: &mut egui::Ui, brushes: bool) {
+    /// raw mode, the keys the object carries as plain text. `meshes` picks
+    /// the buffer for meshes picked out of an entity.
+    pub(super) fn property_rows(&mut self, ui: &mut egui::Ui, meshes: bool) {
         let raw = self.raw_keys;
         let materials = &self.materials;
         let models = &self.models;
-        let edit = if brushes {
-            self.brush_properties.as_mut()
+        let edit = if meshes {
+            self.mesh_properties.as_mut()
         } else {
             self.properties.as_mut()
         };
@@ -457,7 +437,7 @@ impl ChiselApp {
         let mut browse: Option<(usize, String)> = None;
 
         if raw {
-            let salt = if brushes { "dock-brushes" } else { "dock" };
+            let salt = if meshes { "dock-meshes" } else { "dock" };
             commit |= property_grid(ui, salt, edit, true, materials, models).commit;
         } else if edit.rows.is_empty() {
             ui.label(RichText::new("no keys yet").weak());
@@ -491,7 +471,7 @@ impl ChiselApp {
 
         if edit.has_editor_data() {
             ui.add_space(6.0);
-            let salt = if brushes { "dock-brushes" } else { "dock" };
+            let salt = if meshes { "dock-meshes" } else { "dock" };
             commit |= editor_data_rows(ui, salt, edit);
         }
 
@@ -614,16 +594,16 @@ impl ChiselApp {
 
         // Which material, and the texture behind it.
         let materials: std::collections::BTreeSet<&str> =
-            specs.iter().map(|f| f.side.material.as_str()).collect();
+            specs.iter().map(|f| f.face.material.as_str()).collect();
         let shown = match materials.len() {
-            1 => first.side.material.clone(),
+            1 => first.face.material.clone(),
             n => format!("{n} different materials"),
         };
         ui.label(RichText::new(&shown).monospace().size(11.0));
 
         let size = self
             .textures
-            .get(&self.vfs, &first.side.material)
+            .get(&self.vfs, &first.face.material)
             .map(|t| (t.width(), t.height()))
             // The content may not be built. 256 is what the dev set is, and a
             // fit against the wrong size is better than no fit at all.
@@ -649,8 +629,8 @@ impl ChiselApp {
                 .on_hover_text("Take this face's material")
                 .clicked()
             {
-                self.document.current_material = first.side.material.clone();
-                self.status = format!("picked up {}", first.side.material);
+                self.document.current_material = first.face.material.clone();
+                self.status = format!("picked up {}", first.face.material);
             }
         });
 
@@ -660,7 +640,7 @@ impl ChiselApp {
         // here; the compiler folds these rules into the walkmap.
         ui.label(theme::section_title("walkmap"));
         let rules: std::collections::BTreeSet<WalkmapRule> =
-            specs.iter().map(|f| f.side.walkmap).collect();
+            specs.iter().map(|f| f.face.walkmap).collect();
         let current_rule = (rules.len() == 1).then(|| *rules.iter().next().unwrap());
         ui.horizontal(|ui| {
             for rule in WalkmapRule::all() {
@@ -695,20 +675,20 @@ impl ChiselApp {
 
         ui.label(theme::section_title("scale (units per texel)"));
         ui.horizontal(|ui| {
-            if let Some(value) = number(ui, "u", shared(|f| f.side.uaxis.scale), 0.01) {
+            if let Some(value) = number(ui, "u", shared(|f| f.face.uaxis.scale), 0.01) {
                 edit = Some(("scale", FaceEdit::ScaleU(value)));
             }
-            if let Some(value) = number(ui, "v", shared(|f| f.side.vaxis.scale), 0.01) {
+            if let Some(value) = number(ui, "v", shared(|f| f.face.vaxis.scale), 0.01) {
                 edit = Some(("scale", FaceEdit::ScaleV(value)));
             }
         });
 
         ui.label(theme::section_title("shift (texels)"));
         ui.horizontal(|ui| {
-            if let Some(value) = number(ui, "u", shared(|f| f.side.uaxis.offset), 1.0) {
+            if let Some(value) = number(ui, "u", shared(|f| f.face.uaxis.offset), 1.0) {
                 edit = Some(("shift", FaceEdit::ShiftU(value)));
             }
-            if let Some(value) = number(ui, "v", shared(|f| f.side.vaxis.offset), 1.0) {
+            if let Some(value) = number(ui, "v", shared(|f| f.face.vaxis.offset), 1.0) {
                 edit = Some(("shift", FaceEdit::ShiftV(value)));
             }
         });
@@ -773,7 +753,7 @@ impl ChiselApp {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(theme::section_title("lightmap"));
-            if let Some(value) = number(ui, "ku/luxel", shared(|f| f.side.lightmap_scale), 0.5) {
+            if let Some(value) = number(ui, "ku/luxel", shared(|f| f.face.lightmap_scale), 0.5) {
                 edit = Some(("lightmap scale", FaceEdit::Lightmap(value)));
             }
         });
@@ -786,16 +766,16 @@ impl ChiselApp {
         if let Some((label, what)) = edit {
             let changed = self
                 .document
-                .edit_faces(label, move |side, plane, winding| match what {
-                    FaceEdit::ScaleU(v) => faces::set_scale(side, v, side.vaxis.scale),
-                    FaceEdit::ScaleV(v) => faces::set_scale(side, side.uaxis.scale, v),
-                    FaceEdit::ShiftU(v) => faces::set_shift(side, v, side.vaxis.offset),
-                    FaceEdit::ShiftV(v) => faces::set_shift(side, side.uaxis.offset, v),
-                    FaceEdit::Rotate(d) => faces::rotate_by(side, plane, winding, d),
-                    FaceEdit::AlignWorld => faces::align_to_world(side, plane),
-                    FaceEdit::AlignFace => faces::align_to_face(side, plane),
-                    FaceEdit::Justify(how) => faces::justify(side, winding, how, size),
-                    FaceEdit::Lightmap(v) => side.lightmap_scale = v.clamp(1.0, 128.0),
+                .edit_faces(label, move |face, plane, points| match what {
+                    FaceEdit::ScaleU(v) => faces::set_scale(face, v, face.vaxis.scale),
+                    FaceEdit::ScaleV(v) => faces::set_scale(face, face.uaxis.scale, v),
+                    FaceEdit::ShiftU(v) => faces::set_shift(face, v, face.vaxis.offset),
+                    FaceEdit::ShiftV(v) => faces::set_shift(face, face.uaxis.offset, v),
+                    FaceEdit::Rotate(d) => faces::rotate_by(face, plane, points, d),
+                    FaceEdit::AlignWorld => faces::align_to_world(face, plane),
+                    FaceEdit::AlignFace => faces::align_to_face(face, plane),
+                    FaceEdit::Justify(how) => faces::justify(face, points, how, size),
+                    FaceEdit::Lightmap(v) => face.lightmap_scale = v.clamp(1.0, 128.0),
                 });
             self.status = format!("{label} on {changed} faces");
         }

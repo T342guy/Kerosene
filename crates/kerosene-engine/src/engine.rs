@@ -828,12 +828,12 @@ mod tests {
 
     #[test]
     fn a_map_that_was_never_compiled_is_told_so_and_told_what_to_run() {
-        let dir = tree("uncompiled", &["maps/arena.kmap"]);
+        let dir = tree("uncompiled", &["maps/arena.kscene"]);
         let said = explain_missing_map(&vfs_over(&dir), "arena", &not_found("arena"));
 
         assert!(said.contains("has not been compiled"), "{said}");
         assert!(
-            said.contains("kerosene-tools cleave maps/arena.kmap"),
+            said.contains("kerosene-tools cleave maps/arena.kscene"),
             "{said}"
         );
         assert!(said.contains("kerosene-tools play"), "{said}");
@@ -864,7 +864,7 @@ mod tests {
 
     #[test]
     fn the_search_paths_are_always_listed() {
-        let dir = tree("paths", &["maps/arena.kmap"]);
+        let dir = tree("paths", &["maps/arena.kscene"]);
         let said = explain_missing_map(&vfs_over(&dir), "arena", &not_found("arena"));
 
         assert!(said.contains("searched:"), "{said}");
@@ -937,7 +937,7 @@ mod tests {
     fn a_failure_that_is_not_a_missing_file_is_reported_as_itself() {
         // A truncated archive is not a map you forgot to compile, and telling
         // someone to run the compiler would send them the wrong way.
-        let dir = tree("io", &["maps/arena.kmap"]);
+        let dir = tree("io", &["maps/arena.kscene"]);
         let said = explain_missing_map(
             &vfs_over(&dir),
             "arena",

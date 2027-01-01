@@ -6,7 +6,7 @@
 //! name of the map they want should not have to know which tab lists it.
 //! The palette is one list of everything the host can do -- open a map, run
 //! a build, switch a tab -- filtered as you type by a forgiving match:
-//! `bfa` finds "Build (fast)", `arena` finds `maps/dm/arena.kmap`.
+//! `bfa` finds "Build (fast)", `arena` finds `maps/dm/arena.kscene`.
 //!
 //! The palette knows nothing about what a command does. The host hands it a
 //! list each frame and gets back the id of the one that was chosen, the same
@@ -519,7 +519,7 @@ mod tests {
             Command::new("build", "Build", icons::HAMMER, "Build"),
             Command::new("build:fast", "Build (fast)", icons::LIGHTNING, "Build"),
             Command::new("map:arena", "arena", icons::MAP_TRIFOLD, "Map")
-                .detail("maps/dm/arena.kmap"),
+                .detail("maps/dm/arena.kscene"),
             Command::new("buffer", "buffer overrun test", icons::BUG, "Debug"),
         ]
     }

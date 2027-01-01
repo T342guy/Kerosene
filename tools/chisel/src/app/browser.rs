@@ -173,7 +173,7 @@ impl ChiselApp {
                         }
                         let hint = match self.assets_tab {
                             AssetsTab::Materials => {
-                                "click: paint the selection, and draw new brushes with it"
+                                "click: paint the selection, and wear it on what you make next"
                             }
                             AssetsTab::Models => {
                                 "click: place it -- the next click in a view puts one there"

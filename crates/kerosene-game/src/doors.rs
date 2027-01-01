@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Moving brushes: doors, buttons, rotating brushes and switchable ones.
+//! Moving meshes: doors, buttons, rotating meshes and switchable ones.
 //!
 //! A door and a button are the same machine. Both travel along an axis by
 //! their own size less a lip, both take a `speed` to do it, both come back
@@ -29,7 +29,7 @@ const MOVE_INTERVAL: f32 = 0.05;
 
 /// Spawnflag bits, matching the names Source gives them.
 pub const SF_START_OPEN: u32 = 1;
-/// A rotating brush that is already turning when the map starts.
+/// A rotating mesh that is already turning when the map starts.
 pub const SF_START_ON: u32 = 1;
 /// Turn about the forward axis rather than up.
 pub const SF_ROTATE_X: u32 = 2;
@@ -189,7 +189,7 @@ impl Mover {
     }
 }
 
-/// A brush that spins in place.
+/// A mesh that spins in place.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Rotating {
@@ -221,7 +221,7 @@ mod state {
 }
 
 /// Register the movers: `door`, `button`, `rotating` and
-/// `brush`.
+/// `wall`.
 pub fn register(registry: &mut ClassRegistry) {
     registry.register(
         ClassDef::new("door")
@@ -304,7 +304,7 @@ pub fn register(registry: &mut ClassRegistry) {
     );
 
     registry.register(
-        ClassDef::new("brush")
+        ClassDef::new("wall")
             .component::<Switchable>()
             .input("Enable", |w, id, _| {
                 crate::components::set_disabled(w, id, false)
@@ -323,7 +323,7 @@ fn spawn_rotating(world: &mut EntityWorld, id: EntityId) {
     set_spinning(world, id, on);
 }
 
-/// Start or stop a rotating brush.
+/// Start or stop a rotating mesh.
 ///
 /// Stopping clears the think rather than leaving one scheduled that does
 /// nothing: a map with fifty stopped fans should cost nothing to run.
@@ -406,7 +406,7 @@ fn spawn_mover(world: &mut EntityWorld, id: EntityId) {
     let Some(entity) = world.get(id) else { return };
     let mut at = world.local_pose(id);
     let closed = at.origin;
-    // The brush's bounds, which the loader puts on every brush entity.
+    // The mesh's bounds, which the loader puts on every entity with a shape.
     let mins = entity.fields.vec3("model_mins", Vec3::ZERO);
     let maxs = entity.fields.vec3("model_maxs", Vec3::ZERO);
     // Spawnflag 1 is "starts open", as Source numbers it. A named bit rather
@@ -583,8 +583,8 @@ pub fn door_progress(world: &EntityWorld, id: EntityId) -> f32 {
     world.component::<Mover>(id).map_or(0.0, |m| m.progress)
 }
 
-/// Whether a `brush` is currently solid and drawn.
-pub fn brush_enabled(world: &EntityWorld, id: EntityId) -> bool {
+/// Whether a `wall` is currently solid and drawn.
+pub fn wall_enabled(world: &EntityWorld, id: EntityId) -> bool {
     world
         .component::<Switchable>(id)
         .is_none_or(|s| !s.disabled)

@@ -362,30 +362,30 @@ class
     helper { "type" "sphere" "radius" "radius" "color" "120 230 220" }
 }
 
-// ------------------------------------------------------------- brushwork ---
+// ------------------------------------------------------------- shapes ------
 
 class
 {
     "name" "detail"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity"
-    "help" "Brushes that are part of the world, kept apart in the editor. They compile to exactly what world brushes do."
+    "help" "Meshes that are part of the world, kept apart in the editor. They compile to exactly what world meshes do."
 }
 
 class
 {
-    "name" "brush"
-    "kind" "brush"
+    "name" "wall"
+    "kind" "mesh"
     "base" "Entity" "base" "Switchable"
-    "help" "A brush that can be switched on and off. Off means neither drawn nor solid."
+    "help" "A wall that can be switched on and off. Off means neither drawn nor solid."
 }
 
 class
 {
     "name" "rotating"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity"
-    "help" "A brush that spins in place -- a fan, a turntable, a rotating door. It turns about the centre of its own geometry, so no origin brush is needed."
+    "help" "A mesh that spins in place -- a fan, a turntable, a rotating door. It turns about the centre of its own geometry, so it needs no pivot."
     key {
         "name" "spawnflags" "label" "Flags" "type" "flags" "default" "0"
         choice { "value" "1" "label" "Start turning" }
@@ -404,17 +404,17 @@ class
 class
 {
     "name" "ladder"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity"
-    "help" "A volume the player climbs. Not solid -- you walk into it and then go up. Look up and hold forward, or hold jump. Texture the brush with anything; the class is what makes it a ladder."
+    "help" "A volume the player climbs. Not solid -- you walk into it and then go up. Look up and hold forward, or hold jump. Texture the mesh with anything; the class is what makes it a ladder."
 }
 
 class
 {
     "name" "door"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity"
-    "help" "A brush that slides open and shut. It moves by its own size along the movement axis, so resizing a door keeps it working."
+    "help" "A mesh that slides open and shut. It moves by its own size along the movement axis, so resizing a door keeps it working."
     key {
         "name" "spawnflags" "label" "Flags" "type" "flags" "default" "0"
         choice { "value" "1" "label" "Starts open" }
@@ -451,9 +451,9 @@ class
 class
 {
     "name" "button"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity"
-    "help" "A brush the player presses. The same mover as a door -- it travels by its own size along the movement axis -- but it announces being pressed rather than being open, and pops back out after its wait."
+    "help" "A mesh the player presses. The same mover as a door -- it travels by its own size along the movement axis -- but it announces being pressed rather than being open, and pops back out after its wait."
     key {
         "name" "spawnflags" "label" "Flags" "type" "flags" "default" "0"
         choice { "value" "1" "label" "Starts pressed in" }
@@ -489,7 +489,7 @@ class
 base
 {
     "name" "Trigger"
-    "kind" "brush"
+    "kind" "mesh"
     output { "name" "OnStartTouch" "help" "Something entered the volume." }
     output { "name" "OnEndTouch"   "help" "The last thing left it." }
     output { "name" "OnTrigger"    "help" "Fired alongside OnStartTouch." }
@@ -498,7 +498,7 @@ base
 class
 {
     "name" "trigger_multiple"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity" "base" "Switchable" "base" "Trigger"
     "help" "Fires every time something enters it."
 }
@@ -506,7 +506,7 @@ class
 class
 {
     "name" "trigger_once"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity" "base" "Switchable" "base" "Trigger"
     "help" "Fires the first time something enters it, then removes itself."
 }
@@ -514,7 +514,7 @@ class
 class
 {
     "name" "trigger_hurt"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity" "base" "Switchable" "base" "Trigger"
     "help" "Damages whatever is standing in it."
 }
@@ -522,7 +522,7 @@ class
 class
 {
     "name" "trigger_push"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity" "base" "Switchable" "base" "Trigger"
     "help" "Shoves whatever enters it. An impulse on the way in, not a force while inside, so a launch pad throws you and a player can still walk back out of one."
 }
@@ -530,7 +530,7 @@ class
 class
 {
     "name" "trigger_teleport"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity" "base" "Switchable" "base" "Trigger"
     "help" "Moves whatever enters it to the entity it targets. The view is left alone -- you arrive facing the way you were going."
     helper { "type" "line" "key" "target" }
@@ -539,7 +539,7 @@ class
 class
 {
     "name" "trigger_changelevel"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity" "base" "Switchable" "base" "Trigger"
     "help" "Moves the player to another map when they walk in, keeping their health and whatever the game carries -- an inventory, say. With a landmark, they arrive where they stood relative to it, so a corridor that crosses the seam is walked straight through."
     input { "name" "ChangeLevel" "help" "Go now, whether or not the player is inside." }
@@ -831,9 +831,9 @@ class
 class
 {
     "name" "breakable"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity"
-    "help" "A brush with health: glass, a crate, a boarded window. Shoot it, or fire Break, and it is gone."
+    "help" "Something with health: glass, a crate, a boarded window. Shoot it, or fire Break, and it is gone."
     key {
         "name" "spawnflags" "label" "Flags" "type" "flags" "default" "0"
         choice { "value" "1" "label" "Break on trigger only" }
@@ -849,7 +849,7 @@ class
 class
 {
     "name" "wall_toggle"
-    "kind" "brush"
+    "kind" "mesh"
     "base" "Entity"
     "help" "A wall that is there or is not: seen and solid, or neither."
     key {

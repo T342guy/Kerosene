@@ -5,7 +5,7 @@
 //!
 //! | Class | What it does |
 //! |---|---|
-//! | `breakable` | A brush with health: shoot it, or fire `Break`, and it is gone |
+//! | `breakable` | A shape with health: shoot it, or fire `Break`, and it is gone |
 //! | `wall_toggle` | A wall that is there, or is not |
 //! | `point_hurt` | Hurts the player near it, once or over and over |
 //! | `point_teleport` | Moves the player to itself |

@@ -23,9 +23,9 @@
 //! class
 //! {
 //!     "name" "door"
-//!     "kind" "brush"
+//!     "kind" "mesh"
 //!     "base" "Targetname"
-//!     "help" "A brush that slides open and shut."
+//!     "help" "A mesh that slides open and shut."
 //!     key    { "name" "speed" "type" "float" "default" "100" }
 //!     input  { "name" "Open" }
 //!     output { "name" "OnFullyOpen" }
@@ -50,7 +50,7 @@ pub enum SchemaError {
     UnknownBase { class: String, base: String },
     #[error("`{0}` is not a key type")]
     UnknownKeyType(String),
-    #[error("`{0}` is not a class kind (expected point, brush or any)")]
+    #[error("`{0}` is not a class kind (expected point, mesh or any)")]
     UnknownKind(String),
     #[error(
         "`{0}` is not a helper type (expected model, lightradius, lightcone, sphere, frustum, direction, line or rect)"
@@ -67,14 +67,14 @@ pub enum SchemaError {
     },
 }
 
-/// Whether a class is placed as a point or built out of brushes.
+/// Whether a class is placed as a point or built out of meshes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ClassKind {
     /// Placed at a position: lights, player starts, logic.
     #[default]
     Point,
-    /// Made of brushes tied to the entity: doors, triggers.
-    Brush,
+    /// Made of meshes: doors, triggers.
+    Mesh,
     /// Either. `worldspawn` is the only real case.
     Any,
 }
@@ -83,7 +83,7 @@ impl ClassKind {
     fn parse(s: &str) -> Result<ClassKind, SchemaError> {
         match s.trim().to_ascii_lowercase().as_str() {
             "point" => Ok(ClassKind::Point),
-            "brush" | "solid" => Ok(ClassKind::Brush),
+            "mesh" => Ok(ClassKind::Mesh),
             "any" | "both" => Ok(ClassKind::Any),
             other => Err(SchemaError::UnknownKind(other.to_string())),
         }
@@ -92,14 +92,14 @@ impl ClassKind {
     pub fn name(self) -> &'static str {
         match self {
             ClassKind::Point => "point",
-            ClassKind::Brush => "brush",
+            ClassKind::Mesh => "mesh",
             ClassKind::Any => "any",
         }
     }
 
-    /// Whether a class of this kind may be tied to brushes.
-    pub fn takes_brushes(self) -> bool {
-        matches!(self, ClassKind::Brush | ClassKind::Any)
+    /// Whether a class of this kind may be made of meshes.
+    pub fn takes_meshes(self) -> bool {
+        matches!(self, ClassKind::Mesh | ClassKind::Any)
     }
 }
 

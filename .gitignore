@@ -1,7 +1,7 @@
 /target
 
 # Build outputs, reproducible with scripts/build-content.sh from the sources
-# committed beside them (.kmap, .png, .obj, .kmat, .wav).
+# committed beside them (.kscene, .png, .obj, .kmat, .wav).
 #
 # The developer texture set under art/dev and art/tools is *not* here, even
 # though `alchemy dev-textures` writes it. Having a generator is a reason to
@@ -18,7 +18,7 @@
 *.kscene_c
 # How thoroughly Kiln last built each map (fast or full).
 *.kbuild
-*.kmap~
+*.kscene~
 
 # Config files are *authored*, not generated, so they are committed. The one
 # exception is the engine config, which the first program to miss it writes

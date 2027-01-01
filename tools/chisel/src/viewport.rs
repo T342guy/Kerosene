@@ -3,7 +3,7 @@
 //!
 //! Six are orthographic and axis-aligned -- top, bottom, front, back, left and
 //! right -- and one is a perspective 3D view. That layout is Hammer's, and it
-//! is not nostalgia: brush geometry is axis-aligned far more often than not,
+//! is not nostalgia: mesh geometry is axis-aligned far more often than not,
 //! and an orthographic view along an axis is the only way to place a vertex
 //! exactly without a numeric entry box.
 //!
@@ -274,6 +274,19 @@ impl Viewport {
         let basis = self.angles.vectors();
         let motion = basis.forward * forward + basis.right * side + Vec3::Z * up;
         motion.normalize_or_zero() * distance
+    }
+
+    /// Whether a face that lies here and looks that way is on the near side
+    /// of whatever it belongs to. One seen edge on is not.
+    pub fn sees(&self, at: Vec3, normal: Vec3) -> bool {
+        if !self.kind.is_2d() {
+            return normal.dot(self.eye - at) > 0.0;
+        }
+        let (h, v, _) = self.kind.axes();
+        let (mut right, mut up) = (Vec3::ZERO, Vec3::ZERO);
+        right[h] = self.kind.h_sign();
+        up[v] = 1.0;
+        normal.dot(up.cross(right)) < -1e-3
     }
 
     /// A ray from the 3D camera through a pane pixel, for picking.
@@ -598,7 +611,7 @@ mod tests {
 
     #[test]
     fn a_2d_view_sees_all_the_way_through_its_depth_axis() {
-        // A brush far away along the view axis must still be visible and
+        // A mesh far away along the view axis must still be visible and
         // selectable; otherwise a top view only shows one slab of the level.
         let v = pane(ViewportKind::Top);
         let far_below = Aabb::new(

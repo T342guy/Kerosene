@@ -16,7 +16,7 @@
 //! rules that matter are easy to get wrong: an unset key must still appear,
 //! and a key the schema has never heard of must not disappear.
 //!
-//! Since every object in a map carries key-values -- a brush and a face as
+//! Since every object in a map carries key-values -- a mesh and a face as
 //! much as an entity -- the rows are built for a [`Target`] rather than for
 //! an entity, and several targets at once merge into one set of rows: a key
 //! they disagree on is shown as *mixed* and left alone unless someone types
@@ -24,14 +24,14 @@
 
 use crate::document::Document;
 use kerosene_entity::{ClassSpec, KeyKind, Schema};
-use kerosene_map::{Entity, Side, Solid};
+use kerosene_map::{Entity, Mesh, MeshFace};
 
 /// Something whose key-values can be edited, by id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TargetId {
     Entity(u32),
-    Solid(u32),
-    /// `(solid id, side id)`.
+    Mesh(u32),
+    /// `(mesh id, face id)`.
     Face(u32, u32),
 }
 
@@ -39,8 +39,8 @@ pub enum TargetId {
 #[derive(Clone, Copy, Debug)]
 pub enum Target<'a> {
     Entity(&'a Entity, Option<&'a ClassSpec>),
-    Solid(&'a Solid),
-    Face(&'a Side),
+    Mesh(&'a Mesh),
+    Face(&'a MeshFace),
 }
 
 impl<'a> Target<'a> {
@@ -51,21 +51,18 @@ impl<'a> Target<'a> {
                 let e = document.find_entity(id)?;
                 Some(Target::Entity(e, schema.get(e.classname())))
             }
-            TargetId::Solid(id) => document.map.find_solid(id).map(Target::Solid),
-            TargetId::Face(solid, side) => document
-                .map
-                .find_solid(solid)?
-                .sides
-                .iter()
-                .find(|s| s.id == side)
-                .map(Target::Face),
+            TargetId::Mesh(id) => document.find_mesh(id).map(Target::Mesh),
+            TargetId::Face(mesh, face) => {
+                let mesh = document.find_mesh(mesh)?;
+                Some(Target::Face(&mesh.faces[mesh.face_index(face)?]))
+            }
         }
     }
 
     fn pairs(&self) -> &'a [(String, String)] {
         match self {
             Target::Entity(e, _) => &e.properties,
-            Target::Solid(s) => &s.properties,
+            Target::Mesh(m) => &m.properties,
             Target::Face(f) => &f.properties,
         }
     }
@@ -144,7 +141,7 @@ pub fn rows(spec: Option<&ClassSpec>, entity: &Entity) -> Vec<PropertyRow> {
 }
 
 /// Build the rows for any target. An entity gets its class's keys first; a
-/// brush or a face has no class, so its rows are exactly the keys it carries.
+/// mesh or a face has no class, so its rows are exactly the keys it carries.
 pub fn rows_for(target: Target) -> Vec<PropertyRow> {
     let mut rows: Vec<PropertyRow> = Vec::new();
 
@@ -280,18 +277,16 @@ pub fn apply_to(document: &mut Document, id: TargetId, rows: &[PropertyRow], tou
                 apply_pairs(&mut e.properties, rows, touched_only);
             }
         }
-        TargetId::Solid(id) => {
-            if let Some(s) = document.map.find_solid_mut(id) {
-                apply_pairs(&mut s.properties, rows, touched_only);
+        TargetId::Mesh(id) => {
+            if let Some(mesh) = document.map.find_mesh_mut(id) {
+                apply_pairs(&mut mesh.properties, rows, touched_only);
             }
         }
-        TargetId::Face(solid, side) => {
-            if let Some(f) = document
-                .map
-                .find_solid_mut(solid)
-                .and_then(|s| s.sides.iter_mut().find(|f| f.id == side))
+        TargetId::Face(mesh, face) => {
+            if let Some(mesh) = document.map.find_mesh_mut(mesh)
+                && let Some(at) = mesh.face_index(face)
             {
-                apply_pairs(&mut f.properties, rows, touched_only);
+                apply_pairs(&mut mesh.faces[at].properties, rows, touched_only);
             }
         }
     }

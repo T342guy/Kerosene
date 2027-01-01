@@ -1,144 +1,138 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Picking out and dragging a brush's corners, edges and faces.
+//! Working on a mesh by its corners, edges and faces.
 //!
-//! The select tool's modes, as Hammer 5 has them: *object* picks whole
-//! brushes and entities; *vertex*, *edge* and *face* put handles on the
-//! selected brushes and let one be dragged. The geometry is in
-//! [`crate::brush_edit`] and tested there; this is the handles, the drag
-//! and the undo step.
+//! The select tool's modes, as Hammer 5 has them: *object* picks whole meshes
+//! and entities; *vertex*, *edge* and *face* pick parts of the selected
+//! meshes, which can be dragged and worked on. What an edit does to a mesh is
+//! in `kerosene_map`, and what it does to the selection in
+//! [`crate::document`]; this is finding what is under the pointer, turning a
+//! drag into a move, and drawing both.
 //!
-//! Handles are dragged in the flat views, where a drag has an unambiguous
-//! plane to move in -- the same reason the rest of the editor moves
-//! geometry there. In the 3D view they can be picked, so a corner can be
-//! found by looking at it and then moved in whichever flat view suits.
+//! In a flat view a drag moves in the plane of the view, and what lies one
+//! behind the other is picked together: the corner of a box seen from above
+//! is two corners. In the 3D view a face is pushed and pulled along the way
+//! it looks, and anything else slides in whichever plane of the world faces
+//! the camera most.
 
 use super::*;
-use crate::brush_edit;
-use kerosene_map::Solid;
+use crate::document::Part;
+use kerosene_map::{EditError, Mesh, Picked, Push};
 use kerosene_toolui::theme::colors;
 
-/// What a click in the select tool takes hold of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SelectMode {
-    /// Whole brushes and entities.
-    #[default]
-    Object,
-    /// Brush corners.
-    Vertex,
-    /// Brush edges.
-    Edge,
-    /// Brush faces.
-    Face,
-}
-
-impl SelectMode {
-    pub fn all() -> [SelectMode; 4] {
-        [
-            SelectMode::Object,
-            SelectMode::Vertex,
-            SelectMode::Edge,
-            SelectMode::Face,
-        ]
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            SelectMode::Object => "object",
-            SelectMode::Vertex => "vertex",
-            SelectMode::Edge => "edge",
-            SelectMode::Face => "face",
-        }
-    }
-
-    pub fn describe(self) -> &'static str {
-        match self {
-            SelectMode::Object => "Pick whole brushes and entities.  shift-1",
-            SelectMode::Vertex => {
-                "Handles on the selected brushes' corners: click to pick, drag in a flat view to move.  shift-2"
-            }
-            SelectMode::Edge => {
-                "Handles on the selected brushes' edges: drag one to move both its corners.  shift-3"
-            }
-            SelectMode::Face => {
-                "Handles on the selected brushes' faces: drag to push or pull a face; extrude grows a new brush off it.  shift-4"
-            }
-        }
-    }
-}
-
-/// A picked corner or edge, by where it is: a corner's index changes every
-/// time its brush does, its position only when it is the one moved.
+/// How a drag of some parts moves them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Element {
-    Vertex { solid: u32, at: Vec3 },
-    Edge { solid: u32, a: Vec3, b: Vec3 },
+enum Path {
+    /// In the plane of a flat view.
+    Flat,
+    /// Along a line: a face, the way it looks.
+    Along(Vec3),
+    /// In the plane with this normal.
+    Across(Vec3),
 }
 
-/// One handle on the screen.
+/// A drag of whatever is picked.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Handle {
-    Element(Element),
-    Face { solid: u32, side: u32 },
-}
-
-/// A handle drag in a flat pane.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ElementDrag {
-    pub pane: usize,
-    /// Where the grabbed handle was when the drag began.
-    pub grabbed: Vec3,
+pub(super) struct PartDrag {
+    pane: usize,
+    /// Where the grabbed part was when the drag began.
+    grabbed: Vec3,
+    /// How far from its middle it was taken hold of, so that it does not jump
+    /// to the pointer.
+    held: Vec3,
+    path: Path,
+    /// Grow new faces behind what is dragged, rather than stretching those
+    /// there are.
+    extrude: bool,
     /// How far it has gone, snapped.
-    pub delta: Vec3,
+    pub(super) delta: Vec3,
 }
 
-/// How close, in pixels, a click must be to a handle to take it.
+/// A box being dragged around parts to pick them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Marquee {
+    pane: usize,
+    from: egui::Pos2,
+    to: egui::Pos2,
+}
+
+/// A part of a selected mesh, as one pane shows it.
+struct Shown {
+    part: Part,
+    /// Its corners: one, two, or those of the face.
+    points: Vec<Vec3>,
+    /// Whether it is on a side of the mesh that looks at the viewer.
+    facing: bool,
+}
+
+impl Shown {
+    fn middle(&self) -> Vec3 {
+        self.points.iter().sum::<Vec3>() / self.points.len().max(1) as f32
+    }
+}
+
+/// How close, in pixels, a click must be to a part to take it.
 const REACH: f32 = 8.0;
 
 impl ChiselApp {
-    /// Every handle on the selected brushes in the current mode, with where
-    /// it is and whether it is picked.
-    pub(super) fn handles(&self) -> Vec<(Handle, Vec3, bool)> {
+    /// Whether the select tool is picking parts of meshes.
+    pub(super) fn picks_parts(&self) -> bool {
+        self.tool.kind == ToolKind::Select && self.tool.select_mode != SelectMode::Object
+    }
+
+    /// Change what a click takes hold of, and what is picked with it: the
+    /// faces that were become their corners, and so on.
+    pub fn set_select_mode(&mut self, mode: SelectMode) {
+        self.tool.set_kind(ToolKind::Select);
+        self.tool.select_mode = mode;
+        self.part_drag = None;
+        self.marquee = None;
+        self.document.convert_parts(mode);
+    }
+
+    /// Every part of the selected meshes there is to pick, as a pane shows
+    /// them.
+    fn shown_parts(&self, index: usize) -> Vec<Shown> {
         let mut out = Vec::new();
-        if self.tool.kind != ToolKind::Select || self.select_mode == SelectMode::Object {
+        if !self.picks_parts() {
             return out;
         }
-        for id in self.document.selected_solid_ids() {
-            let Some(solid) = self.document.find_solid(id) else {
+        let viewport = &self.viewports[index];
+        for id in self.document.selected_mesh_ids() {
+            let Some(mesh) = self.document.find_mesh(id) else {
                 continue;
             };
-            let topology = brush_edit::topology(solid);
-            match self.select_mode {
+            let facing: Vec<bool> = (0..mesh.faces.len())
+                .map(|f| viewport.sees(mesh.face_centre(f), mesh.face_normal(f)))
+                .collect();
+            let facing_at = |holds: &dyn Fn(&kerosene_map::MeshFace) -> bool| {
+                let mut faces = mesh.faces.iter().zip(&facing);
+                faces.any(|(face, facing)| *facing && holds(face))
+            };
+            match self.tool.select_mode {
                 SelectMode::Object => {}
                 SelectMode::Vertex => {
-                    for &at in &topology.vertices {
-                        let element = Element::Vertex { solid: id, at };
-                        let picked = self.elements.iter().any(|e| same(e, &element));
-                        out.push((Handle::Element(element), at, picked));
-                    }
+                    let corners = mesh.vertices.iter().enumerate();
+                    out.extend(corners.map(|(at, p)| Shown {
+                        part: Part::Vertex(id, at as u32),
+                        points: vec![*p],
+                        facing: facing_at(&|face| face.indices.contains(&(at as u32))),
+                    }));
                 }
-                SelectMode::Edge => {
-                    for (i, &(a, b)) in topology.edges.iter().enumerate() {
-                        let element = Element::Edge {
-                            solid: id,
-                            a: topology.vertices[a],
-                            b: topology.vertices[b],
-                        };
-                        let picked = self.elements.iter().any(|e| same(e, &element));
-                        out.push((Handle::Element(element), topology.edge_midpoint(i), picked));
-                    }
-                }
+                SelectMode::Edge => out.extend(mesh.edges().into_iter().filter_map(|edge| {
+                    let (a, b) = mesh.edge_points(edge)?;
+                    Some(Shown {
+                        part: Part::Edge(id, edge),
+                        points: vec![a, b],
+                        facing: facing_at(&|face| face.edges().any(|e| e == edge)),
+                    })
+                })),
                 SelectMode::Face => {
-                    for (i, (side, _)) in topology.faces.iter().enumerate() {
-                        let picked = self.document.selection.faces.contains(&(id, *side));
-                        out.push((
-                            Handle::Face {
-                                solid: id,
-                                side: *side,
-                            },
-                            topology.face_centre(i),
-                            picked,
-                        ));
-                    }
+                    let faces = mesh.faces.iter().zip(&facing);
+                    out.extend(faces.map(|(face, &facing)| Shown {
+                        part: Part::Face(id, face.id),
+                        points: mesh.face_points(face),
+                        facing,
+                    }));
                 }
             }
         }
@@ -148,116 +142,165 @@ impl ChiselApp {
     /// Where a world point lands in a pane, in screen points.
     pub(super) fn project(&self, index: usize, rect: egui::Rect, p: Vec3) -> Option<egui::Pos2> {
         let viewport = &self.viewports[index];
-        if viewport.kind.is_2d() {
-            let (x, y) = viewport.world_to_screen(p);
-            return Some(egui::pos2(rect.min.x + x, rect.min.y + y));
-        }
-        let m = crate::gpu::view_projection(
-            viewport.eye,
-            viewport.angles.vectors(),
-            viewport.fov,
-            rect.width() / rect.height().max(1.0),
-        );
-        let clip = m * p.extend(1.0);
-        if clip.w < crate::draw::NEAR {
-            return None;
-        }
-        let ndc = clip.truncate() / clip.w;
-        Some(egui::pos2(
-            rect.min.x + (ndc.x * 0.5 + 0.5) * rect.width(),
-            rect.min.y + (0.5 - ndc.y * 0.5) * rect.height(),
-        ))
+        let (x, y) = match viewport.kind.is_2d() {
+            true => viewport.world_to_screen(p),
+            false => crate::gizmo::project(viewport, p)?,
+        };
+        Some(egui::pos2(rect.min.x + x, rect.min.y + y))
     }
 
-    /// The handles, and while one is dragged, the brushes as they would be.
-    pub(super) fn draw_handles(&self, painter: &egui::Painter, index: usize, rect: egui::Rect) {
-        let handles = self.handles();
-        if handles.is_empty() {
+    /// The parts under a screen point, and where the nearest is. More than
+    /// one only in a flat view, which cannot tell one from another behind it.
+    pub(super) fn parts_at(
+        &self,
+        index: usize,
+        rect: egui::Rect,
+        pointer: egui::Pos2,
+    ) -> Option<(Vec<Part>, Vec3)> {
+        let viewport = &self.viewports[index];
+        let flat = viewport.kind.is_2d();
+        if self.picks_parts() && self.tool.select_mode == SelectMode::Face && !flat {
+            // Any face at all: taking hold of one selects its mesh too.
+            let (x, y) = (pointer.x - rect.min.x, pointer.y - rect.min.y);
+            let (origin, direction) = viewport.pick_ray(x, y);
+            let hit = crate::tools::pick_face_3d(&self.document, origin, direction)?;
+            let mesh = self.document.find_mesh(hit.mesh)?;
+            let middle = mesh.face_centre(mesh.face_index(hit.face)?);
+            return Some((vec![Part::Face(hit.mesh, hit.face)], middle));
+        }
+
+        let shown = self.shown_parts(index);
+        let at = |part: &Shown| -> Option<Vec<egui::Pos2>> {
+            let middle = [part.middle()];
+            let points = match part.part {
+                Part::Face(..) => &middle[..],
+                _ => &part.points[..],
+            };
+            points
+                .iter()
+                .map(|p| self.project(index, rect, *p))
+                .collect()
+        };
+        let near = |points: &[egui::Pos2]| match points {
+            [a, b] => {
+                crate::gizmo::point_segment_distance(pointer.x, pointer.y, (a.x, a.y), (b.x, b.y))
+            }
+            [a, ..] => a.distance(pointer),
+            [] => f32::INFINITY,
+        };
+        // Those on this side of the mesh come before those on the far side,
+        // and an edge seen end on, which is under its own corner, last.
+        let end_on =
+            |points: &[egui::Pos2]| points.len() == 2 && points[0].distance(points[1]) < 1.0;
+        let (nearest, there) = shown
+            .iter()
+            .filter_map(|part| Some((part, at(part)?)))
+            .filter(|(_, points)| near(points) <= REACH)
+            .min_by(|(a, p), (b, q)| {
+                (!a.facing, end_on(p))
+                    .cmp(&(!b.facing, end_on(q)))
+                    .then(near(p).total_cmp(&near(q)))
+            })?;
+        if !flat || self.tool.select_mode == SelectMode::Face {
+            return Some((vec![nearest.part], nearest.middle()));
+        }
+        let same = |points: &[egui::Pos2]| {
+            let on = |a: &egui::Pos2| points.iter().any(|b| a.distance(*b) < 0.5);
+            points.len() == there.len() && there.iter().all(on)
+        };
+        let all = shown
+            .iter()
+            .filter(|part| at(part).is_some_and(|points| same(&points)));
+        Some((all.map(|part| part.part).collect(), nearest.middle()))
+    }
+
+    /// The parts there are to pick, those that are, and a drag's result.
+    pub(super) fn draw_parts(&self, painter: &egui::Painter, index: usize, rect: egui::Rect) {
+        if !self.picks_parts() {
             return;
         }
+        let flat = self.viewports[index].kind.is_2d();
         let hovered = painter
             .ctx()
             .pointer_hover_pos()
-            .filter(|p| rect.contains(*p))
-            .and_then(|p| self.handle_at(index, rect, p));
+            .filter(|p| rect.contains(*p) && self.part_drag.is_none() && self.marquee.is_none())
+            .and_then(|p| self.parts_at(index, rect, p))
+            .map_or_else(Vec::new, |(parts, _)| parts);
 
-        // The picked edges, drawn along their length.
-        for element in &self.elements {
-            if let Element::Edge { a, b, .. } = element
-                && let (Some(a), Some(b)) =
-                    (self.project(index, rect, *a), self.project(index, rect, *b))
-            {
-                painter.line_segment([a, b], egui::Stroke::new(2.5_f32, colors::ACCENT));
-            }
-        }
-
-        for (handle, at, picked) in &handles {
-            let Some(pos) = self.project(index, rect, *at) else {
+        for shown in self.shown_parts(index) {
+            let picked = self.document.selection.has_part(shown.part);
+            let hot = hovered.contains(&shown.part);
+            // What is round the back of a mesh is in the way, unless it is
+            // picked.
+            if !flat && !shown.facing && !picked {
                 continue;
+            }
+            let color = match (picked, hot) {
+                (true, _) => colors::ACCENT,
+                (false, true) => colors::TEXT,
+                (false, false) => colors::BG_FIELD,
             };
-            let hot = hovered.as_ref().is_some_and(|(h, _)| h == handle);
-            let fill = if *picked {
-                colors::ACCENT
-            } else if hot {
-                colors::TEXT
-            } else {
-                colors::BG_FIELD
-            };
-            let stroke = egui::Stroke::new(
-                1.0_f32,
-                if *picked {
-                    colors::ON_ACCENT
-                } else {
-                    colors::TEXT
-                },
-            );
-            let r = if hot { 4.5 } else { 3.5 };
-            match handle {
-                Handle::Element(Element::Vertex { .. }) => {
-                    let square = egui::Rect::from_center_size(pos, egui::vec2(r * 2.0, r * 2.0));
-                    painter.rect_filled(square, 0.0, fill);
-                    painter.rect_stroke(square, 0.0, stroke, egui::StrokeKind::Middle);
+            let line = egui::Stroke::new(2.5_f32, color);
+            match shown.part {
+                Part::Vertex(..) => {
+                    let Some(pos) = self.project(index, rect, shown.points[0]) else {
+                        continue;
+                    };
+                    let size = egui::Vec2::splat(if hot { 8.0 } else { 6.0 });
+                    let square = egui::Rect::from_center_size(pos, size);
+                    let edge = if picked {
+                        colors::ON_ACCENT
+                    } else {
+                        colors::TEXT
+                    };
+                    painter.rect_filled(square, 0.0, color);
+                    painter.rect_stroke(
+                        square,
+                        0.0,
+                        egui::Stroke::new(1.0_f32, edge),
+                        egui::StrokeKind::Middle,
+                    );
                 }
-                Handle::Element(Element::Edge { .. }) => {
-                    let points = vec![
-                        pos + egui::vec2(0.0, -r - 1.0),
-                        pos + egui::vec2(r + 1.0, 0.0),
-                        pos + egui::vec2(0.0, r + 1.0),
-                        pos + egui::vec2(-r - 1.0, 0.0),
-                    ];
-                    painter.add(egui::Shape::convex_polygon(points, fill, stroke));
+                Part::Edge(..) | Part::Face(..) if picked || hot => {
+                    self.outline(painter, index, rect, &shown.points, line);
                 }
-                Handle::Face { .. } => {
-                    painter.circle(pos, r, fill, stroke);
+                Part::Edge(..) => {}
+                Part::Face(..) => {
+                    if flat && let Some(pos) = self.project(index, rect, shown.middle()) {
+                        let edge = egui::Stroke::new(1.0_f32, colors::TEXT);
+                        painter.circle(pos, 3.0, color, edge);
+                    }
                 }
             }
         }
 
-        // The drag's result, outlined where it will land.
-        if let Some(drag) = self.element_drag {
-            let color = match self.element_edit(drag.delta) {
-                Ok(_) => colors::ACCENT,
-                Err(_) => colors::ERR,
-            };
-            let solids = self.element_edit(drag.delta).unwrap_or_default();
-            for solid in &solids {
-                for (_, winding) in solid.face_windings() {
-                    let points: Vec<egui::Pos2> = winding
-                        .points
-                        .iter()
-                        .filter_map(|p| self.project(index, rect, *p))
-                        .collect();
-                    if points.len() == winding.points.len() {
-                        for i in 0..points.len() {
-                            painter.line_segment(
-                                [points[i], points[(i + 1) % points.len()]],
-                                egui::Stroke::new(1.5_f32, color),
-                            );
+        if let Some(marquee) = self.marquee.filter(|m| m.pane == index) {
+            let around = egui::Rect::from_two_pos(marquee.from, marquee.to);
+            painter.rect_filled(around, 0.0, colors::ACCENT.gamma_multiply(0.12));
+            painter.rect_stroke(
+                around,
+                0.0,
+                egui::Stroke::new(1.0_f32, colors::ACCENT),
+                egui::StrokeKind::Middle,
+            );
+        }
+
+        // What the drag would make, drawn where it would be.
+        let Some(edit) = self.pending_edit() else {
+            return;
+        };
+        match edit {
+            Ok(meshes) => {
+                let stroke = egui::Stroke::new(1.5_f32, draw::colors::TOOL_PREVIEW);
+                for (mesh, _) in &meshes {
+                    for edge in mesh.edges() {
+                        if let Some((a, b)) = mesh.edge_points(edge) {
+                            self.outline(painter, index, rect, &[a, b], stroke);
                         }
                     }
                 }
             }
-            if let Err(why) = self.element_edit(drag.delta) {
+            Err(why) => {
                 painter.text(
                     rect.left_bottom() + egui::vec2(8.0, -8.0),
                     egui::Align2::LEFT_BOTTOM,
@@ -269,366 +312,329 @@ impl ChiselApp {
         }
     }
 
-    /// The handle under a screen point, if one is within reach.
-    pub(super) fn handle_at(
+    /// Draw a line, or around a polygon, in any pane.
+    fn outline(
         &self,
+        painter: &egui::Painter,
         index: usize,
         rect: egui::Rect,
-        pointer: egui::Pos2,
-    ) -> Option<(Handle, Vec3)> {
-        self.handles()
-            .into_iter()
-            .filter_map(|(handle, at, _)| {
-                let pos = self.project(index, rect, at)?;
-                let d = pos.distance(pointer);
-                (d <= REACH).then_some((handle, at, d))
-            })
-            .min_by(|a, b| a.2.total_cmp(&b.2))
-            .map(|(handle, at, _)| (handle, at))
+        points: &[Vec3],
+        stroke: egui::Stroke,
+    ) {
+        let viewport = &self.viewports[index];
+        let polygon = [points.to_vec()];
+        match viewport.kind.is_2d() {
+            true => draw::stroke_polygons(painter, rect, viewport, &polygon, stroke),
+            false => draw::stroke_polygons_3d(painter, viewport, rect, &polygon, stroke),
+        }
     }
 
-    /// Pick a handle, or add it to what is picked.
-    fn pick_handle(&mut self, handle: Handle, add: bool) {
-        match handle {
-            Handle::Element(element) => {
-                if !add {
-                    self.elements.clear();
-                }
-                if let Some(at) = self.elements.iter().position(|e| same(e, &element)) {
-                    if add {
-                        self.elements.remove(at);
-                    }
-                } else {
-                    self.elements.push(element);
-                }
+    /// What the drag in progress, of the parts or of the gizmo on them, would
+    /// make of the meshes.
+    fn pending_edit(&self) -> Option<Result<Vec<(Mesh, Picked)>, EditError>> {
+        use crate::gizmo::GizmoUpdate;
+        let document = &self.document;
+        if let Some(drag) = self.part_drag.filter(|d| d.delta != Vec3::ZERO) {
+            return Some(document.try_parts(|m, p| drag_parts(m, p, drag.delta, drag.extrude)));
+        }
+        if !document.selection.has_parts() {
+            return None;
+        }
+        Some(match self.gizmo_preview? {
+            GizmoUpdate::Move(delta) => {
+                let delta = document.grid.snap_point(delta);
+                document.try_parts(|m, p| drag_parts(m, p, delta, false))
             }
-            Handle::Face { solid, side } => {
-                if !add {
-                    self.document.selection.faces.clear();
-                }
-                if !self.document.selection.faces.insert((solid, side)) && add {
-                    self.document.selection.faces.remove(&(solid, side));
-                }
-            }
-        }
+            GizmoUpdate::Rotate(pivot, turn) => document
+                .try_parts(|m, p| crate::document::place(m, p, |v| pivot + turn * (v - pivot))),
+        })
     }
 
-    /// What the picked elements would make of their brushes, moved by
-    /// `delta`: every brush with something picked, edited, or why not.
-    pub(super) fn element_edit(&self, delta: Vec3) -> Result<Vec<Solid>, brush_edit::EditError> {
-        let mut out = Vec::new();
-        for id in self.document.selected_solid_ids() {
-            let Some(solid) = self.document.find_solid(id) else {
-                continue;
-            };
-            let edited = match self.select_mode {
-                SelectMode::Face => {
-                    let faces: Vec<u32> = self
-                        .document
-                        .selection
-                        .faces
-                        .iter()
-                        .filter(|(s, _)| *s == id)
-                        .map(|(_, side)| *side)
-                        .collect();
-                    if faces.is_empty() {
-                        continue;
-                    }
-                    let topology = brush_edit::topology(solid);
-                    let corners: Vec<usize> = topology
-                        .faces
-                        .iter()
-                        .filter(|(side, _)| faces.contains(side))
-                        .flat_map(|(_, c)| c.iter().copied())
-                        .collect();
-                    brush_edit::move_vertices(solid, &corners, delta)?
-                }
-                _ => {
-                    let points: Vec<Vec3> = self
-                        .elements
-                        .iter()
-                        .flat_map(|e| match *e {
-                            Element::Vertex { solid, at } if solid == id => vec![at],
-                            Element::Edge { solid, a, b } if solid == id => vec![a, b],
-                            _ => Vec::new(),
-                        })
-                        .collect();
-                    if points.is_empty() {
-                        continue;
-                    }
-                    brush_edit::move_points(solid, &points, delta)?
-                }
-            };
-            out.push(edited);
-        }
-        if out.is_empty() {
-            return Err(brush_edit::EditError::Nothing);
-        }
-        Ok(out)
+    /// Say how an edit went.
+    pub(super) fn report_edit(&mut self, done: &str, result: Result<(), EditError>) -> bool {
+        self.status = match &result {
+            Ok(()) => done.to_string(),
+            Err(why) => why.to_string(),
+        };
+        result.is_ok()
     }
 
-    /// Apply a move of the picked elements as one undo step, and keep them
-    /// picked where they went. Returns whether it was applied.
-    pub fn move_elements(&mut self, delta: Vec3) -> bool {
+    /// Move what is picked, as one undo step. Returns whether it moved.
+    pub fn move_parts(&mut self, delta: Vec3) -> bool {
         if delta == Vec3::ZERO {
             return false;
         }
-        match self.element_edit(delta) {
-            Ok(solids) => {
-                let label = format!("move {}", self.select_mode.label());
-                self.document.replace_solids(label, solids);
-                for element in &mut self.elements {
-                    match element {
-                        Element::Vertex { at, .. } => *at += delta,
-                        Element::Edge { a, b, .. } => {
-                            *a += delta;
-                            *b += delta;
-                        }
-                    }
-                }
-                self.status = format!("moved the {}", self.select_mode.label());
-                true
-            }
-            Err(why) => {
-                self.status = why.to_string();
-                false
-            }
-        }
+        let done = format!("moved the {}", self.tool.select_mode.label());
+        let result = self.document.move_parts(delta);
+        self.report_edit(&done, result)
     }
 
-    /// Merge the selected brushes, or say why not.
-    pub fn merge_brushes(&mut self) {
-        self.status = match self.document.merge_selected_solids() {
-            Ok(_) => "merged into one brush".into(),
-            Err(why) => why.to_string(),
-        };
+    /// Push the picked faces out by a distance, or grow faces off the picked
+    /// edges.
+    pub fn extrude(&mut self, distance: f32) -> bool {
+        let result = self.document.edit_parts("extrude", |mesh, picked| {
+            mesh.extrude(&picked.faces, Push::Out(distance))
+        });
+        self.report_edit("extruded", result)
     }
 
-    /// Grow a new brush off each picked face, `distance` out.
-    pub fn extrude_faces(&mut self, distance: f32) -> usize {
-        let mut grown = Vec::new();
-        for &(solid, side) in &self.document.selection.faces {
-            if let Some(brush) = self.document.find_solid(solid)
-                && let Ok(new) = brush_edit::extrude_face(brush, side, distance)
-            {
-                grown.push(new);
-            }
-        }
-        let n = grown.len();
-        if n > 0 {
-            self.document.create_shape(grown, "extrude");
-            self.status = format!("extruded {n} face{}", if n == 1 { "" } else { "s" });
-        } else {
-            self.status = "pick a face to extrude first".into();
-        }
-        n
+    /// Make one mesh of the selected ones.
+    pub fn join_meshes(&mut self) {
+        let result = self.document.join_selection().map(|_| ());
+        self.report_edit("joined into one mesh", result);
     }
 
-    /// A click or drag in a pane, while the select tool is in an element
-    /// mode. Returns whether it was taken: a click that hits no handle falls
-    /// through to the ordinary select tool, so a brush can still be picked.
-    pub(super) fn element_input(
+    /// A press, click or drag in a pane while parts are being picked.
+    /// Returns whether it was taken, which it is unless there is nothing to
+    /// do with it here.
+    pub(super) fn part_input(
         &mut self,
         index: usize,
         rect: egui::Rect,
         response: &egui::Response,
         ui: &egui::Ui,
     ) -> bool {
-        if self.tool.kind != ToolKind::Select || self.select_mode == SelectMode::Object {
-            self.element_drag = None;
+        if !self.picks_parts() {
+            self.part_drag = None;
+            self.marquee = None;
             return false;
         }
         let add = ui.input(|i| i.modifiers.shift);
-        let kind = self.viewports[index].kind;
+        let pointer = response.interact_pointer_pos();
 
-        // A drag under way, in this pane.
-        if let Some(mut drag) = self.element_drag.filter(|d| d.pane == index) {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let (h, v, depth) = kind.axes();
-                let viewport = &self.viewports[index];
-                let world = viewport.screen_to_world(
-                    pos.x - rect.min.x,
-                    pos.y - rect.min.y,
-                    drag.grabbed[depth],
-                );
-                let target = self.document.grid.snap_point(world);
-                let mut delta = Vec3::ZERO;
-                delta[h] = target[h] - drag.grabbed[h];
-                delta[v] = target[v] - drag.grabbed[v];
+        if let Some(mut drag) = self.part_drag.filter(|d| d.pane == index) {
+            if let Some(pos) = pointer
+                && let Some(delta) = self.drag_delta(&drag, rect, pos)
+            {
                 drag.delta = delta;
-                self.element_drag = Some(drag);
+                self.part_drag = Some(drag);
             }
-            if response.drag_stopped_by(egui::PointerButton::Primary) || !response.dragged() {
-                self.element_drag = None;
-                self.move_elements(drag.delta);
+            if !response.dragged() {
+                self.part_drag = None;
+                self.finish_drag(drag);
+            }
+            return true;
+        }
+        if let Some(mut marquee) = self.marquee.filter(|m| m.pane == index) {
+            if let Some(pos) = pointer {
+                marquee.to = pos;
+                self.marquee = Some(marquee);
+            }
+            if !response.dragged() {
+                self.marquee = None;
+                self.pick_inside(marquee, rect, add);
             }
             return true;
         }
 
-        let Some(pointer) = response.interact_pointer_pos() else {
-            return false;
-        };
-        let pressed = response.drag_started_by(egui::PointerButton::Primary) || response.clicked();
-        if !pressed {
-            return false;
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            // Where the button went down, which is not quite where the
+            // pointer is by the time it counts as a drag.
+            let pressed = ui.input(|i| i.pointer.press_origin());
+            let Some(from) = pressed.or(pointer) else {
+                return true;
+            };
+            let Some((parts, grabbed)) = self.parts_at(index, rect, from) else {
+                self.marquee = Some(Marquee {
+                    pane: index,
+                    from,
+                    to: from,
+                });
+                return true;
+            };
+            // Dragging something that is picked takes everything picked with
+            // it; dragging something else picks that.
+            if !parts.iter().any(|p| self.document.selection.has_part(*p)) {
+                self.pick_parts(&parts, false);
+            }
+            let mut drag = PartDrag {
+                pane: index,
+                grabbed,
+                held: Vec3::ZERO,
+                path: self.path_of(index, parts[0]),
+                extrude: add && self.tool.select_mode != SelectMode::Vertex,
+                delta: Vec3::ZERO,
+            };
+            if let Some(at) = self.drag_point(&drag, rect, from) {
+                drag.held = at - grabbed;
+            }
+            self.part_drag = Some(drag);
+            return true;
         }
-        let Some((handle, at)) = self.handle_at(index, rect, pointer) else {
-            // An element mode with nothing hit: let go of what is picked,
-            // and let the click select a brush as usual.
-            if response.clicked() && !add {
-                self.elements.clear();
-                if self.select_mode == SelectMode::Face {
-                    self.document.selection.faces.clear();
+        if response.clicked()
+            && let Some(pos) = pointer
+        {
+            match self.parts_at(index, rect, pos) {
+                Some((parts, _)) => self.pick_parts(&parts, add),
+                None => {
+                    // Nothing here to take hold of: let go of what is picked,
+                    // and pick a mesh to work on instead.
+                    if !add {
+                        self.document.selection.clear_parts();
+                    }
+                    let (x, y) = (pos.x - rect.min.x, pos.y - rect.min.y);
+                    self.select_at(index, x, y, add);
                 }
             }
-            return false;
-        };
+            return true;
+        }
+        false
+    }
 
-        let already = match handle {
-            Handle::Element(e) => self.elements.iter().any(|x| same(x, &e)),
-            Handle::Face { solid, side } => self.document.selection.faces.contains(&(solid, side)),
+    /// Pick parts, or with `add` put them with what is picked already -- or
+    /// take them out, if they all are.
+    fn pick_parts(&mut self, parts: &[Part], add: bool) {
+        // Taking hold of a face of something else selects that.
+        for part in parts {
+            if let Part::Face(mesh, _) = *part
+                && !self.document.selected_mesh_ids().contains(&mesh)
+            {
+                if !add {
+                    self.document.selection.clear();
+                }
+                self.document.select_mesh(mesh);
+            }
+        }
+        let selection = &mut self.document.selection;
+        if !add {
+            selection.clear_parts();
+        }
+        if add && parts.iter().all(|p| selection.has_part(*p)) {
+            parts.iter().for_each(|p| selection.remove_part(*p));
+        } else {
+            parts.iter().for_each(|p| selection.add_part(*p));
+        }
+    }
+
+    /// Pick every part whose middle is in a box. Of what is in a 3D view,
+    /// only what can be seen.
+    fn pick_inside(&mut self, marquee: Marquee, rect: egui::Rect, add: bool) {
+        let around = egui::Rect::from_two_pos(marquee.from, marquee.to);
+        let flat = self.viewports[marquee.pane].kind.is_2d();
+        let inside: Vec<Part> = self
+            .shown_parts(marquee.pane)
+            .into_iter()
+            .filter(|part| flat || part.facing)
+            .filter(|part| {
+                let mut at = part.points.iter();
+                at.all(|p| {
+                    let at = self.project(marquee.pane, rect, *p);
+                    at.is_some_and(|p| around.contains(p))
+                })
+            })
+            .map(|part| part.part)
+            .collect();
+        if !add {
+            self.document.selection.clear_parts();
+        }
+        for part in &inside {
+            self.document.selection.add_part(*part);
+        }
+        self.status = format!("{} picked", inside.len());
+    }
+
+    /// How a part moves when it is dragged in a pane.
+    fn path_of(&self, index: usize, part: Part) -> Path {
+        let viewport = &self.viewports[index];
+        if viewport.kind.is_2d() {
+            return Path::Flat;
+        }
+        if let Part::Face(mesh, face) = part
+            && let Some(mesh) = self.document.find_mesh(mesh)
+            && let Some(at) = mesh.face_index(face)
+        {
+            return Path::Along(mesh.face_normal(at));
+        }
+        let look = viewport.angles.forward();
+        let most = [Vec3::X, Vec3::Y, Vec3::Z]
+            .into_iter()
+            .max_by(|a, b| a.dot(look).abs().total_cmp(&b.dot(look).abs()));
+        Path::Across(most.unwrap_or(Vec3::Z))
+    }
+
+    /// Where on a drag's path the pointer is.
+    fn drag_point(&self, drag: &PartDrag, rect: egui::Rect, pos: egui::Pos2) -> Option<Vec3> {
+        let viewport = &self.viewports[drag.pane];
+        let (x, y) = (pos.x - rect.min.x, pos.y - rect.min.y);
+        let (origin, direction) = viewport.pick_ray(x, y);
+        match drag.path {
+            Path::Flat => {
+                let depth = drag.grabbed[viewport.kind.axes().2];
+                Some(viewport.screen_to_world(x, y, depth))
+            }
+            Path::Along(way) => {
+                let along = crate::gizmo::axis_parameter(origin, direction, drag.grabbed, way)?;
+                Some(drag.grabbed + way * along)
+            }
+            Path::Across(normal) => {
+                crate::gizmo::plane_hit(origin, direction, drag.grabbed, normal)
+            }
+        }
+    }
+
+    /// How far a drag has gone when the pointer is somewhere, on the grid:
+    /// the part that was grabbed lands on it, and the rest keep their places
+    /// around it.
+    fn drag_delta(&self, drag: &PartDrag, rect: egui::Rect, pos: egui::Pos2) -> Option<Vec3> {
+        let to = self.drag_point(drag, rect, pos)? - drag.held;
+        let grid = &self.document.grid;
+        let moved = |axes: &[usize]| {
+            let on_grid = grid.snap_point(to);
+            let mut delta = Vec3::ZERO;
+            for &axis in axes {
+                delta[axis] = on_grid[axis] - drag.grabbed[axis];
+            }
+            delta
         };
-        // Dragging something already picked keeps the rest of what is
-        // picked; clicking picks this one alone, or adds it with shift.
-        if !(already && response.drag_started()) {
-            self.pick_handle(handle, add);
+        Some(match drag.path {
+            Path::Flat => {
+                let (h, v, _) = self.viewports[drag.pane].kind.axes();
+                moved(&[h, v])
+            }
+            Path::Across(normal) => {
+                let axes = [0, 1, 2].map(|i| (i, normal[i].abs() < 0.5));
+                let axes: Vec<usize> = axes.iter().filter(|(_, on)| *on).map(|a| a.0).collect();
+                moved(&axes)
+            }
+            Path::Along(way) => match (0..3).find(|&i| way[i].abs() > 0.999) {
+                Some(axis) => moved(&[axis]),
+                // At a slant there is no grid to land on, so it goes in steps.
+                None => {
+                    let far = (to - drag.grabbed).dot(way);
+                    way * grid.snap_point(Vec3::new(far, 0.0, 0.0)).x
+                }
+            },
+        })
+    }
+
+    fn finish_drag(&mut self, drag: PartDrag) {
+        if drag.delta == Vec3::ZERO {
+            return;
         }
-        if response.drag_started_by(egui::PointerButton::Primary) && kind.is_2d() {
-            self.element_drag = Some(ElementDrag {
-                pane: index,
-                grabbed: at,
-                delta: Vec3::ZERO,
-            });
-        } else if response.drag_started() && !kind.is_2d() {
-            self.status = "drag a handle in a flat view to move it".into();
+        if !drag.extrude {
+            self.move_parts(drag.delta);
+            return;
         }
-        true
+        let result = self
+            .document
+            .edit_parts("extrude", |m, p| drag_parts(m, p, drag.delta, true));
+        self.report_edit("extruded", result);
     }
 }
 
-/// The same element, give or take float noise.
-fn same(a: &Element, b: &Element) -> bool {
-    const CLOSE: f32 = 0.05;
-    match (a, b) {
-        (Element::Vertex { solid: s, at: p }, Element::Vertex { solid: t, at: q }) => {
-            s == t && p.distance(*q) < CLOSE
-        }
-        (
-            Element::Edge {
-                solid: s,
-                a: a1,
-                b: b1,
-            },
-            Element::Edge {
-                solid: t,
-                a: a2,
-                b: b2,
-            },
-        ) => {
-            s == t
-                && ((a1.distance(*a2) < CLOSE && b1.distance(*b2) < CLOSE)
-                    || (a1.distance(*b2) < CLOSE && b1.distance(*a2) < CLOSE))
-        }
-        _ => false,
+/// Move the picked parts of a mesh, or grow new faces behind them.
+fn drag_parts(
+    mesh: &mut Mesh,
+    picked: &Picked,
+    delta: Vec3,
+    extrude: bool,
+) -> Result<Picked, EditError> {
+    match extrude {
+        true if !picked.faces.is_empty() => mesh.extrude(&picked.faces, Push::By(delta)),
+        true if !picked.edges.is_empty() => mesh.extrude_edges(&picked.edges, delta),
+        _ => crate::document::place(mesh, picked, |p| p + delta),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn app_with_cube() -> (ChiselApp, u32) {
-        let mut app = ChiselApp::new(std::path::PathBuf::from("/nonexistent"));
-        app.document = Document::new();
-        let id = app.document.create_block(Vec3::ZERO, Vec3::splat(64.0));
-        app.tool.set_kind(ToolKind::Select);
-        (app, id)
-    }
-
-    #[test]
-    fn object_mode_has_no_handles_and_vertex_mode_has_one_per_corner() {
-        let (mut app, _) = app_with_cube();
-        assert!(app.handles().is_empty());
-        app.select_mode = SelectMode::Vertex;
-        assert_eq!(app.handles().len(), 8);
-        app.select_mode = SelectMode::Edge;
-        assert_eq!(app.handles().len(), 12);
-        app.select_mode = SelectMode::Face;
-        assert_eq!(app.handles().len(), 6);
-    }
-
-    #[test]
-    fn a_picked_corner_moves_as_one_undo_step_and_stays_picked() {
-        let (mut app, id) = app_with_cube();
-        app.select_mode = SelectMode::Vertex;
-        app.elements.push(Element::Vertex {
-            solid: id,
-            at: Vec3::splat(64.0),
-        });
-        let depth = app.document.undo_depth();
-        assert!(app.move_elements(Vec3::new(0.0, 0.0, 32.0)));
-        assert_eq!(app.document.undo_depth(), depth + 1);
-        assert_eq!(app.document.find_solid(id).unwrap().bounds().max.z, 96.0);
-        assert!(
-            matches!(app.elements[0], Element::Vertex { at, .. } if at == Vec3::new(64.0, 64.0, 96.0))
-        );
-        // And moving it again moves the same corner.
-        assert!(app.move_elements(Vec3::new(0.0, 0.0, 32.0)));
-        assert_eq!(app.document.find_solid(id).unwrap().bounds().max.z, 128.0);
-    }
-
-    #[test]
-    fn a_dent_is_refused_and_leaves_the_map_alone() {
-        let (mut app, id) = app_with_cube();
-        app.select_mode = SelectMode::Vertex;
-        app.elements.push(Element::Vertex {
-            solid: id,
-            at: Vec3::splat(64.0),
-        });
-        let before = app.document.find_solid(id).unwrap().clone();
-        let depth = app.document.undo_depth();
-        assert!(!app.move_elements(Vec3::splat(-40.0)));
-        assert_eq!(app.document.undo_depth(), depth);
-        assert_eq!(app.document.find_solid(id).unwrap(), &before);
-        assert!(app.status.contains("convex"), "{}", app.status);
-    }
-
-    #[test]
-    fn a_picked_face_is_pushed_and_extruded() {
-        let (mut app, id) = app_with_cube();
-        app.select_mode = SelectMode::Face;
-        let top = app
-            .document
-            .find_solid(id)
-            .unwrap()
-            .sides
-            .iter()
-            .find(|s| s.plane().unwrap().normal.z > 0.9)
-            .unwrap()
-            .id;
-        app.document.selection.faces.insert((id, top));
-        assert!(app.move_elements(Vec3::new(0.0, 0.0, 16.0)));
-        assert_eq!(app.document.find_solid(id).unwrap().bounds().max.z, 80.0);
-        let before = app.document.map.world.solids.len();
-        assert_eq!(app.extrude_faces(32.0), 1);
-        assert_eq!(app.document.map.world.solids.len(), before + 1);
-    }
-
-    #[test]
-    fn a_3d_point_projects_into_its_pane() {
-        let (mut app, _) = app_with_cube();
-        let index = app.viewports.iter().position(|v| !v.kind.is_2d()).unwrap();
-        app.viewports[index].eye = Vec3::new(-200.0, 32.0, 32.0);
-        app.viewports[index].angles = kerosene_math::Angles::ZERO;
-        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 300.0));
-        let centre = app
-            .project(index, rect, Vec3::new(0.0, 32.0, 32.0))
-            .unwrap();
-        assert!((centre - rect.center()).length() < 0.5, "{centre:?}");
-        assert!(
-            app.project(index, rect, Vec3::new(-400.0, 32.0, 32.0))
-                .is_none(),
-            "behind"
-        );
-    }
-}
+mod tests;

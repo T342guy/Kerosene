@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! What is shown, what selects together, and what the cordon keeps.
 //!
-//! Past a couple of hundred brushes a map is unreadable in the 2D panes: the
+//! Past a couple of hundred meshes a map is unreadable in the 2D panes: the
 //! roof is drawn over the rooms, the rooms over the corridors. Every editor
 //! in this lineage answers that the same way -- VisGroups to hide sets of
 //! things by name, a quick-hide for whatever is in the way right now, and a
@@ -11,11 +11,11 @@
 //!
 //! VisGroup state and quick-hide live in the map, so they are undoable and
 //! they survive a save; the *auto* visgroups (all entities, all tool
-//! brushes, one per class) are computed from what the map holds and only
+//! meshes, one per class) are computed from what the map holds and only
 //! their hidden-or-not is remembered, here, for the session.
 
-use super::Document;
-use kerosene_map::{Entity, ObjectId, Solid};
+use super::{Document, Selection};
+use kerosene_map::{EditorData, Entity, Mesh, ObjectId};
 use kerosene_math::Aabb;
 use std::collections::HashSet;
 
@@ -23,21 +23,21 @@ use std::collections::HashSet;
 /// alongside the user's own so that "hide every light" is a checkbox.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AutoGroup {
-    /// Every point entity.
+    /// Every entity that is only a place.
     Entities,
-    /// Brushes that belong to no entity.
-    WorldBrushes,
-    /// Every entity built from brushes.
-    BrushEntities,
-    /// A brush with any face on a `tools/` material.
-    ToolBrushes,
-    /// A brush the compiler treats as detail: `detail` or `"detail" "1"`.
+    /// Meshes that belong to no entity.
+    World,
+    /// Every entity with a shape.
+    Shaped,
+    /// A mesh with any face on a `tools/` material.
+    Tools,
+    /// A mesh the compiler treats as detail: `detail` or `"detail" "1"`.
     Detail,
     /// Triggers, by class.
     Triggers,
-    /// Player and NPC clip brushes.
+    /// What only stops players or NPCs.
     Clip,
-    /// Every point entity of one class.
+    /// Every entity of one class that is only a place.
     Class(String),
 }
 
@@ -46,9 +46,9 @@ impl AutoGroup {
     pub fn fixed() -> [AutoGroup; 7] {
         [
             AutoGroup::Entities,
-            AutoGroup::WorldBrushes,
-            AutoGroup::BrushEntities,
-            AutoGroup::ToolBrushes,
+            AutoGroup::World,
+            AutoGroup::Shaped,
+            AutoGroup::Tools,
             AutoGroup::Detail,
             AutoGroup::Triggers,
             AutoGroup::Clip,
@@ -58,9 +58,9 @@ impl AutoGroup {
     pub fn label(&self) -> String {
         match self {
             AutoGroup::Entities => "entities".into(),
-            AutoGroup::WorldBrushes => "world brushes".into(),
-            AutoGroup::BrushEntities => "brush entities".into(),
-            AutoGroup::ToolBrushes => "tool brushes".into(),
+            AutoGroup::World => "world meshes".into(),
+            AutoGroup::Shaped => "entities with meshes".into(),
+            AutoGroup::Tools => "tool meshes".into(),
             AutoGroup::Detail => "detail".into(),
             AutoGroup::Triggers => "triggers".into(),
             AutoGroup::Clip => "clip".into(),
@@ -68,19 +68,19 @@ impl AutoGroup {
         }
     }
 
-    fn holds_solid(&self, owner: &Entity, solid: &Solid) -> bool {
+    fn holds_mesh(&self, owner: &Entity, mesh: &Mesh) -> bool {
         let world = owner.classname() == "worldspawn";
         match self {
             AutoGroup::Entities | AutoGroup::Class(_) => false,
-            AutoGroup::WorldBrushes => world,
-            AutoGroup::BrushEntities => !world,
-            AutoGroup::ToolBrushes => solid.sides.iter().any(|s| s.is_tool_material()),
+            AutoGroup::World => world,
+            AutoGroup::Shaped => !world,
+            AutoGroup::Tools => mesh.faces.iter().any(|f| f.is_tool_material()),
             AutoGroup::Detail => {
-                owner.classname() == "detail" || solid.get("detail").is_some_and(is_on)
+                owner.classname() == "detail" || mesh.get("detail").is_some_and(is_on)
             }
             AutoGroup::Triggers => owner.classname().starts_with("trigger_"),
-            AutoGroup::Clip => solid.sides.iter().any(|s| {
-                let m = s.material.to_ascii_lowercase();
+            AutoGroup::Clip => mesh.faces.iter().any(|f| {
+                let m = f.material.to_ascii_lowercase();
                 m.ends_with("playerclip") || m.ends_with("npcclip") || m.ends_with("clip")
             }),
         }
@@ -88,9 +88,9 @@ impl AutoGroup {
 
     fn holds_entity(&self, entity: &Entity) -> bool {
         match self {
-            AutoGroup::Entities => entity.solids.is_empty(),
-            AutoGroup::Class(c) => entity.solids.is_empty() && entity.classname() == c,
-            AutoGroup::BrushEntities => !entity.solids.is_empty(),
+            AutoGroup::Entities => !entity.has_meshes(),
+            AutoGroup::Class(c) => !entity.has_meshes() && entity.classname() == c,
+            AutoGroup::Shaped => entity.has_meshes(),
             AutoGroup::Triggers => entity.classname().starts_with("trigger_"),
             AutoGroup::Detail => entity.classname() == "detail",
             _ => false,
@@ -108,98 +108,43 @@ impl Document {
     /// Whether an object is shown, pickable and selectable.
     pub fn is_visible(&self, id: ObjectId) -> bool {
         match id {
-            ObjectId::Solid(solid_id) => {
-                let Some((owner, solid)) = self.map.all_solids().find(|(_, s)| s.id == solid_id)
-                else {
-                    return false;
-                };
-                // A brush belonging to a hidden entity is hidden with it.
-                if owner.classname() != "worldspawn" && !self.entity_visible(owner) {
-                    return false;
-                }
-                self.solid_visible(owner, solid)
-            }
-            ObjectId::Entity(entity_id) => self
+            ObjectId::Mesh(id) => self
+                .map
+                .all_meshes()
+                .find(|(_, m)| m.id == id)
+                .is_some_and(|(owner, m)| self.mesh_visible(owner, m)),
+            ObjectId::Entity(id) => self
                 .map
                 .entities
                 .iter()
-                .find(|e| e.id == entity_id)
+                .find(|e| e.id == id)
                 .is_some_and(|e| self.entity_visible(e)),
-            ObjectId::Mesh(mesh_id) => self
-                .map
-                .world
-                .meshes
-                .iter()
-                .find(|m| m.id == mesh_id)
-                .is_some_and(|m| self.mesh_visible(m)),
         }
     }
 
-    /// The same rules as a world brush: its own hide flag, its visgroups,
-    /// and the cordon. The automatic groups are about brush classes and
-    /// tool materials, and a mesh is neither.
-    fn mesh_visible(&self, mesh: &kerosene_map::Mesh) -> bool {
-        mesh.editor.visible
-            && mesh
-                .editor
-                .visgroups
-                .iter()
-                .all(|&g| self.map.is_visgroup_visible(g))
+    /// Whether neither a quick-hide nor a visgroup hides something.
+    fn is_shown(&self, data: &EditorData) -> bool {
+        let mut groups = data.visgroups.iter();
+        data.visible && groups.all(|&g| self.map.is_visgroup_visible(g))
+    }
+
+    /// Whether a mesh is shown, which one that belongs to a hidden entity is
+    /// not.
+    fn mesh_visible(&self, owner: &Entity, mesh: &Mesh) -> bool {
+        (owner.id == self.map.world.id || self.entity_visible(owner))
+            && self.is_shown(&mesh.editor)
+            && !self.auto_hidden.iter().any(|g| g.holds_mesh(owner, mesh))
             && self.inside_cordon(mesh.bounds())
     }
 
-    /// Every visible world mesh.
-    pub fn visible_meshes(&self) -> impl Iterator<Item = &kerosene_map::Mesh> {
-        self.map
-            .world
-            .meshes
-            .iter()
-            .filter(|m| self.mesh_visible(m))
-    }
-
-    fn solid_visible(&self, owner: &Entity, solid: &Solid) -> bool {
-        if !solid.editor.visible {
-            return false;
-        }
-        if !solid
-            .editor
-            .visgroups
-            .iter()
-            .all(|&g| self.map.is_visgroup_visible(g))
-        {
-            return false;
-        }
-        if self.auto_hidden.iter().any(|g| g.holds_solid(owner, solid)) {
-            return false;
-        }
-        self.inside_cordon(solid.bounds())
-    }
-
     pub fn entity_visible(&self, entity: &Entity) -> bool {
-        if !entity.editor.visible {
-            return false;
-        }
-        if !entity
-            .editor
-            .visgroups
-            .iter()
-            .all(|&g| self.map.is_visgroup_visible(g))
-        {
-            return false;
-        }
-        if self.auto_hidden.iter().any(|g| g.holds_entity(entity)) {
-            return false;
-        }
-        if entity.solids.is_empty() {
-            let o = entity.origin();
-            self.inside_cordon(Aabb::new(o, o))
-        } else {
-            let mut b = Aabb::EMPTY;
-            for s in &entity.solids {
-                b = b.union(&s.bounds());
-            }
-            self.inside_cordon(b)
-        }
+        let place = || match entity.has_meshes() {
+            true => entity.mesh_bounds(),
+            false => Aabb::new(entity.origin(), entity.origin()),
+        };
+        self.is_shown(&entity.editor)
+            && !self.auto_hidden.iter().any(|g| g.holds_entity(entity))
+            && self.inside_cordon(place())
     }
 
     fn inside_cordon(&self, bounds: Aabb) -> bool {
@@ -209,78 +154,58 @@ impl Document {
         }
     }
 
-    /// Every visible solid, with the entity that owns it.
-    pub fn visible_solids(&self) -> impl Iterator<Item = (&Entity, &Solid)> {
-        self.map.all_solids().filter(|(owner, solid)| {
-            (owner.classname() == "worldspawn" || self.entity_visible(owner))
-                && self.solid_visible(owner, solid)
-        })
+    /// Every visible mesh, with the entity that owns it.
+    pub fn visible_meshes(&self) -> impl Iterator<Item = (&Entity, &Mesh)> {
+        let all = self.map.all_meshes();
+        all.filter(|(owner, mesh)| self.mesh_visible(owner, mesh))
     }
 
-    /// Every visible point entity.
+    /// Every visible entity that is only a place.
     pub fn visible_point_entities(&self) -> impl Iterator<Item = &Entity> {
         self.map
             .entities
             .iter()
-            .filter(|e| e.solids.is_empty() && self.entity_visible(e))
+            .filter(|e| !e.has_meshes() && self.entity_visible(e))
     }
 
     /// How many objects are hidden by any means, for the status bar.
     pub fn hidden_count(&self) -> usize {
         // Counted directly rather than through `is_visible`, which looks
-        // each solid up by id: this runs every frame for the status bar.
-        let solids = self.map.solid_count() - self.visible_solids().count();
+        // each mesh up by id: this runs every frame for the status bar.
+        let meshes = self.map.mesh_count() - self.visible_meshes().count();
         let entities = self
             .map
             .entities
             .iter()
             .filter(|e| !self.entity_visible(e))
             .count();
-        solids + entities
+        meshes + entities
     }
 
     /// Drop anything hidden from the selection. Called after every change
     /// to what is visible: a hidden thing that stayed selected would move,
     /// delete and retexture with the rest, unseen.
     pub fn prune_hidden_selection(&mut self) {
-        let solids: Vec<u32> = self
-            .selection
-            .solids
-            .iter()
-            .copied()
-            .filter(|&id| !self.is_visible(ObjectId::Solid(id)))
-            .collect();
-        for id in solids {
-            self.selection.solids.remove(&id);
-            self.selection.faces.retain(|(s, _)| *s != id);
-        }
-        let entities: Vec<u32> = self
-            .selection
+        let mut selection = std::mem::take(&mut self.selection);
+        let shown = |id: &u32| self.is_visible(ObjectId::Mesh(*id));
+        selection.meshes.retain(shown);
+        selection.faces.retain(|(mesh, _)| shown(mesh));
+        selection.edges.retain(|(mesh, _)| shown(mesh));
+        selection.vertices.retain(|(mesh, _)| shown(mesh));
+        selection
             .entities
-            .iter()
-            .copied()
-            .filter(|&id| !self.is_visible(ObjectId::Entity(id)))
-            .collect();
-        for id in entities {
-            self.selection.entities.remove(&id);
-        }
+            .retain(|id| self.is_visible(ObjectId::Entity(*id)));
+        self.selection = selection;
     }
 
     /// The selection as objects.
     pub fn selected_objects(&self) -> Vec<ObjectId> {
-        let mut out: Vec<ObjectId> = self
-            .selection
-            .solids
-            .iter()
-            .map(|&id| ObjectId::Solid(id))
-            .collect();
-        out.extend(
-            self.selection
-                .entities
-                .iter()
-                .map(|&id| ObjectId::Entity(id)),
-        );
-        out.extend(self.selection.meshes.iter().map(|&id| ObjectId::Mesh(id)));
+        let Selection {
+            meshes, entities, ..
+        } = &self.selection;
+        let meshes = meshes.iter().map(|&id| ObjectId::Mesh(id));
+        let entities = entities.iter().map(|&id| ObjectId::Entity(id));
+        let mut out: Vec<ObjectId> = meshes.chain(entities).collect();
         out.sort();
         out
     }
@@ -288,26 +213,21 @@ impl Document {
     fn select_objects(&mut self, objects: &[ObjectId]) {
         for &o in objects {
             match o {
-                ObjectId::Solid(id) => {
-                    // A brush of a brush entity selects the entity, the same
-                    // rule a click follows.
-                    match self.map.owner_of_solid(id) {
-                        Some(owner) => {
-                            self.selection.entities.insert(owner.id);
-                        }
-                        None => {
-                            self.selection.solids.insert(id);
-                        }
-                    }
-                }
+                ObjectId::Mesh(id) => self.select_mesh(id),
                 ObjectId::Entity(id) => {
                     self.selection.entities.insert(id);
                 }
-                ObjectId::Mesh(id) => {
-                    self.selection.meshes.insert(id);
-                }
             }
         }
+    }
+
+    /// Add to the selection what a click on a mesh means: the entity it
+    /// belongs to, or the mesh itself if that is the world.
+    pub fn select_mesh(&mut self, id: u32) {
+        match self.map.owner_of(id) {
+            Some(owner) => self.selection.entities.insert(owner.id),
+            None => self.selection.meshes.insert(id),
+        };
     }
 
     // ---- quick hide ------------------------------------------------------
@@ -324,12 +244,12 @@ impl Document {
                 if let Some(data) = doc.map.editor_data_mut(o) {
                     data.visible = false;
                 }
-                // A brush entity's brushes go with it.
+                // An entity's meshes go with it.
                 if let ObjectId::Entity(id) = o
                     && let Some(e) = doc.map.entities.iter_mut().find(|e| e.id == id)
                 {
-                    for s in &mut e.solids {
-                        s.editor.visible = false;
+                    for m in &mut e.meshes {
+                        m.editor.visible = false;
                     }
                 }
             }
@@ -347,12 +267,12 @@ impl Document {
             .filter(|o| !keep.contains(o))
             .filter(|&o| self.map.editor_data(o).is_some_and(|d| d.visible))
             .filter(|&o| match o {
-                // A brush of a selected entity stays.
-                ObjectId::Solid(id) => self
+                // A mesh of a selected entity stays.
+                ObjectId::Mesh(id) => self
                     .map
-                    .owner_of_solid(id)
+                    .owner_of(id)
                     .is_none_or(|e| !keep.contains(&ObjectId::Entity(e.id))),
-                ObjectId::Entity(_) | ObjectId::Mesh(_) => true,
+                ObjectId::Entity(_) => true,
             })
             .collect();
         if hide.is_empty() {
@@ -595,13 +515,14 @@ impl Document {
         !self.auto_hidden.contains(group)
     }
 
-    /// The point-entity classes in the map, sorted, for the auto list.
+    /// The classes of the entities that are only a place, sorted, for the
+    /// auto list.
     pub fn point_classes_present(&self) -> Vec<String> {
         let mut classes: Vec<String> = self
             .map
             .entities
             .iter()
-            .filter(|e| e.solids.is_empty())
+            .filter(|e| !e.has_meshes())
             .map(|e| e.classname().to_string())
             .collect();
         classes.sort();

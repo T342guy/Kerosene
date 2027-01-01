@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 use super::*;
+use kerosene_map::Mesh;
 use kerosene_map::MeshFace;
-use kerosene_map::Solid;
 use kerosene_world::{contents::SOLID, triangle_flags};
 
-fn cube(lo: [f32; 3], hi: [f32; 3]) -> Solid {
-    Solid::cube(Aabb::new(Vec3::from(lo), Vec3::from(hi)), "dev/wall")
+fn cube(lo: [f32; 3], hi: [f32; 3]) -> Mesh {
+    Mesh::cube(Aabb::new(Vec3::from(lo), Vec3::from(hi)), "dev/wall")
 }
 
 /// A sealed room, `size` across inside and standing on the origin.
@@ -15,8 +15,8 @@ fn room(map: &mut Map, at: Vec3, size: Vec3) {
         let (mut a, mut b) = (hi, lo);
         a[axis] = lo[axis] + 16.0;
         b[axis] = hi[axis] - 16.0;
-        map.add_world_solid(Solid::cube(Aabb::new(lo, a), "dev/wall"));
-        map.add_world_solid(Solid::cube(Aabb::new(b, hi), "dev/wall"));
+        map.add_world_mesh(Mesh::cube(Aabb::new(lo, a), "dev/wall"));
+        map.add_world_mesh(Mesh::cube(Aabb::new(b, hi), "dev/wall"));
     }
 }
 
@@ -100,7 +100,7 @@ fn a_hole_is_not_an_error() {
     let mut map = Map::new();
     room(&mut map, Vec3::ZERO, Vec3::splat(256.0));
     // Take a wall out.
-    map.world.solids.remove(0);
+    map.world.meshes.remove(0);
     start(&mut map, [128.0, 128.0, 8.0]);
     let out = compile(&map, &Options::default()).unwrap();
     assert!(out.stats.open);
@@ -112,10 +112,10 @@ fn a_hole_is_not_an_error() {
 #[test]
 fn flush_shapes_leave_one_surface_and_no_seam() {
     let mut map = Map::new();
-    map.add_world_solid(cube([0.0, 0.0, 0.0], [64.0, 64.0, 64.0]));
-    map.add_world_solid(cube([64.0, 0.0, 0.0], [128.0, 64.0, 64.0]));
+    map.add_world_mesh(cube([0.0, 0.0, 0.0], [64.0, 64.0, 64.0]));
+    map.add_world_mesh(cube([64.0, 0.0, 0.0], [128.0, 64.0, 64.0]));
     // And one that shares a stretch of their tops.
-    map.add_world_solid(cube([32.0, 0.0, 32.0], [96.0, 64.0, 64.0]));
+    map.add_world_mesh(cube([32.0, 0.0, 32.0], [96.0, 64.0, 64.0]));
     let all: f32 = triangles(&world(&map), 0).iter().map(area).sum();
     let hull = 2.0 * (128.0 * 64.0 * 2.0 + 64.0 * 64.0);
     assert!((all - hull).abs() < 1.0, "{all}, not {hull}");
@@ -127,8 +127,8 @@ fn flush_shapes_leave_one_surface_and_no_seam() {
 fn surfaces_cut_differently_still_meet() {
     let mut map = Map::new();
     room(&mut map, Vec3::ZERO, Vec3::new(1500.0, 300.0, 256.0));
-    map.add_world_solid(cube([100.0, 100.0, -8.0], [164.0, 139.0, 60.0]));
-    map.add_world_solid(cube([700.0, -8.0, -8.0], [790.0, 139.0, 77.0]));
+    map.add_world_mesh(cube([100.0, 100.0, -8.0], [164.0, 139.0, 60.0]));
+    map.add_world_mesh(cube([700.0, -8.0, -8.0], [790.0, 139.0, 77.0]));
     let mut pillar = cylinder(16, 40.0, 300.0);
     pillar.translate(Vec3::new(1023.0, 150.0, -20.0));
     map.world.meshes.push(pillar);
@@ -186,7 +186,7 @@ fn a_cylinder_is_smooth_around_and_unrolls_into_one_chart() {
 fn charts_are_true_to_size_and_stay_on_their_own_ground() {
     let mut map = Map::new();
     map.world.meshes.push(cylinder(24, 64.0, 128.0));
-    map.add_world_solid(cube([200.0, 0.0, 0.0], [1700.0, 400.0, 50.0]));
+    map.add_world_mesh(cube([200.0, 0.0, 0.0], [1700.0, 400.0, 50.0]));
     let w = world(&map);
     for c in &w.charts {
         let page = &w.lightmaps[c.page as usize];
@@ -228,11 +228,11 @@ fn a_door_is_a_model_about_its_hinge() {
     room(&mut map, Vec3::ZERO, Vec3::splat(256.0));
     start(&mut map, [128.0, 128.0, 8.0]);
     let door = map.add_entity("door_rotating");
-    door.solids
+    door.meshes
         .push(cube([64.0, 96.0, 0.0], [72.0, 160.0, 100.0]));
     door.set("origin", "68 96 50");
     let lift = map.add_entity("platform");
-    lift.solids
+    lift.meshes
         .push(cube([180.0, 180.0, 0.0], [220.0, 220.0, 8.0]));
     let w = world(&map);
     assert_eq!(w.models.len(), 3);
@@ -272,7 +272,7 @@ fn space_is_cut_at_walls_and_joined_at_doorways() {
     let mut map = Map::new();
     room(&mut map, Vec3::ZERO, Vec3::new(512.0, 256.0, 128.0));
     // A wall down the middle with a doorway at one end.
-    map.add_world_solid(cube([250.0, 64.0, 0.0], [262.0, 256.0, 128.0]));
+    map.add_world_mesh(cube([250.0, 64.0, 0.0], [262.0, 256.0, 128.0]));
     start(&mut map, [50.0, 128.0, 8.0]);
     let w = world(&map);
     let near = |x: f32, y: f32| w.cluster_at(Vec3::new(x, y, 50.0)).unwrap();
@@ -299,7 +299,7 @@ fn space_is_cut_at_walls_and_joined_at_doorways() {
 fn a_surface_knows_which_space_it_is_in_front_of() {
     let mut map = Map::new();
     room(&mut map, Vec3::ZERO, Vec3::new(512.0, 256.0, 128.0));
-    map.add_world_solid(cube([250.0, 0.0, 0.0], [262.0, 256.0, 128.0]));
+    map.add_world_mesh(cube([250.0, 0.0, 0.0], [262.0, 256.0, 128.0]));
     start(&mut map, [50.0, 128.0, 8.0]);
     start(&mut map, [400.0, 128.0, 8.0]);
     let w = world(&map);
@@ -363,7 +363,7 @@ fn a_bowl_is_solid_triangles_and_hollow() {
 #[test]
 fn a_texture_that_was_found_sizes_what_wears_it() {
     let mut map = Map::new();
-    map.add_world_solid(cube([0.0; 3], [64.0; 3]));
+    map.add_world_mesh(cube([0.0; 3], [64.0; 3]));
     let options = Options {
         textures: HashMap::from([(
             "dev/wall".to_string(),
@@ -400,7 +400,7 @@ fn a_section_keeps_its_triangles_together() {
     start(&mut map, [128.0, 128.0, 8.0]);
     let mut crate_ = cube([32.0, 32.0, 0.0], [64.0, 64.0, 32.0]);
     crate_.set("section", "attic");
-    map.add_world_solid(crate_);
+    map.add_world_mesh(crate_);
     let w = world(&map);
     let names: Vec<&str> = w.sections.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["world", "attic"]);
@@ -416,7 +416,7 @@ fn a_section_keeps_its_triangles_together() {
 #[test]
 fn glass_stops_people_and_not_light() {
     let mut map = Map::new();
-    map.add_world_solid(Solid::cube(
+    map.add_world_mesh(Mesh::cube(
         Aabb::new(Vec3::ZERO, Vec3::new(8.0, 128.0, 128.0)),
         "dev/glass",
     ));
@@ -458,7 +458,7 @@ fn two_rooms(doorway: f32, at: f32) -> World {
         ([at, far, 0.0], [at + 8.0, y, z]),
         ([at, near, 112.0], [at + 8.0, far, z]),
     ] {
-        map.add_world_solid(Solid::cube(Aabb::new(lo.into(), hi.into()), "dev/wall"));
+        map.add_world_mesh(Mesh::cube(Aabb::new(lo.into(), hi.into()), "dev/wall"));
     }
     map.add_entity("info_player_start")
         .set("origin", "64 64 20");
@@ -495,7 +495,7 @@ fn an_open_side_divides_nothing() {
 fn a_prefab_is_compiled_without_space_or_light() {
     let mut map = Map::new();
     map.world.set("prefab", "1");
-    map.add_world_solid(cube([0.0; 3], [64.0; 3]));
+    map.add_world_mesh(cube([0.0; 3], [64.0; 3]));
     let w = world(&map);
     assert_eq!(w.models[0].chunk_count as usize, w.chunks.len());
     assert!(w.cells.clusters.is_empty());
@@ -506,7 +506,7 @@ fn a_prefab_is_compiled_without_space_or_light() {
     assert!(w.is_solid(Vec3::splat(32.0)));
 
     // One with nothing but entities is a prefab too; an empty one is not.
-    map.world.solids.clear();
+    map.world.meshes.clear();
     assert!(compile(&map, &Options::default()).is_err());
     start(&mut map, [0.0; 3]);
     assert!(compile(&map, &Options::default()).is_ok());

@@ -2,7 +2,7 @@
 //! The VisGroups tab.
 //!
 //! Two lists. The user's own visgroups, a tree with a checkbox on each row,
-//! a colour and a member count; and the automatic ones -- every entity, every tool brush, one
+//! a colour and a member count; and the automatic ones -- every entity, every tool mesh, one
 //! per class -- that exist because "hide all the lights" should be one
 //! click and not a selection exercise.
 
@@ -58,7 +58,7 @@ impl ChiselApp {
             .show(ui, |ui| {
                 if self.document.map.visgroups.is_empty() {
                     ui.label(theme::caption(
-                        "None yet. Select some brushes and press ctrl-shift-G to put \
+                        "None yet. Select something and press ctrl-shift-G to put \
                          them in one; untick it to hide them all.",
                     ));
                 }

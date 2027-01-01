@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use kerosene_engine::Game;
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
-use kerosene_map::{Entity, Map, Solid};
+use kerosene_map::{Entity, Map, Mesh};
 use kerosene_math::{Aabb, Vec3};
 use kerosene_physics::CollisionWorld;
 use serde_json::{Value, json};
@@ -37,7 +37,7 @@ const SETTLE: usize = 400;
 
 struct Level {
     name: String,
-    /// Where its `.kmap` is.
+    /// Where its `.kscene` is.
     source: PathBuf,
     /// Searched in order.
     content: Vec<PathBuf>,
@@ -101,9 +101,9 @@ fn main() -> Result<()> {
                 .content
                 .clone()
                 .context("--map needs the --content it is in")?;
-            let source = content.join(format!("maps/{name}.kmap"));
+            let source = content.join(format!("maps/{name}.kscene"));
             // Built beside the others, so the game's own copy is left be.
-            let copy = work.join(format!("maps/{name}.kmap"));
+            let copy = work.join(format!("maps/{name}.kscene"));
             std::fs::copy(&source, &copy)
                 .with_context(|| format!("copying {}", source.display()))?;
             vec![Level {
@@ -115,9 +115,9 @@ fn main() -> Result<()> {
         }
         None => {
             let content = root.join("content");
-            let room = work.join("maps/kerosene_room.kmap");
-            std::fs::copy(content.join("maps/kerosene_room.kmap"), &room)?;
-            let rooms = work.join("maps/rooms.kmap");
+            let room = work.join("maps/kerosene_room.kscene");
+            std::fs::copy(content.join("maps/kerosene_room.kscene"), &room)?;
+            let rooms = work.join("maps/rooms.kscene");
             std::fs::write(&rooms, rooms_map(20, 10).to_text())?;
             [("kerosene_room", room), ("rooms", rooms)]
                 .map(|(name, source)| Level {
@@ -379,7 +379,7 @@ fn rooms_map(wide: i32, deep: i32) -> Map {
     const TALL: f32 = 256.0;
     let mut map = Map::new();
     let block = |map: &mut Map, lo: [f32; 3], hi: [f32; 3], material: &str| {
-        map.add_world_solid(Solid::cube(
+        map.add_world_mesh(Mesh::cube(
             Aabb::new(Vec3::from(lo), Vec3::from(hi)),
             material,
         ));

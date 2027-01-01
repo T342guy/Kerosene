@@ -12,7 +12,7 @@ use cleave::{Options, compile};
 use kerosene_engine::engine::{Engine, EngineConfig};
 use kerosene_engine::input::InputState;
 use kerosene_entity::{EntityId, InputEvent, Value};
-use kerosene_map::{Connection, Entity, Map, Solid};
+use kerosene_map::{Connection, Entity, Map, Mesh};
 use kerosene_math::{Aabb, Angles, Vec3};
 
 const TICK: f32 = 1.0 / 64.0;
@@ -33,7 +33,7 @@ fn room() -> Map {
         Aabb::new(Vec3::new(0.0, -t, 0.0), Vec3::new(len, 0.0, tall)),
         Aabb::new(Vec3::new(0.0, wide, 0.0), Vec3::new(len, wide + t, tall)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "dev/grid"));
+        map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
     }
     let id = map.next_id();
     let mut spawn = Entity::new(id, "info_player_start");
@@ -42,17 +42,12 @@ fn room() -> Map {
     map
 }
 
-fn brush<'a>(map: &'a mut Map, classname: &str, bounds: Aabb, material: &str) -> &'a mut Entity {
+fn mesh<'a>(map: &'a mut Map, classname: &str, bounds: Aabb, material: &str) -> &'a mut Entity {
     let id = map.next_id();
-    let solid_id = map.next_id();
-    let side_ids: Vec<u32> = (0..6).map(|_| map.next_id()).collect();
-    let mut solid = Solid::cube(bounds, material);
-    solid.id = solid_id;
-    for (s, sid) in solid.sides.iter_mut().zip(side_ids) {
-        s.id = sid;
-    }
+    let mut mesh = Mesh::cube(bounds, material);
+    map.renumber(&mut mesh);
     let mut entity = Entity::new(id, classname);
-    entity.solids.push(solid);
+    entity.meshes.push(mesh);
     map.entities.push(entity);
     map.entities.last_mut().unwrap()
 }
@@ -123,7 +118,7 @@ fn walk() -> InputState {
 #[test]
 fn shooting_glass_breaks_it_and_fires_on_break() {
     let mut map = room();
-    brush(
+    mesh(
         &mut map,
         "breakable",
         Aabb::new(Vec3::new(200.0, 0.0, 0.0), Vec3::new(208.0, 256.0, 128.0)),
@@ -169,7 +164,7 @@ fn shooting_glass_breaks_it_and_fires_on_break() {
 #[test]
 fn a_toggled_wall_stops_the_player_and_then_does_not() {
     let mut map = room();
-    brush(
+    mesh(
         &mut map,
         "wall_toggle",
         Aabb::new(Vec3::new(200.0, 0.0, 0.0), Vec3::new(216.0, 256.0, 128.0)),
@@ -310,7 +305,7 @@ fn game_end_goes_back_to_no_map() {
 #[test]
 fn a_trigger_for_physics_objects_notices_a_falling_crate() {
     let mut map = room();
-    let trigger = brush(
+    let trigger = mesh(
         &mut map,
         "trigger_multiple",
         Aabb::new(Vec3::new(300.0, 96.0, 0.0), Vec3::new(364.0, 160.0, 64.0)),
@@ -340,7 +335,7 @@ fn origin(engine: &Engine, id: EntityId) -> Vec3 {
 #[test]
 fn a_crate_resting_on_glass_falls_when_it_breaks() {
     let mut map = room();
-    brush(
+    mesh(
         &mut map,
         "breakable",
         Aabb::new(Vec3::new(200.0, 0.0, 56.0), Vec3::new(456.0, 256.0, 64.0)),
@@ -377,7 +372,7 @@ fn a_crate_resting_on_glass_falls_when_it_breaks() {
 #[test]
 fn a_hidden_wall_lets_a_thrown_crate_through_and_stops_it_once_back() {
     let mut map = room();
-    brush(
+    mesh(
         &mut map,
         "wall_toggle",
         Aabb::new(Vec3::new(256.0, 0.0, 0.0), Vec3::new(272.0, 256.0, 128.0)),
@@ -442,7 +437,7 @@ fn a_map_whose_entities_do_not_parse_leaves_the_running_level_alone() {
 #[test]
 fn a_detail_wall_stops_the_player_a_shot_and_a_crate() {
     let mut map = room();
-    brush(
+    mesh(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(256.0, 0.0, 0.0), Vec3::new(272.0, 256.0, 128.0)),

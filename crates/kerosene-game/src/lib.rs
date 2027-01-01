@@ -13,11 +13,11 @@
 //! |---|---|
 //! | `worldspawn` | Holds map-wide settings: sky, fog, level name |
 //! | `info_player_start` | Where the player appears |
-//! | `door` | A brush that slides open and shut |
-//! | `brush` | A brush that can be turned on and off |
+//! | `door` | A mesh that slides open and shut |
+//! | `wall` | A wall that can be turned on and off |
 //! | `detail` | Decoration; baked into the world at compile time |
 //! | `ladder` | A volume the player climbs |
-//! | `button` | A brush the player presses |
+//! | `button` | A mesh the player presses |
 //! | `trigger_multiple` | Fires when something enters its volume |
 //! | `trigger_once` | The same, once |
 //! | `logic_relay` | Passes a signal on, with a delay |
@@ -79,7 +79,7 @@ pub fn register(registry: &mut ClassRegistry) {
         // Read by Resonance at compile time, like the lights by Radiance.
         "env_acoustic_override",
         "detail",
-        // A ladder is geometry, not behaviour: the compiler gives its brushes
+        // A ladder is geometry, not behaviour: the compiler gives its meshes
         // ladder contents and the movement solver does the rest, so there is
         // nothing here for it to do but be a class a map may legally contain.
         "ladder",

@@ -494,12 +494,12 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kerosene_map::{Map, Mesh, MeshFace, Solid};
+    use kerosene_map::{Map, Mesh, MeshFace};
     use kerosene_math::Aabb;
     use kerosene_world::decode_rgb9e5;
 
-    fn slab(lo: [f32; 3], hi: [f32; 3]) -> Solid {
-        Solid::cube(Aabb::new(lo.into(), hi.into()), "dev/wall")
+    fn slab(lo: [f32; 3], hi: [f32; 3]) -> Mesh {
+        Mesh::cube(Aabb::new(lo.into(), hi.into()), "dev/wall")
     }
 
     fn lit(map: &Map, options: &BakeOptions) -> World {
@@ -544,8 +544,8 @@ mod tests {
     #[test]
     fn light_falls_off_and_shadows_fall() {
         let mut map = Map::new();
-        map.add_world_solid(slab([0.0, 0.0, -16.0], [512.0, 512.0, 0.0]));
-        map.add_world_solid(slab([240.0, 240.0, 40.0], [272.0, 272.0, 50.0]));
+        map.add_world_mesh(slab([0.0, 0.0, -16.0], [512.0, 512.0, 0.0]));
+        map.add_world_mesh(slab([240.0, 240.0, 40.0], [272.0, 272.0, 50.0]));
         lamp(&mut map, "256 256 160", "255 255 255 300");
         let w = lit(&map, &DIRECT);
         let drawn = Drawn::new(&w);
@@ -565,9 +565,9 @@ mod tests {
         // Walls come right down to it, so that everything past its edges is
         // inside something.
         let mut map = Map::new();
-        map.add_world_solid(slab([0.0, 0.0, -16.0], [300.0, 300.0, 0.0]));
-        map.add_world_solid(slab([-16.0, 0.0, -16.0], [0.0, 300.0, 128.0]));
-        map.add_world_solid(slab([300.0, 0.0, -16.0], [316.0, 300.0, 128.0]));
+        map.add_world_mesh(slab([0.0, 0.0, -16.0], [300.0, 300.0, 0.0]));
+        map.add_world_mesh(slab([-16.0, 0.0, -16.0], [0.0, 300.0, 128.0]));
+        map.add_world_mesh(slab([300.0, 0.0, -16.0], [316.0, 300.0, 128.0]));
         lamp(&mut map, "150 150 400", "255 255 255 1000");
         let w = lit(&map, &DIRECT);
         let drawn = Drawn::new(&w);
@@ -599,7 +599,7 @@ mod tests {
             slab([0.0, 512.0, 0.0], [512.0, 528.0, 256.0]),
             slab([0.0, 0.0, 120.0], [300.0, 512.0, 136.0]),
         ] {
-            map.add_world_solid(s);
+            map.add_world_mesh(s);
         }
         lamp(&mut map, "100 256 60", "255 255 255 20000");
         let shelf = |bounces| {
@@ -673,9 +673,9 @@ mod tests {
     #[test]
     fn the_sun_comes_in_only_through_the_sky() {
         let mut map = Map::new();
-        map.add_world_solid(slab([0.0, 0.0, -16.0], [512.0, 512.0, 0.0]));
-        map.add_world_solid(slab([0.0, 0.0, 200.0], [256.0, 512.0, 216.0]));
-        map.add_world_solid(Solid::cube(
+        map.add_world_mesh(slab([0.0, 0.0, -16.0], [512.0, 512.0, 0.0]));
+        map.add_world_mesh(slab([0.0, 0.0, 200.0], [256.0, 512.0, 216.0]));
+        map.add_world_mesh(Mesh::cube(
             Aabb::new(Vec3::new(256.0, 0.0, 200.0), Vec3::new(512.0, 512.0, 216.0)),
             "tools/sky",
         ));
@@ -691,8 +691,8 @@ mod tests {
     /// A floor with a wall standing on it, and whatever entities.
     fn corner(entities: &[(&str, &[(&str, &str)])]) -> Map {
         let mut map = Map::new();
-        map.add_world_solid(slab([0.0, 0.0, -16.0], [256.0, 256.0, 0.0]));
-        map.add_world_solid(slab([-16.0, 0.0, -16.0], [0.0, 256.0, 128.0]));
+        map.add_world_mesh(slab([0.0, 0.0, -16.0], [256.0, 256.0, 0.0]));
+        map.add_world_mesh(slab([-16.0, 0.0, -16.0], [0.0, 256.0, 128.0]));
         for (class, keys) in entities {
             let e = map.add_entity(class);
             for (k, v) in *keys {
@@ -739,11 +739,11 @@ mod tests {
     fn the_sky_takes_no_lightmap() {
         let mut map = corner(&[("light", &[("origin", "99 99 99"), ("_light", "9 9 9 9")])]);
         let bare = lit(&map, &DIRECT).charts.len();
-        map.add_world_solid(Solid::cube(
+        map.add_world_mesh(Mesh::cube(
             Aabb::new(Vec3::new(0.0, 0.0, 300.0), Vec3::new(256.0, 256.0, 316.0)),
             "tools/sky",
         ));
-        map.add_world_solid(Solid::cube(
+        map.add_world_mesh(Mesh::cube(
             Aabb::new(Vec3::new(300.0, 0.0, 0.0), Vec3::new(316.0, 256.0, 99.0)),
             "tools/nodraw",
         ));

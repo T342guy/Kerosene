@@ -126,7 +126,7 @@ pub fn world_radius(viewport: &Viewport, origin: Vec3, target_px: f32) -> f32 {
 
 /// Distance from `(x, y)` to the segment `a`-`b`, in the same units as the
 /// points.
-fn point_segment_distance(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+pub fn point_segment_distance(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len_sq = dx * dx + dy * dy;
     let t = if len_sq < 1e-9 {
@@ -194,7 +194,7 @@ pub fn hit(
 /// `None` when the ray runs nearly parallel to the axis: the two lines'
 /// closest point is then unstable, sliding to infinity for a fraction of a
 /// pixel of mouse movement, which is worse than refusing the drag.
-fn axis_parameter(origin: Vec3, direction: Vec3, pivot: Vec3, axis: Vec3) -> Option<f32> {
+pub fn axis_parameter(origin: Vec3, direction: Vec3, pivot: Vec3, axis: Vec3) -> Option<f32> {
     let r = origin - pivot;
     let b = direction.dot(axis);
     let denom = 1.0 - b * b;
@@ -208,7 +208,7 @@ fn axis_parameter(origin: Vec3, direction: Vec3, pivot: Vec3, axis: Vec3) -> Opt
 
 /// Where the ray meets the plane through `pivot` normal to `axis`, if it
 /// meets it at all in front of the camera.
-fn plane_hit(origin: Vec3, direction: Vec3, pivot: Vec3, axis: Vec3) -> Option<Vec3> {
+pub fn plane_hit(origin: Vec3, direction: Vec3, pivot: Vec3, axis: Vec3) -> Option<Vec3> {
     let denom = direction.dot(axis);
     if denom.abs() < 1e-5 {
         return None;

@@ -13,7 +13,7 @@
 //! promises.
 
 /// Map source, as the editor writes it. KeyValues text.
-pub const MAP: &str = "kmap";
+pub const MAP: &str = "kscene";
 /// Compiled map: what it looks like, what it is solid to, what can be seen
 /// and heard from where, and how it is lit. Binary.
 pub const SCENE_COMPILED: &str = "kscene_c";
@@ -62,7 +62,7 @@ pub const COMPILED: &[&str] = &[
 ];
 
 /// What goes into an archive: the compiled formats and the loose data the
-/// engine reads directly. Sources -- `.png`, `.obj`, `.wav`, `.kmap` -- are
+/// engine reads directly. Sources -- `.png`, `.obj`, `.wav`, `.kscene` -- are
 /// left out: shipping them doubles the download to deliver files the engine
 /// can read a smaller version of, and the engine does not read sources.
 pub const PACKED: &[&str] = &[
@@ -82,7 +82,7 @@ pub const PACKED: &[&str] = &[
     "otf",
 ];
 
-/// Whether `path` ends in `ext`, ignoring case: `ARENA.KMAP` is a map on a
+/// Whether `path` ends in `ext`, ignoring case: `ARENA.KSCENE` is a map on a
 /// filesystem that does not care, and should be one here too.
 pub fn is(path: &std::path::Path, ext: &str) -> bool {
     path.extension()
@@ -130,9 +130,9 @@ mod tests {
 
     #[test]
     fn matching_ignores_case() {
-        assert!(is(Path::new("maps/ARENA.KMAP"), MAP));
-        assert!(is(Path::new("a.kmap"), MAP));
-        assert!(!is(Path::new("a.kmap.bak"), MAP));
-        assert!(!is(Path::new("kmap"), MAP));
+        assert!(is(Path::new("maps/ARENA.KSCENE"), MAP));
+        assert!(is(Path::new("a.kscene"), MAP));
+        assert!(!is(Path::new("a.kscene.bak"), MAP));
+        assert!(!is(Path::new("kscene"), MAP));
     }
 }

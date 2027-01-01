@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! The editing grid.
 //!
-//! Everything in a brush-based editor snaps to a grid, and the grid is a power
-//! of two. That is not arbitrary aesthetics: brush vertices land on exact
-//! binary fractions, so the planes derived from them are exact, and faces of
-//! different brushes that should lie in one plane do, instead of a hair's
+//! Everything snaps to a grid, and the grid is a power of two. That is not
+//! arbitrary aesthetics: corners land on exact binary fractions, so faces of
+//! different meshes that should lie in one plane do, instead of a hair's
 //! width apart. A level built off-grid has faces that nearly hide each other
 //! and visible cracks.
 
@@ -57,7 +56,7 @@ impl Grid {
     }
 
     /// Snap outward, so a box never shrinks below the geometry it was drawn
-    /// around. Dragging out a brush and having it come back smaller than the
+    /// around. Dragging out a box and having it come back smaller than the
     /// rubber band is maddening.
     pub fn snap_box(&self, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
         if !self.snap || self.size <= 0.0 {
@@ -68,7 +67,7 @@ impl Grid {
         let lo = Vec3::new(floor(min.x), floor(min.y), floor(min.z));
         let mut hi = Vec3::new(ceil(max.x), ceil(max.y), ceil(max.z));
         // A degenerate axis still has to end up at least one grid unit thick,
-        // or the brush encloses no volume and the compiler drops it.
+        // or the box has nothing inside it.
         for axis in 0..3 {
             if (hi[axis] - lo[axis]).abs() < self.size * 0.5 {
                 hi[axis] = lo[axis] + self.size;
@@ -144,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn boxes_snap_outward_so_a_brush_never_shrinks() {
+    fn boxes_snap_outward_so_one_never_shrinks() {
         let grid = Grid {
             size: 16.0,
             ..Default::default()
@@ -155,8 +154,8 @@ mod tests {
     }
 
     #[test]
-    fn a_flat_drag_still_produces_a_solid_brush() {
-        // Dragging out a zero-thickness box must not create a brush that
+    fn a_flat_drag_still_makes_something_solid() {
+        // Dragging out a zero-thickness box must not create a mesh that
         // encloses no volume; the compiler would simply drop it.
         let grid = Grid {
             size: 16.0,

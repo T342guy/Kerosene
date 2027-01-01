@@ -1,501 +1,494 @@
 versioninfo
 {
 	"editorversion" "100"
-	"formatversion" "1"
+	"formatversion" "2"
 }
 world
 {
 	"id" "1"
 	"classname" "worldspawn"
 	"skyname" "dev/sky_kero"
-	solid
+	mesh
 	{
 		"id" "2"
-		side
+		vertices
+		{
+			"v" "-16 -16 -16"
+			"v" "784 -16 -16"
+			"v" "-16 528 -16"
+			"v" "784 528 -16"
+			"v" "-16 -16 0"
+			"v" "784 -16 0"
+			"v" "-16 528 0"
+			"v" "784 528 0"
+		}
+		face
 		{
 			"id" "3"
-			"plane" "(784 -16 0) (-16 -16 0) (-16 528 0)"
+			"v" "4 6 7 5"
 			"material" "dev/floor"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "4"
-			"plane" "(-16 528 -16) (-16 -16 -16) (784 -16 -16)"
+			"v" "0 1 3 2"
 			"material" "dev/floor"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "5"
-			"plane" "(784 528 -16) (784 -16 -16) (784 -16 0)"
+			"v" "1 5 7 3"
 			"material" "dev/floor"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "6"
-			"plane" "(-16 -16 0) (-16 -16 -16) (-16 528 -16)"
+			"v" "0 2 6 4"
 			"material" "dev/floor"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "7"
-			"plane" "(-16 528 0) (-16 528 -16) (784 528 -16)"
+			"v" "2 3 7 6"
 			"material" "dev/floor"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "8"
-			"plane" "(784 -16 -16) (-16 -16 -16) (-16 -16 0)"
+			"v" "0 4 5 1"
 			"material" "dev/floor"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
 	}
-	solid
+	mesh
 	{
 		"id" "9"
-		side
+		vertices
+		{
+			"v" "-16 -16 256"
+			"v" "784 -16 256"
+			"v" "-16 528 256"
+			"v" "784 528 256"
+			"v" "-16 -16 272"
+			"v" "784 -16 272"
+			"v" "-16 528 272"
+			"v" "784 528 272"
+		}
+		face
 		{
 			"id" "10"
-			"plane" "(784 -16 272) (-16 -16 272) (-16 528 272)"
+			"v" "4 6 7 5"
 			"material" "dev/ceiling"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "11"
-			"plane" "(-16 528 256) (-16 -16 256) (784 -16 256)"
+			"v" "0 1 3 2"
 			"material" "dev/ceiling"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "12"
-			"plane" "(784 528 256) (784 -16 256) (784 -16 272)"
+			"v" "1 5 7 3"
 			"material" "dev/ceiling"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "13"
-			"plane" "(-16 -16 272) (-16 -16 256) (-16 528 256)"
+			"v" "0 2 6 4"
 			"material" "dev/ceiling"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "14"
-			"plane" "(-16 528 272) (-16 528 256) (784 528 256)"
+			"v" "2 3 7 6"
 			"material" "dev/ceiling"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "15"
-			"plane" "(784 -16 256) (-16 -16 256) (-16 -16 272)"
+			"v" "0 4 5 1"
 			"material" "dev/ceiling"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
 	}
-	solid
+	mesh
 	{
 		"id" "16"
-		side
+		vertices
+		{
+			"v" "-16 -16 0"
+			"v" "0 -16 0"
+			"v" "-16 528 0"
+			"v" "0 528 0"
+			"v" "-16 -16 256"
+			"v" "0 -16 256"
+			"v" "-16 528 256"
+			"v" "0 528 256"
+		}
+		face
 		{
 			"id" "17"
-			"plane" "(0 -16 256) (-16 -16 256) (-16 528 256)"
+			"v" "4 6 7 5"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "18"
-			"plane" "(-16 528 0) (-16 -16 0) (0 -16 0)"
+			"v" "0 1 3 2"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "19"
-			"plane" "(0 528 0) (0 -16 0) (0 -16 256)"
+			"v" "1 5 7 3"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "20"
-			"plane" "(-16 -16 256) (-16 -16 0) (-16 528 0)"
+			"v" "0 2 6 4"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "21"
-			"plane" "(-16 528 256) (-16 528 0) (0 528 0)"
+			"v" "2 3 7 6"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "22"
-			"plane" "(0 -16 0) (-16 -16 0) (-16 -16 256)"
+			"v" "0 4 5 1"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
 	}
-	solid
+	mesh
 	{
 		"id" "23"
-		side
+		vertices
+		{
+			"v" "768 -16 0"
+			"v" "784 -16 0"
+			"v" "768 528 0"
+			"v" "784 528 0"
+			"v" "768 -16 256"
+			"v" "784 -16 256"
+			"v" "768 528 256"
+			"v" "784 528 256"
+		}
+		face
 		{
 			"id" "24"
-			"plane" "(784 -16 256) (768 -16 256) (768 528 256)"
+			"v" "4 6 7 5"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "25"
-			"plane" "(768 528 0) (768 -16 0) (784 -16 0)"
+			"v" "0 1 3 2"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "26"
-			"plane" "(784 528 0) (784 -16 0) (784 -16 256)"
+			"v" "1 5 7 3"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "27"
-			"plane" "(768 -16 256) (768 -16 0) (768 528 0)"
+			"v" "0 2 6 4"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "28"
-			"plane" "(768 528 256) (768 528 0) (784 528 0)"
+			"v" "2 3 7 6"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "29"
-			"plane" "(784 -16 0) (768 -16 0) (768 -16 256)"
+			"v" "0 4 5 1"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
 	}
-	solid
+	mesh
 	{
 		"id" "30"
-		side
+		vertices
+		{
+			"v" "0 -16 0"
+			"v" "768 -16 0"
+			"v" "0 0 0"
+			"v" "768 0 0"
+			"v" "0 -16 256"
+			"v" "768 -16 256"
+			"v" "0 0 256"
+			"v" "768 0 256"
+		}
+		face
 		{
 			"id" "31"
-			"plane" "(768 -16 256) (0 -16 256) (0 0 256)"
+			"v" "4 6 7 5"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "32"
-			"plane" "(0 0 0) (0 -16 0) (768 -16 0)"
+			"v" "0 1 3 2"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "33"
-			"plane" "(768 0 0) (768 -16 0) (768 -16 256)"
+			"v" "1 5 7 3"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "34"
-			"plane" "(0 -16 256) (0 -16 0) (0 0 0)"
+			"v" "0 2 6 4"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "35"
-			"plane" "(0 0 256) (0 0 0) (768 0 0)"
+			"v" "2 3 7 6"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "36"
-			"plane" "(768 -16 0) (0 -16 0) (0 -16 256)"
+			"v" "0 4 5 1"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
 	}
-	solid
+	mesh
 	{
 		"id" "37"
-		side
+		vertices
+		{
+			"v" "0 512 0"
+			"v" "768 512 0"
+			"v" "0 528 0"
+			"v" "768 528 0"
+			"v" "0 512 256"
+			"v" "768 512 256"
+			"v" "0 528 256"
+			"v" "768 528 256"
+		}
+		face
 		{
 			"id" "38"
-			"plane" "(768 512 256) (0 512 256) (0 528 256)"
+			"v" "4 6 7 5"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "39"
-			"plane" "(0 528 0) (0 512 0) (768 512 0)"
+			"v" "0 1 3 2"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "40"
-			"plane" "(768 528 0) (768 512 0) (768 512 256)"
+			"v" "1 5 7 3"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "41"
-			"plane" "(0 512 256) (0 512 0) (0 528 0)"
+			"v" "0 2 6 4"
 			"material" "dev/wall"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "42"
-			"plane" "(0 528 256) (0 528 0) (768 528 0)"
+			"v" "2 3 7 6"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "43"
-			"plane" "(768 512 0) (0 512 0) (0 512 256)"
+			"v" "0 4 5 1"
 			"material" "dev/wall"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
 	}
-	solid
+	mesh
 	{
 		"id" "44"
-		side
+		vertices
+		{
+			"v" "576 224 0"
+			"v" "640 224 0"
+			"v" "576 288 0"
+			"v" "640 288 0"
+			"v" "576 224 32"
+			"v" "640 224 32"
+			"v" "576 288 32"
+			"v" "640 288 32"
+		}
+		face
 		{
 			"id" "45"
-			"plane" "(640 224 32) (576 224 32) (576 288 32)"
+			"v" "4 6 7 5"
 			"material" "dev/orange"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "46"
-			"plane" "(576 288 0) (576 224 0) (640 224 0)"
+			"v" "0 1 3 2"
 			"material" "dev/orange"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 -1 0 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "47"
-			"plane" "(640 288 0) (640 224 0) (640 224 32)"
+			"v" "1 5 7 3"
 			"material" "dev/orange"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "48"
-			"plane" "(576 224 32) (576 224 0) (576 288 0)"
+			"v" "0 2 6 4"
 			"material" "dev/orange"
 			"uaxis" "[0 1 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "49"
-			"plane" "(576 288 32) (576 288 0) (640 288 0)"
+			"v" "2 3 7 6"
 			"material" "dev/orange"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
-		side
+		face
 		{
 			"id" "50"
-			"plane" "(640 224 0) (576 224 0) (576 224 32)"
+			"v" "0 4 5 1"
 			"material" "dev/orange"
 			"uaxis" "[1 0 0 0] 0.25"
 			"vaxis" "[0 0 -1 0] 0.25"
-			"rotation" "0"
 			"lightmapscale" "16"
-			"smoothing_groups" "0"
 		}
 	}
 }

@@ -28,11 +28,11 @@ pub type RestoreHandler = fn(&mut EntityWorld, EntityId);
 pub type InputHandler = fn(&mut EntityWorld, EntityId, &crate::io::InputEvent) -> bool;
 
 /// Called on the tick the player starts touching the entity: walking into a
-/// pickup, brushing a hazard. The last argument is the player's entity.
+/// pickup, touching a hazard. The last argument is the player's entity.
 ///
 /// Where a trigger fires outputs for a designer to wire, this is the
 /// class's own reaction, for behaviour that belongs to the thing itself.
-/// The engine tests the player's box against the entity's brush model, or
+/// The engine tests the player's box against the entity's own shape, or
 /// for a point entity against a cube `touch_size` units across (32 unless
 /// the entity says).
 pub type TouchHandler = fn(&mut EntityWorld, EntityId, EntityId);

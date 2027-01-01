@@ -8,7 +8,7 @@
 //!   tall and 32 wide. The world is bounded to +/- [`MAX_MAP_COORD`].
 //! * **Z is up.** `+X` is forward, `+Y` is left, `+Z` is up. This is a
 //!   right-handed system and it is *not* what most modern engines use, but it
-//!   is what brush geometry, `.kmap` files and the entity angle conventions
+//!   is what world geometry, `.kscene` files and the entity angle conventions
 //!   all assume.
 //! * **Angles are pitch/yaw/roll**, in degrees, in that order -- see
 //!   [`Angles`]. Pitch is positive *downward*, which is a Quake inheritance
@@ -88,7 +88,7 @@ pub const PLANE_DIST_EPSILON: f32 = 0.01;
 
 /// Snap a value to the nearest integer if it is within [`NORMAL_EPSILON`].
 ///
-/// Axis-aligned brushes are overwhelmingly common, and their normals should
+/// Axis-aligned meshes are overwhelmingly common, and their normals should
 /// come out of arithmetic as exactly +/-1 so that plane dedup collapses them.
 #[inline]
 pub fn snap_near_integer(v: f32) -> f32 {

@@ -6,6 +6,7 @@ use super::edit::linked;
 use super::{
     Edge, EditError, Mesh, MeshFace, Picked, is_flat_and_convex, polygon_normal, triangulate,
 };
+use crate::solid::Solid;
 use kerosene_math::{Plane, Vec3};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -209,11 +210,7 @@ impl Mesh {
     /// puts the walls outside, and leaves the shape itself as the room.
     pub fn hollow(&self, thickness: f32) -> Result<Vec<Mesh>, EditError> {
         let solid = self.to_solid().ok_or(EditError::NotConvex)?;
-        let walls: Vec<Mesh> = solid
-            .hollow(thickness)
-            .iter()
-            .map(Mesh::from_solid)
-            .collect();
+        let walls: Vec<Mesh> = solid.hollow(thickness).iter().map(Solid::to_mesh).collect();
         if walls.len() < 2 {
             return Err(EditError::TooFar);
         }

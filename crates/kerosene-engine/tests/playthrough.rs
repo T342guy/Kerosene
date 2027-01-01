@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! End-to-end tests: build a map, compile it, load it, and play it.
 //!
-//! These go through the whole stack -- `.kmap` source, Cleave's compile, the
+//! These go through the whole stack -- `.kscene` source, Cleave's compile, the
 //! `.kscene_c` loader, entity spawning, movement and collision -- because that is
 //! the only place the seams between them show. Every crate can pass its own
 //! tests and still not add up to a level you can walk around.
@@ -13,7 +13,7 @@ use kerosene_engine::Scenes;
 use kerosene_engine::collision::LevelCollision;
 use kerosene_engine::input::InputState;
 use kerosene_entity::{EntityWorld, InputEvent, Placing};
-use kerosene_map::{Connection, Entity, Map, Solid};
+use kerosene_map::{Connection, Entity, Map, Mesh};
 use kerosene_math::{Aabb, Angles, Vec3};
 use kerosene_physics::{MoveInput, MoveParams, MoveState, player_move};
 use kerosene_world::World;
@@ -53,7 +53,7 @@ fn corridor_map(with_door: bool, with_trigger: bool) -> Map {
         Aabb::new(Vec3::new(0.0, -t, 0.0), Vec3::new(len, 0.0, tall)),
         Aabb::new(Vec3::new(0.0, wide, 0.0), Vec3::new(len, wide + t, tall)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "dev/grid"));
+        map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
     }
 
     // A wall across the middle with a 64-wide doorway in it.
@@ -63,19 +63,14 @@ fn corridor_map(with_door: bool, with_trigger: bool) -> Map {
         Aabb::new(Vec3::new(wx0, 0.0, 0.0), Vec3::new(wx1, dy0, tall)),
         Aabb::new(Vec3::new(wx0, dy1, 0.0), Vec3::new(wx1, wide, tall)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "dev/grid"));
+        map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
     }
 
     if with_door {
         let bounds = Aabb::new(Vec3::new(wx0, dy0, 0.0), Vec3::new(wx1, dy1, tall));
         let id = map.next_id();
-        let solid_id = map.next_id();
-        let side_ids: Vec<u32> = (0..6).map(|_| map.next_id()).collect();
-        let mut solid = Solid::cube(bounds, "dev/grid");
-        solid.id = solid_id;
-        for (s, sid) in solid.sides.iter_mut().zip(side_ids) {
-            s.id = sid;
-        }
+        let mut mesh = Mesh::cube(bounds, "dev/grid");
+        map.renumber(&mut mesh);
 
         let mut door = Entity::new(id, "door");
         door.set("targetname", "gate");
@@ -83,25 +78,20 @@ fn corridor_map(with_door: bool, with_trigger: bool) -> Map {
         door.set("speed", "200");
         door.set("lip", "8");
         door.set("wait", "-1");
-        door.solids.push(solid);
+        door.meshes.push(mesh);
         map.entities.push(door);
     }
 
     if with_trigger {
         let bounds = Aabb::new(Vec3::new(96.0, 0.0, 0.0), Vec3::new(160.0, wide, tall));
         let id = map.next_id();
-        let solid_id = map.next_id();
-        let side_ids: Vec<u32> = (0..6).map(|_| map.next_id()).collect();
-        let mut solid = Solid::cube(bounds, "tools/trigger");
-        solid.id = solid_id;
-        for (s, sid) in solid.sides.iter_mut().zip(side_ids) {
-            s.id = sid;
-        }
+        let mut mesh = Mesh::cube(bounds, "tools/trigger");
+        map.renumber(&mut mesh);
 
         let mut trigger = Entity::new(id, "trigger_multiple");
         trigger.set("targetname", "gate_trigger");
         trigger.connect(Connection::new("OnStartTouch", "gate", "Open"));
-        trigger.solids.push(solid);
+        trigger.meshes.push(mesh);
         map.entities.push(trigger);
     }
 
@@ -201,7 +191,7 @@ fn the_player_is_stopped_by_the_far_wall() {
 
 #[test]
 fn a_closed_door_blocks_the_player() {
-    // The gap this test was written to close: brush entities are separate
+    // The gap this test was written to close: entities with a shape are separate
     // models, kept out of the world tree so they can move. Tracing only the
     // world model means walking straight through every door in the game.
     let level = build(&corridor_map(true, false));
@@ -323,7 +313,7 @@ fn walking_into_a_trigger_opens_the_door_in_front_of_it() {
 
 #[test]
 fn a_trigger_volume_does_not_block_the_player() {
-    // Triggers are brush models too, and colliding with them would wall off
+    // Triggers are mesh models too, and colliding with them would wall off
     // every trigger in the game.
     let level = build(&corridor_map(false, true));
     let mut entities = spawned_world(&level);
@@ -433,7 +423,7 @@ fn a_prop_rests_on_a_detail_pillar() {
 
     let mut map = corridor_map(false, false);
     // A pillar that is detail geometry, not structural world.
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(200.0, 32.0, 0.0), Vec3::new(232.0, 64.0, 64.0)),
@@ -466,7 +456,7 @@ fn a_prop_rests_on_a_detail_pillar() {
 }
 
 #[test]
-fn a_prop_rests_on_a_closed_moving_brush() {
+fn a_prop_rests_on_a_closed_moving_mesh() {
     use kerosene_engine::engine::EngineConfig;
 
     let dir = std::env::temp_dir().join(format!("kerosene-mover-{}", std::process::id()));
@@ -474,9 +464,9 @@ fn a_prop_rests_on_a_closed_moving_brush() {
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
 
     let mut map = corridor_map(false, false);
-    // A half-height door across the corridor: it is MOVEABLE (a brush entity),
+    // A half-height door across the corridor: it is MOVEABLE (a entity with a shape),
     // so props must still collide with it while it is closed.
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "door",
         Aabb::new(Vec3::new(300.0, 0.0, 0.0), Vec3::new(316.0, 128.0, 64.0)),
@@ -569,7 +559,7 @@ fn the_player_can_pick_up_and_drop_a_prop() {
     let mut map = corridor_map(false, false);
     // A pillar that puts the cube's centre at eye height (z = 72), so the
     // pick-up tool's straight-ahead ray reaches it.
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
@@ -646,7 +636,7 @@ fn an_unpickable_prop_cannot_be_scooped_up() {
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
 
     let mut map = corridor_map(false, false);
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
@@ -695,7 +685,7 @@ fn a_carried_prop_turns_to_face_the_player() {
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
 
     let mut map = corridor_map(false, false);
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
@@ -763,7 +753,7 @@ fn a_carried_prop_cannot_be_pushed_through_a_wall() {
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
 
     let mut map = corridor_map(false, false);
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
@@ -854,7 +844,7 @@ fn physics_engine(
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
     let mut map = corridor_map(false, false);
     if pillar {
-        add_brush_entity(
+        add_entity_with_a_shape(
             &mut map,
             "detail",
             Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
@@ -925,7 +915,7 @@ fn a_thrown_prop_flies_forward_instead_of_dropping_at_the_players_feet() {
 #[test]
 fn walking_into_a_light_prop_shoves_it_along() {
     // The player had no presence in the rigid world at all: props collided
-    // with the level's brushes and with each other, and the player was a hole
+    // with the level's meshes and with each other, and the player was a hole
     // in the simulation that could block a prop but never move one.
     let (mut engine, dir) = physics_engine("push", false);
     let prop = light_prop(&mut engine, 80.0);
@@ -1072,7 +1062,7 @@ fn a_carried_prop_shoves_another_one_instead_of_passing_into_it() {
 
     let mut map = corridor_map(false, false);
     // The pillar the carried prop is lifted from, at eye height...
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
@@ -1080,7 +1070,7 @@ fn a_carried_prop_shoves_another_one_instead_of_passing_into_it() {
     );
     // ...and a lower shelf further along, which stands a second prop at
     // exactly the height the first one is carried at.
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(120.0, 48.0, 0.0), Vec3::new(180.0, 80.0, 40.0)),
@@ -1160,7 +1150,7 @@ fn a_carried_prop_gives_way_when_it_meets_something_it_cannot_move() {
     //
     // The obstacle here is a very heavy prop rather than a wall, deliberately:
     // the reach trace that pulls the hold point back only knows about world
-    // brushes, so a prop is something it cannot see. Whatever keeps the
+    // meshes, so a prop is something it cannot see. Whatever keeps the
     // carried prop out of it has to be the simulation itself.
     use kerosene_engine::engine::EngineConfig;
     use kerosene_entity::Value;
@@ -1175,14 +1165,14 @@ fn a_carried_prop_gives_way_when_it_meets_something_it_cannot_move() {
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
 
     let mut map = corridor_map(false, false);
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(64.0, 48.0, 0.0), Vec3::new(96.0, 80.0, 56.0)),
         "dev/grid",
     );
     // A shelf standing the obstacle at the height the carried prop rides at.
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(112.0, 48.0, 0.0), Vec3::new(180.0, 80.0, 40.0)),
@@ -1311,7 +1301,7 @@ fn open_room_map() -> Map {
         Aabb::new(Vec3::new(0.0, -t, 0.0), Vec3::new(size, 0.0, tall)),
         Aabb::new(Vec3::new(0.0, size, 0.0), Vec3::new(size, size + t, tall)),
     ] {
-        map.add_world_solid(Solid::cube(slab, "dev/grid"));
+        map.add_world_mesh(Mesh::cube(slab, "dev/grid"));
     }
     let id = map.next_id();
     let mut spawn = Entity::new(id, "info_player_start");
@@ -1342,7 +1332,7 @@ fn engine_with_a_carried_prop(
     std::fs::create_dir_all(dir.join("models/props")).unwrap();
 
     let mut map = open_room_map();
-    add_brush_entity(
+    add_entity_with_a_shape(
         &mut map,
         "detail",
         Aabb::new(Vec3::new(300.0, 96.0, 0.0), Vec3::new(332.0, 128.0, 56.0)),
@@ -2424,19 +2414,14 @@ fn loading_a_map_silences_the_one_before_it() {
 // anywhere below the engine: it needs the trace, the entity world and the map
 // geometry all agreeing about where things are.
 
-/// Add a brush entity to a map, with fresh ids for it and its solid.
-fn add_brush_entity(map: &mut Map, classname: &str, bounds: Aabb, material: &str) -> usize {
+/// Add a entity with a shape to a map, with fresh ids for it and its solid.
+fn add_entity_with_a_shape(map: &mut Map, classname: &str, bounds: Aabb, material: &str) -> usize {
     let id = map.next_id();
-    let solid_id = map.next_id();
-    let side_ids: Vec<u32> = (0..6).map(|_| map.next_id()).collect();
-    let mut solid = Solid::cube(bounds, material);
-    solid.id = solid_id;
-    for (s, sid) in solid.sides.iter_mut().zip(side_ids) {
-        s.id = sid;
-    }
+    let mut mesh = Mesh::cube(bounds, material);
+    map.renumber(&mut mesh);
 
     let mut entity = Entity::new(id, classname);
-    entity.solids.push(solid);
+    entity.meshes.push(mesh);
     map.entities.push(entity);
     map.entities.len() - 1
 }
@@ -2446,7 +2431,7 @@ fn corridor_with_button() -> Map {
     let mut map = corridor_map(true, false);
     // 64 units in front of the spawn, which is inside the default 80-unit
     // reach and outside anything the player is standing in.
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "button",
         Aabb::new(Vec3::new(96.0, 48.0, 32.0), Vec3::new(112.0, 80.0, 96.0)),
@@ -2593,7 +2578,7 @@ fn using_a_wall_does_nothing_and_says_nothing() {
 }
 
 #[test]
-fn a_button_can_switch_a_brush_out_of_the_world() {
+fn a_button_can_switch_a_mesh_out_of_the_world() {
     // The wiring the sample level uses: press the switch, the shutter stops
     // being there. Worth an end-to-end test rather than only a unit one,
     // because "stops being solid" is a fact about the collision world, and
@@ -2601,7 +2586,7 @@ fn a_button_can_switch_a_brush_out_of_the_world() {
     let mut map = corridor_map(false, false);
     // Set into the side wall beside the spawn, which is where a button
     // actually goes: in the corridor proper it would be something to walk into.
-    let switch = add_brush_entity(
+    let switch = add_entity_with_a_shape(
         &mut map,
         "button",
         Aabb::new(Vec3::new(24.0, 112.0, 48.0), Vec3::new(40.0, 128.0, 96.0)),
@@ -2612,9 +2597,9 @@ fn a_button_can_switch_a_brush_out_of_the_world() {
     map.entities[switch].set("wait", "-1");
     map.entities[switch].connect(Connection::new("OnPressed", "shutter", "Toggle"));
 
-    let shutter = add_brush_entity(
+    let shutter = add_entity_with_a_shape(
         &mut map,
-        "brush",
+        "wall",
         Aabb::new(Vec3::new(300.0, 0.0, 0.0), Vec3::new(316.0, 128.0, 128.0)),
         "dev/grid",
     );
@@ -2666,7 +2651,7 @@ fn a_button_can_switch_a_brush_out_of_the_world() {
 /// failure worth catching.
 fn corridor_with_bar(yaw: f32) -> Map {
     let mut map = corridor_map(false, false);
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "rotating",
         Aabb::new(Vec3::new(250.0, 0.0, 0.0), Vec3::new(266.0, 64.0, 128.0)),
@@ -2766,7 +2751,7 @@ fn a_turned_model_is_drawn_where_it_blocks() {
 }
 
 #[test]
-fn a_rotating_brush_actually_turns_while_the_engine_runs() {
+fn a_rotating_mesh_actually_turns_while_the_engine_runs() {
     let mut map = corridor_with_bar(0.0);
     let at = map.entities.len() - 1;
     map.entities[at].set("spawnflags", "1");
@@ -2794,7 +2779,7 @@ fn a_rotating_brush_actually_turns_while_the_engine_runs() {
 #[test]
 fn walking_into_a_trigger_push_throws_the_player() {
     let mut map = corridor_map(false, false);
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "trigger_push",
         Aabb::new(Vec3::new(96.0, 0.0, 0.0), Vec3::new(160.0, 128.0, 64.0)),
@@ -2829,7 +2814,7 @@ fn a_push_adds_to_the_speed_the_player_arrives_with() {
     // Rather than replacing it: running onto a pad should carry you further
     // than stepping onto one, which is the whole appeal of them.
     let mut map = corridor_map(false, false);
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "trigger_push",
         Aabb::new(Vec3::new(96.0, 0.0, 0.0), Vec3::new(160.0, 128.0, 64.0)),
@@ -2864,7 +2849,7 @@ fn a_push_adds_to_the_speed_the_player_arrives_with() {
 #[test]
 fn a_trigger_teleport_moves_the_player_to_what_it_targets() {
     let mut map = corridor_map(false, false);
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "trigger_teleport",
         Aabb::new(Vec3::new(96.0, 0.0, 0.0), Vec3::new(160.0, 128.0, 128.0)),
@@ -2915,7 +2900,7 @@ fn a_teleport_with_no_destination_says_so_rather_than_moving_nowhere() {
     // targetname would walk through the volume and conclude teleports are
     // broken.
     let mut map = corridor_map(false, false);
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "trigger_teleport",
         Aabb::new(Vec3::new(96.0, 0.0, 0.0), Vec3::new(160.0, 128.0, 128.0)),
@@ -2974,7 +2959,7 @@ fn the_sky_is_the_one_the_map_names() {
     let sky_of = |skyname: Option<&str>| {
         let mut map = corridor_map(false, false);
         let panel = Aabb::new(Vec3::new(32.0, 32.0, 120.0), Vec3::new(96.0, 96.0, 128.0));
-        map.add_world_solid(Solid::cube(panel, "tools/skybox"));
+        map.add_world_mesh(Mesh::cube(panel, "tools/skybox"));
         match skyname {
             Some(name) => map.world.set("skyname", name),
             None => map.world.set("skyname", ""),
@@ -3080,10 +3065,10 @@ fn the_suns_brightness_does_not_leak_into_the_sky_tint() {
 #[test]
 fn a_ladder_can_be_climbed_in_a_compiled_map() {
     // End to end because that is where this could break: Cleave has to give
-    // the brush ladder contents, the lump has to survive the round trip, and
+    // the mesh ladder contents, the lump has to survive the round trip, and
     // the collision world has to report a volume that nothing collides with.
     let mut map = corridor_map(false, false);
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "ladder",
         Aabb::new(Vec3::new(16.0, 32.0, 0.0), Vec3::new(80.0, 96.0, 120.0)),
@@ -3124,7 +3109,7 @@ fn a_ladder_does_not_block_the_player() {
     // closed and nothing above would have caught it, because climbing works
     // just as well inside a box.
     let mut map = corridor_map(false, false);
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "ladder",
         Aabb::new(Vec3::new(96.0, 0.0, 0.0), Vec3::new(128.0, 128.0, 128.0)),
@@ -3155,7 +3140,7 @@ fn a_ladder_does_not_block_the_player() {
 fn corridor_with_hurt(damage: &str) -> Map {
     let mut map = corridor_map(false, false);
     // Across the corridor where the player spawns, so it applies at once.
-    let at = add_brush_entity(
+    let at = add_entity_with_a_shape(
         &mut map,
         "trigger_hurt",
         Aabb::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(128.0, 128.0, 128.0)),

@@ -6,7 +6,7 @@
 //! content): a lit box in developer textures, a player start, a crate to
 //! push and a plinth. Nothing in it is a game.
 
-use crate::{Connection, Entity, Map, Solid};
+use crate::{Connection, Entity, Map, Mesh};
 use kerosene_math::{Aabb, Vec3};
 
 /// The name the engine's base content gives the room.
@@ -50,11 +50,11 @@ pub fn room(with_pickup: bool) -> Map {
         ),
     ];
     for (bounds, material) in shell {
-        map.add_world_solid(Solid::cube(bounds, material));
+        map.add_world_mesh(Mesh::cube(bounds, material));
     }
     // A plinth for the pickup to sit on, across the room from the start.
     let plinth = Aabb::new(Vec3::new(576.0, 224.0, 0.0), Vec3::new(640.0, 288.0, 32.0));
-    map.add_world_solid(Solid::cube(plinth, "dev/orange"));
+    map.add_world_mesh(Mesh::cube(plinth, "dev/orange"));
 
     let point = |map: &mut Map, class: &str, at: Vec3, keys: &[(&str, &str)]| {
         let id = map.next_id();
@@ -104,19 +104,13 @@ pub fn room(with_pickup: bool) -> Map {
             &[("targetname", "gem"), ("item", "gem")],
         );
         // The trigger around the plinth, handing the gem to whoever walks in.
-        let entity = map.next_id();
-        let solid = map.next_id();
-        let sides: Vec<u32> = (0..6).map(|_| map.next_id()).collect();
-        let mut brush = Solid::cube(
+        let mut zone = Mesh::cube(
             Aabb::new(Vec3::new(528.0, 176.0, 0.0), Vec3::new(688.0, 336.0, 128.0)),
             "tools/trigger",
         );
-        brush.id = solid;
-        for (side, id) in brush.sides.iter_mut().zip(sides) {
-            side.id = id;
-        }
-        let mut trigger = Entity::new(entity, "trigger_once");
-        trigger.solids.push(brush);
+        let mut trigger = Entity::new(map.next_id(), "trigger_once");
+        map.renumber(&mut zone);
+        trigger.meshes.push(zone);
         trigger.connect(Connection::new("OnTrigger", "gem", "Pickup"));
         map.entities.push(trigger);
     }

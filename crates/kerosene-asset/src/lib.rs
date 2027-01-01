@@ -44,14 +44,14 @@ pub mod ext {
     pub const MATERIAL: &str = "kmat";
     pub const MATERIAL_COMPILED: &str = "kmat_c";
     pub const MODEL: &str = "kmdl";
-    pub const MAP_SOURCE: &str = "kmap";
+    pub const MAP_SOURCE: &str = "kscene";
     pub const MAP_COMPILED: &str = "kscene_c";
     pub const ARCHIVE: &str = "vault";
 }
 
 /// Where a compiled material lives, given the name geometry refers to it by.
 ///
-/// Brush faces store `dev/grid`; the file is `materials/dev/grid.kmat_c`.
+/// Faces store `dev/grid`; the file is `materials/dev/grid.kmat_c`.
 /// The prefix and extension are added here rather than being written into
 /// every map, so content can be reorganised without rewriting geometry.
 pub fn material_path(name: &str) -> String {

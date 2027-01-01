@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Trigger volumes.
 //!
-//! A trigger is a brush that is not solid but that traces can find. When
+//! A trigger is a shape that is not solid but that traces can find. When
 //! something enters it, it fires `OnStartTouch`; when the last thing leaves,
 //! `OnEndTouch`. That is the whole mechanism behind almost every scripted
 //! moment in a Source game.

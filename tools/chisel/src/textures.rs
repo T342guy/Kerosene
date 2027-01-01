@@ -28,7 +28,7 @@ pub struct Level {
 impl Level {
     /// Sample at integer texel coordinates, wrapping.
     ///
-    /// Wrapping rather than clamping because that is what a brush face does:
+    /// Wrapping rather than clamping because that is what a mesh face does:
     /// a wall wider than its texture repeats it, and the whole point of a
     /// measurement texture is to count the repeats.
     #[inline]

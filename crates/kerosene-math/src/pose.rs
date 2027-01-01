@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Where a rigid body is and which way it faces.
 //!
-//! Brush models used to carry a position and nothing else, which was enough
+//! Moving geometry used to carry a position and nothing else, which was enough
 //! while the only movers were doors that slide. It stops being enough the
-//! moment anything turns: a rotating brush, a platform on a curved track, a
+//! moment anything turns: a rotating mesh, a platform on a curved track, a
 //! prop that has fallen over. All three need the same thing, and all three
 //! need the *renderer* and the *collision* to agree about it, which is the
 //! real reason this is a type rather than two fields passed around in pairs.
@@ -45,7 +45,7 @@ impl Pose {
 
     /// Whether this pose turns anything.
     ///
-    /// Worth asking: the overwhelming majority of brush models never rotate,
+    /// Worth asking: the overwhelming majority of them never rotate,
     /// and the untuned path for them is a vector add rather than a matrix
     /// multiply and a transpose.
     pub fn is_rotated(&self) -> bool {

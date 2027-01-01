@@ -82,7 +82,7 @@ pub(crate) fn shading_for(normal: Vec3) -> f32 {
 
 /// How solid a face is drawn, given its material.
 ///
-/// Tool brushes are see-through, because that is what they are: a trigger
+/// Tool meshes are see-through, because that is what they are: a trigger
 /// volume is a region, not a wall, and one drawn opaque hides the room it is
 /// meant to be sitting in. Drawing them solid made a level with triggers in it
 /// impossible to work in -- which is the same reason Hammer draws them this
@@ -114,7 +114,7 @@ pub enum Shading {
     /// shape when a texture is busy.
     Flat,
     /// Untextured grey, so geometry is all that is visible. For hunting a
-    /// gap or a brush in the wrong place.
+    /// gap or a mesh in the wrong place.
     Shaded,
     /// Each face coloured by its walkmap rule -- allow, deny, avoid, always --
     /// so a designer can read where NPCs may go without compiling.
@@ -257,13 +257,16 @@ pub fn render_with(
         b_solid.cmp(&a_solid).then(b.depth.total_cmp(&a.depth))
     });
 
+    // Picking one face out of a mesh has to show, and would not if the whole
+    // mesh were tinted for being selected.
+    let by_face = faces.iter().any(|f| f.face_selected);
     for (index, face) in faces.into_iter().enumerate() {
         let shade = shading_for(face.normal);
         let opacity = opacity_for(&face.material);
 
         // A selected face is tinted rather than replaced, so what it is
         // textured with is still readable while it is being worked on.
-        let tint = if face.face_selected || face.selected {
+        let tint = if face.face_selected || (face.selected && !by_face) {
             Some(colors::SELECTED)
         } else {
             None
@@ -287,7 +290,7 @@ pub fn render_with(
                 (None, Shading::Textured | Shading::Flat) => {
                     TextureCache::fallback_colour(&face.material)
                 }
-                _ => [colors::BRUSH.r(), colors::BRUSH.g(), colors::BRUSH.b()],
+                _ => [colors::MESH.r(), colors::MESH.g(), colors::MESH.b()],
             },
         };
         // Flat mode wants the average, not the pixels.
@@ -665,8 +668,8 @@ fn plot(image: &mut Image, depth: &mut [f32], x: i64, y: i64, z: f32, color: [u8
 }
 
 /// A pale, even tint for the placement ghost -- deliberately not any
-/// material's own colour, so it reads as a preview and not as a brush that
-/// has already been placed.
+/// material's own colour, so it reads as a preview and not as something
+/// that has already been placed.
 const GHOST_TINT: [u8; 3] = [200, 220, 255];
 
 fn draw_ghost(

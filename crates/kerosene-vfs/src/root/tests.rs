@@ -59,7 +59,7 @@ fn an_explicit_root_wins_even_when_it_looks_wrong() {
     project(&dir.join("real"));
     let found = find(
         Some(&dir.join("elsewhere")),
-        Some(&dir.join("real/maps/x.kmap")),
+        Some(&dir.join("real/maps/x.kscene")),
     )
     .expect("an explicit path is always taken");
     assert_eq!(found.root, dir.join("elsewhere"));
@@ -73,7 +73,7 @@ fn a_map_finds_the_tree_it_lives_in() {
     // find that map's content, not the content of wherever a shell was.
     let dir = scratch("beside");
     project(&dir);
-    let map = dir.join("maps/level.kmap");
+    let map = dir.join("maps/level.kscene");
     std::fs::write(&map, "").unwrap();
 
     let found = find(None, Some(&map)).expect("found from the map");
@@ -84,12 +84,12 @@ fn a_map_finds_the_tree_it_lives_in() {
 
 #[test]
 fn a_map_in_a_repository_finds_the_content_directory() {
-    // The layout this repository has: `<repo>/content/maps/x.kmap`, with
+    // The layout this repository has: `<repo>/content/maps/x.kscene`, with
     // the root one level in rather than at the top.
     let dir = scratch("repo");
     project(&dir.join("content"));
     std::fs::create_dir_all(dir.join("crates")).unwrap();
-    let map = dir.join("content/maps/level.kmap");
+    let map = dir.join("content/maps/level.kscene");
     std::fs::write(&map, "").unwrap();
 
     assert_eq!(find(None, Some(&map)).unwrap().root, dir.join("content"));
@@ -103,7 +103,7 @@ fn it_climbs_out_of_a_subdirectory() {
     project(&dir);
     let deep = dir.join("maps/chapter1/act2");
     std::fs::create_dir_all(&deep).unwrap();
-    let map = deep.join("level.kmap");
+    let map = deep.join("level.kscene");
     std::fs::write(&map, "").unwrap();
 
     assert_eq!(find(None, Some(&map)).unwrap().root, dir);
@@ -144,7 +144,7 @@ fn with_no_map_it_still_looks_around() {
 fn what_it_found_is_something_a_person_can_read() {
     let dir = scratch("describe");
     project(&dir);
-    let text = describe(&find(None, Some(&dir.join("maps/x.kmap"))));
+    let text = describe(&find(None, Some(&dir.join("maps/x.kscene"))));
     assert!(text.contains(&dir.display().to_string()), "{text}");
     assert!(text.contains("next to the map"), "{text}");
 
@@ -162,7 +162,7 @@ fn the_repositorys_own_content_tree_is_found_from_a_map_in_it() {
     // `.kdef` marker (the class definitions are compiled into the game
     // crate), so discovery falls back to `maps/` + `materials/`.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let map = repo.join("content/maps/kerosene_room.kmap");
+    let map = repo.join("content/maps/kerosene_room.kscene");
     assert!(map.exists(), "the repository ships {}", map.display());
 
     let found = find(None, Some(&map)).expect("the room's content is findable");
@@ -188,7 +188,7 @@ fn a_project_file_names_the_content_and_the_search_stops_guessing() {
     )
     .unwrap();
 
-    let found = find(None, Some(&dir.join("maps/x.kmap"))).unwrap();
+    let found = find(None, Some(&dir.join("maps/x.kscene"))).unwrap();
     assert_eq!(found.root, dir.join("elsewhere"));
     assert_eq!(
         found.project.as_ref().map(|p| p.path.clone()),
@@ -210,7 +210,7 @@ fn a_project_further_up_beats_a_content_tree_closer_down() {
     let deep = dir.join("a/b/c");
     project(&deep);
 
-    let found = find(None, Some(&deep.join("maps/x.kmap"))).unwrap();
+    let found = find(None, Some(&deep.join("maps/x.kscene"))).unwrap();
     assert_eq!(found.root, dir.join("real"));
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -227,7 +227,7 @@ fn an_explicit_content_directory_still_beats_a_project_file() {
 
     let asked = dir.join("what/i/asked/for");
     std::fs::create_dir_all(&asked).unwrap();
-    let found = find(Some(&asked), Some(&dir.join("maps/x.kmap"))).unwrap();
+    let found = find(Some(&asked), Some(&dir.join("maps/x.kscene"))).unwrap();
     assert_eq!(found.root, asked);
     // The project is still read for what else it says, without moving the
     // root: a game package named there is what the tools launch.
@@ -246,7 +246,7 @@ fn a_project_file_that_will_not_parse_falls_through_to_the_search() {
     project(&dir);
     std::fs::write(dir.join("game.kproj"), "project { \"content\"").unwrap();
 
-    let found = find(None, Some(&dir.join("maps/x.kmap"))).unwrap();
+    let found = find(None, Some(&dir.join("maps/x.kscene"))).unwrap();
     assert_eq!(found.root, dir);
     assert!(found.project.is_none());
 
@@ -259,7 +259,7 @@ fn what_it_found_names_the_project_file_when_one_decided_it() {
     std::fs::create_dir_all(dir.join("content/maps")).unwrap();
     std::fs::write(dir.join("game.kproj"), "project { }").unwrap();
 
-    let text = describe(&find(None, Some(&dir.join("content/maps/x.kmap"))));
+    let text = describe(&find(None, Some(&dir.join("content/maps/x.kscene"))));
     assert!(text.contains("game.kproj"), "{text}");
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -274,7 +274,7 @@ fn a_map_sitting_in_its_own_content_tree_is_not_claimed_by_a_project_elsewhere()
     let dir = scratch("nearness");
     project(&dir);
 
-    let found = find(None, Some(&dir.join("maps/x.kmap"))).unwrap();
+    let found = find(None, Some(&dir.join("maps/x.kscene"))).unwrap();
     assert_eq!(found.root, dir);
     assert!(found.project.is_none());
 

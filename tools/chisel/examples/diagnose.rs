@@ -2,13 +2,13 @@
 //! What Chisel sees when it starts, without opening a window.
 //!
 //! ```text
-//! cargo run -p kerosene-chisel --example diagnose -- [map.kmap] [--content <dir>] [--build]
+//! cargo run -p kerosene-chisel --example diagnose -- [map.kscene] [--content <dir>] [--build]
 //! ```
 //!
 //! For the one question a level editor cannot answer for itself: *why is there
 //! nothing in here?* An editor that found no content looks identical to one
 //! whose content is empty -- three hard-coded class names, flat-coloured
-//! brushes -- so this prints the search it did, what it landed on, and what
+//! meshes -- so this prints the search it did, what it landed on, and what
 //! came out of it. It takes the same arguments Chisel does and runs the same
 //! discovery, so its answer is the editor's answer.
 //!
@@ -49,7 +49,7 @@ fn main() {
     println!("status       : {}", app.status);
     println!("schema       : {} classes", app.schema.len());
     println!("point classes: {:?}", app.point_classes());
-    println!("brush classes: {:?}", app.brush_classes());
+    println!("mesh classes: {:?}", app.mesh_classes());
     println!(
         "materials    : {} -> {:?}",
         app.materials.len(),
@@ -77,7 +77,7 @@ fn main() {
     );
 
     // Which maps exist, and which of them the game could actually load. A
-    // `.kmap` is a source file; only a `.kscene_c` is a level.
+    // `.kscene` is a source file; only a `.kscene_c` is a level.
     let maps = chisel::files::maps_in(&root);
     println!("maps         : {}", maps.len());
     for map in &maps {

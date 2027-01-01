@@ -4,12 +4,12 @@ use glam::Vec3;
 
 /// A convex polygon in 3D, stored as an ordered ring of points.
 ///
-/// Windings are the working currency of the map compiler: every brush face
+/// Windings are the working currency of the map compiler: every mesh face
 /// starts as an infinite plane, gets cut down to a polygon by its sibling
 /// faces, and may be cut again where something covers part of it.
 ///
 /// **Point order is clockwise when viewed from the front** (the side the
-/// normal points at), matching the `.map`/`.kmap` brush convention. Renderers
+/// normal points at), matching the `.map`/`.kscene` convention. Renderers
 /// that want counter-clockwise triangles must reverse, and
 /// [`Winding::triangulate_ccw`] does exactly that.
 #[derive(Clone, Debug, PartialEq)]
@@ -332,7 +332,7 @@ impl Winding {
 
     /// Triangle indices into `points`, wound counter-clockwise from the front.
     ///
-    /// Windings are stored clockwise (the brush-file convention) but GPUs
+    /// Windings are stored clockwise (the map-file convention) but GPUs
     /// default to counter-clockwise front faces, so the fan is emitted in
     /// reverse here rather than making every call site remember.
     pub fn triangulate_ccw(&self) -> Vec<[u32; 3]> {

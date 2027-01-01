@@ -2,7 +2,7 @@
 use super::*;
 use crate::{Options, compile};
 use kerosene_kv::KeyValues;
-use kerosene_map::Solid;
+use kerosene_map::Mesh;
 use kerosene_world::contents::SOLID;
 
 /// A frame, a door in it with a lamp on that, a lever that opens the door and
@@ -22,15 +22,15 @@ entity { "classname" "prop_physics" "origin" "100 0 16" "model" "props/crate" }
 "#,
     )
     .unwrap();
-    map.add_world_solid(block([0.0, 0.0, 0.0], [16.0, 32.0, 128.0]));
+    map.add_world_mesh(block([0.0, 0.0, 0.0], [16.0, 32.0, 128.0]));
     map.entities[0]
-        .solids
+        .meshes
         .push(block([16.0, 8.0, 0.0], [48.0, 16.0, 128.0]));
     map
 }
 
-fn block(min: [f32; 3], max: [f32; 3]) -> Solid {
-    Solid::cube(Aabb::new(min.into(), max.into()), "dev/wall")
+fn block(min: [f32; 3], max: [f32; 3]) -> Mesh {
+    Mesh::cube(Aabb::new(min.into(), max.into()), "dev/wall")
 }
 
 fn instance(map: &mut Map, scene: &str, keys: &[(&str, &str)]) {
@@ -172,7 +172,7 @@ fn a_light_tips_over_with_the_prefab_it_is_in() {
 #[test]
 fn a_baked_prefab_is_part_of_the_level_and_a_streamed_one_a_section() {
     let mut map = Map::new();
-    map.add_world_solid(block([-500.0, -500.0, -16.0], [500.0, 500.0, 0.0]));
+    map.add_world_mesh(block([-500.0, -500.0, -16.0], [500.0, 500.0, 0.0]));
     let turned = ("angles", "0 45 0");
     instance(&mut map, "prefabs/gate", &[("targetname", "a"), turned]);
     let far = [("origin", "300 0 0"), ("mode", "streamed")];
@@ -232,9 +232,9 @@ fn a_level_is_made_from_its_own_file_and_its_prefabs() {
     instance(&mut level, "Prefabs\\Yard", &[]);
     instance(&mut level, "prefabs/later", &[("mode", "live")]);
     let found = [
-        write("level.kmap", &level),
-        write("prefabs/yard.kmap", &yard),
-        write("prefabs/gate.kmap", &gate()),
+        write("level.kscene", &level),
+        write("prefabs/yard.kscene", &yard),
+        write("prefabs/gate.kscene", &gate()),
     ];
     assert_eq!(sources(&found[0], &dir), found);
     let _ = std::fs::remove_dir_all(&dir);
@@ -243,7 +243,7 @@ fn a_level_is_made_from_its_own_file_and_its_prefabs() {
 #[test]
 fn a_prefab_is_not_warned_about_for_standing_on_the_floor() {
     let mut map = Map::new();
-    map.add_world_solid(block([-512.0, -512.0, -16.0], [512.0, 512.0, 0.0]));
+    map.add_world_mesh(block([-512.0, -512.0, -16.0], [512.0, 512.0, 0.0]));
     instance(&mut map, "prefabs/gate", &[("mode", "live")]);
     let warned = |map: &Map| -> Vec<String> {
         let out = compile(map, &Options::default()).unwrap();

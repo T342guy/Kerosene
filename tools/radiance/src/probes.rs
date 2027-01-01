@@ -34,7 +34,7 @@ pub struct ProbeStats {
     /// Probes whose origin is inside a wall. They are kept -- removing one
     /// would renumber the rest -- but they see nothing.
     pub buried: usize,
-    /// Rays that hit something no face could be found for, such as a brush
+    /// Rays that hit something no face could be found for, such as a mesh
     /// entity. Drawn black.
     pub unresolved: usize,
     pub texels: usize,
@@ -222,7 +222,7 @@ entity { "classname" "env_cubemap" "origin" "-4 5 64" }
             ([250.0, 0.0, 0.0], [262.0, 256.0, 128.0]),
         ] {
             let b = kerosene_math::Aabb::new(Vec3::from_array(lo), Vec3::from_array(hi));
-            map.add_world_solid(kerosene_map::Solid::cube(b, "dev/wall"));
+            map.add_world_mesh(kerosene_map::Mesh::cube(b, "dev/wall"));
         }
         for (at, light) in [
             ("120 128 100", "255 0 0 4000"),

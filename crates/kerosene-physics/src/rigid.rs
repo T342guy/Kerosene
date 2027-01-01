@@ -455,7 +455,7 @@ impl PhysicsWorld {
     /// Take a body out of the simulation, or put it back where it is.
     ///
     /// A disabled body keeps its handle and its place but touches nothing,
-    /// which is what a brush switched off by entity I/O is. Anything asleep
+    /// which is what a wall switched off by entity I/O is. Anything asleep
     /// against it wakes, so a crate on a floor that vanishes falls.
     pub fn set_enabled(&mut self, body: Body, enabled: bool) {
         if enabled == b3::body::body_is_enabled(&self.world, body.0) {

@@ -11,7 +11,7 @@ use std::fmt;
 /// * `roll` rotates about the X (forward) axis, positive rolling right.
 ///
 /// The inverted pitch is a Quake inheritance. It is preserved deliberately:
-/// every `.kmap` angle key, every entity `angles` value and every recorded
+/// every `.kscene` angle key, every entity `angles` value and every recorded
 /// view angle in the wild assumes it.
 #[derive(Clone, Copy, PartialEq, Default, bevy_reflect::Reflect)]
 #[reflect(Clone, PartialEq, Default)]

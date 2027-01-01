@@ -2,7 +2,7 @@
 //! `.kmat` -- material definitions, the VMT analogue.
 //!
 //! A material says which shader draws a surface and what to feed it. The
-//! indirection matters: brush faces and models reference *materials*, never
+//! indirection matters: faces and models reference *materials*, never
 //! textures, so retexturing a level or making every metal surface reflective
 //! is one file change rather than a hunt through geometry.
 //!

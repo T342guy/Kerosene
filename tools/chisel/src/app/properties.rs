@@ -15,8 +15,8 @@ impl ChiselApp {
         if let Some(edit) = self.properties.as_mut() {
             edit.commit(&mut self.document, "edit properties");
         }
-        if let Some(edit) = self.brush_properties.as_mut() {
-            edit.commit(&mut self.document, "edit brush keys");
+        if let Some(edit) = self.mesh_properties.as_mut() {
+            edit.commit(&mut self.document, "edit mesh keys");
         }
     }
 
@@ -25,8 +25,8 @@ impl ChiselApp {
     /// What the key-value editors edit, given the selection.
     ///
     /// Faces when any are selected; otherwise entities -- the selected ones
-    /// and the brush entities the selected brushes belong to; otherwise the
-    /// selected brushes themselves; and with nothing selected, the world,
+    /// and those the selected meshes belong to; otherwise the selected
+    /// meshes themselves; and with nothing selected, the world,
     /// which is where the skybox and the like live.
     pub(super) fn properties_targets(&self) -> Vec<TargetId> {
         let selection = &self.document.selection;
@@ -35,12 +35,12 @@ impl ChiselApp {
             faces.sort_unstable();
             return faces
                 .into_iter()
-                .map(|(solid, side)| TargetId::Face(solid, side))
+                .map(|(mesh, face)| TargetId::Face(mesh, face))
                 .collect();
         }
         let mut entities: Vec<u32> = selection.entities.iter().copied().collect();
-        for &solid in &selection.solids {
-            if let Some(owner) = self.document.map.owner_of_solid(solid)
+        for &mesh in &selection.meshes {
+            if let Some(owner) = self.document.map.owner_of(mesh)
                 && !entities.contains(&owner.id)
             {
                 entities.push(owner.id);
@@ -50,24 +50,22 @@ impl ChiselApp {
             entities.sort_unstable();
             return entities.into_iter().map(TargetId::Entity).collect();
         }
-        let mut solids: Vec<u32> = selection.solids.iter().copied().collect();
-        if !solids.is_empty() {
-            solids.sort_unstable();
-            return solids.into_iter().map(TargetId::Solid).collect();
+        if !selection.meshes.is_empty() {
+            return self.mesh_targets();
         }
         vec![TargetId::Entity(self.document.map.world.id)]
     }
 
-    /// The selected brushes, for their own keys, when the main editor is
-    /// on the entity they belong to.
-    pub(super) fn brush_targets(&self) -> Vec<TargetId> {
-        let mut solids: Vec<u32> = self.document.selection.solids.iter().copied().collect();
-        solids.sort_unstable();
-        solids.into_iter().map(TargetId::Solid).collect()
+    /// The selected meshes, for their own keys, when the main editor is on
+    /// the entity they belong to.
+    pub(super) fn mesh_targets(&self) -> Vec<TargetId> {
+        let mut meshes: Vec<u32> = self.document.selection.meshes.iter().copied().collect();
+        meshes.sort_unstable();
+        meshes.into_iter().map(TargetId::Mesh).collect()
     }
 
     /// A short description of a target list for a heading: `door`,
-    /// `3 entities`, `2 brushes`, `1 face`.
+    /// `3 entities`, `2 meshes`, `1 face`.
     pub(super) fn describe_targets(&self, targets: &[TargetId]) -> String {
         let plural = |n: usize, one: &str, many: &str| {
             if n == 1 {
@@ -83,11 +81,11 @@ impl ChiselApp {
                 .find_entity(*id)
                 .map(|e| e.classname().to_string())
                 .unwrap_or_default(),
-            [TargetId::Solid(_)] => "brush".to_string(),
+            [TargetId::Mesh(_)] => "mesh".to_string(),
             [TargetId::Face(..)] => "face".to_string(),
             many => match many[0] {
                 TargetId::Entity(_) => plural(many.len(), "entity", "entities"),
-                TargetId::Solid(_) => plural(many.len(), "brush", "brushes"),
+                TargetId::Mesh(_) => plural(many.len(), "mesh", "meshes"),
                 TargetId::Face(..) => plural(many.len(), "face", "faces"),
             },
         }
@@ -278,7 +276,7 @@ impl ChiselApp {
         commit
     }
 
-    /// The add-a-key row: any keyvalue, on any brush, face or entity.
+    /// The add-a-key row: any keyvalue, on any mesh, face or entity.
     pub(super) fn property_window_footer(&mut self, ui: &mut egui::Ui) -> bool {
         let mut commit = false;
         ui.horizontal(|ui| {
@@ -332,62 +330,48 @@ impl ChiselApp {
             .then(|| PropertyEdit::build(&self.document, &self.schema, targets));
     }
 
-    /// The same, for the brushes of a brush entity.
-    pub(super) fn sync_brush_properties(&mut self, targets: Vec<TargetId>) {
+    /// The same, for meshes picked out of an entity.
+    pub(super) fn sync_mesh_properties(&mut self, targets: Vec<TargetId>) {
         let revision = self.document.revision();
-        if let Some(edit) = self.brush_properties.as_ref()
+        if let Some(edit) = self.mesh_properties.as_ref()
             && edit.targets == targets
             && (edit.dirty || edit.editor_dirty || edit.revision == revision)
         {
             return;
         }
-        if let Some(edit) = self.brush_properties.as_mut() {
-            edit.commit(&mut self.document, "edit brush keys");
+        if let Some(edit) = self.mesh_properties.as_mut() {
+            edit.commit(&mut self.document, "edit mesh keys");
         }
-        self.brush_properties = (!targets.is_empty())
+        self.mesh_properties = (!targets.is_empty())
             .then(|| PropertyEdit::build(&self.document, &self.schema, targets));
     }
 
-    /// Pick whatever is at a pane point and select it, used by right-click.
-    pub(super) fn select_at(&mut self, index: usize, x: f32, y: f32) {
-        let kind = self.viewports[index].kind;
-        if kind.is_2d() {
-            let viewport = self.viewports[index].clone();
-            let axis = kind.axes().2;
-            let depth = self
-                .document
-                .selection_bounds()
-                .map(|b| b.min[axis])
-                .unwrap_or(0.0);
-            let point = self
-                .document
-                .grid
-                .snap_point(viewport.screen_to_world(x, y, depth));
+    /// Select whatever is at a pane point, or with `add` put it with what is
+    /// selected already -- or take it out, if it is.
+    pub(super) fn select_at(&mut self, index: usize, x: f32, y: f32, add: bool) {
+        let viewport = self.viewports[index].clone();
+        if viewport.kind.is_2d() {
+            let point = viewport.screen_to_world(x, y, 0.0);
             draw::apply_action(
                 &mut self.document,
                 &viewport,
-                crate::tools::ToolAction::PickAt(point, false),
+                crate::tools::ToolAction::PickAt(point, add),
             );
-        } else {
-            let (origin, direction) = self.viewports[index].pick_ray(x, y);
+            return;
+        }
+        if !add {
             self.document.selection.clear();
-            if let Some(id) = crate::tools::pick_solid_3d(&self.document, origin, direction) {
-                let owner = self
-                    .document
-                    .map
-                    .all_solids()
-                    .find(|(_, s)| s.id == id)
-                    .map(|(e, _)| (e.id, e.is_brush_entity() && e.classname() != "worldspawn"));
-                match owner {
-                    Some((entity, true)) => {
-                        self.document.selection.entities.insert(entity);
-                    }
-                    _ => {
-                        self.document.selection.solids.insert(id);
-                    }
-                }
-                self.document.expand_selection_groups();
+        }
+        let (origin, direction) = viewport.pick_ray(x, y);
+        let entity_box = |e: &kerosene_map::Entity| self.entity_box(e);
+        match crate::tools::hit_3d(&self.document, origin, direction, &entity_box) {
+            Some((_, crate::tools::Hit::Entity(id))) => {
+                draw::pick_entity(&mut self.document, id, add)
             }
+            Some((_, crate::tools::Hit::Face { mesh, .. })) => {
+                draw::pick_mesh(&mut self.document, mesh, add)
+            }
+            None => {}
         }
     }
 
@@ -402,32 +386,23 @@ impl ChiselApp {
             ui.close();
         }
 
-        // Brushes are what a designer has under the cursor most of the time,
-        // so the same menu offers the types a brush can be.
-        let is_brush = !self.document.selection.solids.is_empty()
-            || self.document.selected_brush_class().is_some();
-        if is_brush {
+        // Meshes are what a designer has under the cursor most of the time,
+        // so the same menu offers what one can be.
+        if !self.document.selected_mesh_ids().is_empty() {
             ui.separator();
-            let classes = self.brush_classes();
-            ui.menu_button("tie to entity", |ui| {
-                if ui.button("world geometry").clicked() {
-                    self.document.set_brush_class(None);
+            let classes = self.mesh_classes();
+            ui.menu_button("make it a", |ui| {
+                if ui.button("part of the world").clicked() {
+                    self.document.set_mesh_class(None);
                     ui.close();
                 }
                 for class in &classes {
                     if ui.button(class).clicked() {
-                        self.document.set_brush_class(Some(class));
+                        self.document.set_mesh_class(Some(class));
                         ui.close();
                     }
                 }
             });
-            if self.document.selected_brush_class().is_some()
-                && ui.button("move brushes back to world").clicked()
-            {
-                let n = self.document.untie_to_world();
-                self.status = format!("moved {n} brushes to the world");
-                ui.close();
-            }
         }
 
         if !self.document.selection.is_empty() {

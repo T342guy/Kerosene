@@ -5,15 +5,17 @@
 //! from the UI, means "what does dragging in the block tool do" is a question
 //! with a testable answer rather than something you find out by clicking.
 
-use crate::document::Document;
+use crate::document::{Document, SelectMode};
 use crate::viewport::{Viewport, ray_box};
-use kerosene_math::{Aabb, Plane, Vec3, Winding};
+use kerosene_map::{Mesh, polygon_normal, shapes};
+use kerosene_math::{Aabb, Plane, Vec3};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ToolKind {
     /// Click to select, drag to move, shift-click to add.
     #[default]
     Select,
-    /// Drag out a box brush.
+    /// Drag out a box.
     Block,
     /// Drag out something that is not a box: a wedge, a cylinder, an arch.
     Shape,
@@ -125,7 +127,7 @@ impl TextureMode {
 
 /// What the texture tool selects when it clicks.
 ///
-/// A face, or the whole brush. The two are orthogonal to [`TextureMode`]:
+/// A face, or the whole mesh. The two are orthogonal to [`TextureMode`]:
 /// that decides *when* material is applied, this decides *what* is selected.
 /// Some tools only make sense for one of these -- the face editor edits a
 /// face -- and a tool may ignore the distinction when it does not apply.
@@ -134,29 +136,29 @@ pub enum TextureTarget {
     /// Click selects the single face under the pointer.
     #[default]
     SingleFace,
-    /// Click selects the whole brush -- or the entity that owns it.
-    WholeBrush,
+    /// Click selects the whole mesh -- or the entity that owns it.
+    WholeMesh,
 }
 
 impl TextureTarget {
     pub fn label(self) -> &'static str {
         match self {
             TextureTarget::SingleFace => "single face",
-            TextureTarget::WholeBrush => "whole brush",
+            TextureTarget::WholeMesh => "whole mesh",
         }
     }
 
     pub fn describe(self) -> &'static str {
         match self {
             TextureTarget::SingleFace => "A click selects the one face under the pointer.",
-            TextureTarget::WholeBrush => {
-                "A click selects the whole brush -- or the entity that owns it, for a door."
+            TextureTarget::WholeMesh => {
+                "A click selects the whole mesh -- or the entity that owns it, for a door."
             }
         }
     }
 
     pub fn all() -> [TextureTarget; 2] {
-        [TextureTarget::SingleFace, TextureTarget::WholeBrush]
+        [TextureTarget::SingleFace, TextureTarget::WholeMesh]
     }
 }
 
@@ -179,7 +181,7 @@ pub struct Drag {
     /// A resize is a ratio against the size it started at, so the size it
     /// started at has to be remembered. Reading it live would compound every
     /// frame's scaling into the next -- a drag of a few pixels would grow the
-    /// brush without limit.
+    /// mesh without limit.
     pub from: Option<Aabb>,
     /// The two on-screen axes of the 2D pane the resize began in.
     ///
@@ -222,13 +224,15 @@ pub struct Tool {
     /// Keys every entity the tool places starts with -- a model picked
     /// from the asset browser, say. Cleared when the class changes.
     pub entity_keys: Vec<(String, String)>,
+    /// Whether the select tool picks whole objects or parts of them.
+    pub select_mode: SelectMode,
     /// What the shape tool draws.
-    pub shape: crate::shapes::Shape,
+    pub shape: shapes::Shape,
     /// How many sides it has, how far round it goes, how thick its wall is.
-    pub shape_options: crate::shapes::Options,
+    pub shape_options: shapes::Options,
     /// How the texture tool responds to a click.
     pub texture_mode: TextureMode,
-    /// What the texture tool selects: one face, or the whole brush.
+    /// What the texture tool selects: one face, or the whole mesh.
     pub texture_target: TextureTarget,
     /// Which side the clip tool keeps. The tool's own key cycles it.
     pub clip_mode: crate::document::ClipMode,
@@ -263,11 +267,9 @@ impl Tool {
     pub fn new() -> Tool {
         Tool {
             entity_class: "info_player_start".to_string(),
-            entity_keys: Vec::new(),
-            shape_options: crate::shapes::Options::default(),
-            texture_mode: TextureMode::default(),
-            texture_target: TextureTarget::default(),
-            ..Default::default()
+            // There is a tool for boxes already.
+            shape: shapes::Shape::Cylinder,
+            ..Tool::default()
         }
     }
 
@@ -293,7 +295,7 @@ impl Tool {
 
         // Pressing on one of the selection's grips resizes it; pressing
         // anywhere else does what it always did. Only the select tool, only
-        // in a 2D pane, and only around world brushes: entities cannot be
+        // in a 2D pane, and only around meshes: entities cannot be
         // resized, so a press on an entity never grabs a grip and a drag
         // falls through to a move.
         // While the cordon is being edited its grips take the place of
@@ -305,7 +307,9 @@ impl Tool {
             document.resizable_bounds()
         };
         let (grip, from) = match (self.kind, bounds) {
-            (ToolKind::Select, Some(bounds)) if viewport.kind.is_2d() => {
+            (ToolKind::Select, Some(bounds))
+                if viewport.kind.is_2d() && (cordon || self.select_mode == SelectMode::Object) =>
+            {
                 (handle_at(bounds, viewport, x, y), Some(bounds))
             }
             _ => (None, None),
@@ -410,8 +414,8 @@ pub enum ToolAction {
     /// request.
     CreateShape {
         bounds: Aabb,
-        shape: crate::shapes::Shape,
-        options: crate::shapes::Options,
+        shape: shapes::Shape,
+        options: shapes::Options,
     },
     /// Resize the selection by dragging one of its grips somewhere.
     ///
@@ -487,7 +491,7 @@ impl Handle {
     /// The grip opposite this one -- the corner a drag pivots about.
     ///
     /// Dragging the right edge must hold the left edge still. Anything else
-    /// and the brush walks across the level while you resize it.
+    /// and the mesh walks across the level while you resize it.
     pub fn opposite(self) -> Handle {
         Handle {
             h: -self.h,
@@ -542,7 +546,7 @@ pub fn handle_at(bounds: Aabb, viewport: &Viewport, x: f32, y: f32) -> Option<Ha
 /// components the grip drags and which one holds still.
 ///
 /// Returns `None` when the drag would collapse the selection to nothing.
-/// Nothing is not a size: a brush of zero thickness still exists, still
+/// Nothing is not a size: a mesh of zero thickness still exists, still
 /// compiles, and is invisible in every view -- so the drag is refused at one
 /// grid square rather than allowed to produce one.
 pub fn resize_factor(
@@ -570,8 +574,7 @@ pub fn resize_factor(
         // Dragged past the anchor, or squeezed below the smallest useful
         // size: either way the answer is the minimum, on the side it started.
         // The factor therefore stays positive, so the selection can be made
-        // very small but never pulled inside out -- and an inverted brush is
-        // not a small brush, it is a hole in the world that compiles.
+        // very small but never pulled inside out by dragging too far.
         let size = if now.signum() == was.signum() {
             now.abs().max(minimum)
         } else {
@@ -585,7 +588,7 @@ pub fn resize_factor(
 
 /// Depth to place new geometry at along a 2D view's hidden axis.
 ///
-/// The current selection, if there is one, so that a brush drawn next to
+/// The current selection, if there is one, so that a shape drawn next to
 /// another lands beside it rather than at the origin. That is the behaviour
 /// that makes building in 2D views practical.
 fn default_depth(document: &Document, viewport: &Viewport) -> f32 {
@@ -612,199 +615,100 @@ pub fn entity_placement_point(document: &Document, viewport: &Viewport, x: f32, 
         .snap_point(viewport.screen_to_world(x, y, depth))
 }
 
-/// Where a 3D pick ray places a point entity: on the nearest solid it hits,
-/// or a fixed distance out along it when it hits nothing.
-///
-/// Against bounding boxes rather than exact faces, same as [`pick_solid_3d`]
-/// -- a placement point does not need to be pixel-exact, and a click into
-/// open sky must still place something rather than doing nothing at all.
+/// Where a 3D pick ray places a point entity: on the nearest surface it hits,
+/// or a fixed distance out along it when it hits nothing. A click into open
+/// sky must still place something rather than doing nothing at all.
 pub fn pick_point_3d(document: &Document, origin: Vec3, direction: Vec3) -> Vec3 {
-    let mut nearest: Option<f32> = None;
-    for (_, solid) in document.visible_solids() {
-        if let Some(distance) = ray_box(origin, direction, solid.bounds()) {
-            nearest = Some(nearest.map_or(distance, |d: f32| d.min(distance)));
-        }
-    }
-    origin + direction * nearest.unwrap_or(256.0)
+    let distance = pick_face_3d(document, origin, direction).map(|hit| hit.distance);
+    origin + direction * distance.unwrap_or(256.0)
 }
 
-/// The solid nearest a point in a 2D view, if any.
+/// The mesh under a point in a 2D view, if any.
 ///
-/// Ties break toward the smallest brush: a small detail brush inside a large
-/// room brush is the one you meant to click.
-pub fn pick_solid_2d(document: &Document, point: Vec3, viewport: &Viewport) -> Option<u32> {
+/// Ties break toward the smallest: a crate standing in a large room is the
+/// one you meant to click.
+pub fn pick_mesh_2d(document: &Document, point: Vec3, viewport: &Viewport) -> Option<u32> {
     let (h, v, _) = viewport.kind.axes();
     let mut best: Option<(f32, u32)> = None;
-
-    for (_, solid) in document.visible_solids() {
-        let bounds = solid.bounds();
-        // Only the two axes the view shows: the third is depth, and a 2D view
-        // selects through the whole level.
-        if point[h] < bounds.min[h] || point[h] > bounds.max[h] {
-            continue;
-        }
-        if point[v] < bounds.min[v] || point[v] > bounds.max[v] {
-            continue;
-        }
-
-        let area = (bounds.size()[h] * bounds.size()[v]).max(1.0);
-        if best.is_none_or(|(best_area, _)| area < best_area) {
-            best = Some((area, solid.id));
+    for (_, mesh) in document.visible_meshes() {
+        let size = mesh.bounds().size();
+        let area = (size[h] * size[v]).max(1.0);
+        if best.is_none_or(|(least, _)| area < least) && covers(mesh, point, viewport) {
+            best = Some((area, mesh.id));
         }
     }
     best.map(|(_, id)| id)
 }
 
-/// A solid or a mesh, as a pick found it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Picked {
-    Solid(u32),
-    Mesh(u32),
-}
-
-/// The solid or mesh under a point in a 2D view: whichever is smallest
-/// there, so a mesh sitting on a floor brush can be clicked.
-pub fn pick_2d(document: &Document, point: Vec3, viewport: &Viewport) -> Option<Picked> {
-    let (h, v, _) = viewport.kind.axes();
-    let covers = |bounds: Aabb| {
-        (bounds.min[h]..=bounds.max[h]).contains(&point[h])
-            && (bounds.min[v]..=bounds.max[v]).contains(&point[v])
-    };
-    let area = |bounds: Aabb| (bounds.size()[h] * bounds.size()[v]).max(1.0);
-
-    let mut best: Option<(f32, Picked)> = None;
-    let mut consider = |bounds: Aabb, picked: Picked| {
-        if covers(bounds) && best.is_none_or(|(a, _)| area(bounds) < a) {
-            best = Some((area(bounds), picked));
-        }
-    };
-    for (_, solid) in document.visible_solids() {
-        consider(solid.bounds(), Picked::Solid(solid.id));
+/// Whether a mesh is drawn over a point of a 2D view: not in the hole of a
+/// ring, and not in the corner a ramp leaves empty.
+fn covers(mesh: &Mesh, mut point: Vec3, viewport: &Viewport) -> bool {
+    let (h, v, depth) = viewport.kind.axes();
+    let bounds = mesh.bounds();
+    // Only the two axes the view shows: the third is depth, and a 2D view
+    // selects through the whole level.
+    if point[h] < bounds.min[h]
+        || point[h] > bounds.max[h]
+        || point[v] < bounds.min[v]
+        || point[v] > bounds.max[v]
+    {
+        return false;
     }
-    for mesh in document.visible_meshes() {
-        consider(mesh.bounds(), Picked::Mesh(mesh.id));
+    // Something seen edge on is a line, and the box around it is the line.
+    if bounds.size()[h].min(bounds.size()[v]) < 0.1 {
+        return true;
     }
-    best.map(|(_, p)| p)
-}
-
-/// The solid or mesh a 3D pick ray reaches first. Solids by their bounds, as
-/// [`pick_solid_3d`]; meshes by their actual faces, because a mesh is rarely
-/// the box it sits in -- a ramp's bounds are mostly air.
-pub fn pick_3d(document: &Document, origin: Vec3, direction: Vec3) -> Option<Picked> {
-    let mut best: Option<(f32, Picked)> = None;
-    for (_, solid) in document.visible_solids() {
-        if let Some(d) = ray_box(origin, direction, solid.bounds())
-            && best.is_none_or(|(b, _)| d < b)
-        {
-            best = Some((d, Picked::Solid(solid.id)));
-        }
-    }
-    for mesh in document.visible_meshes() {
-        for face in &mesh.faces {
-            for piece in mesh.face_pieces(face) {
-                let normal = kerosene_map::polygon_normal(&piece);
-                let facing = normal.dot(direction);
-                if facing >= -1e-6 {
-                    continue;
-                }
-                let d = -(normal.dot(origin) - normal.dot(piece[0])) / facing;
-                if d < 0.0 {
-                    continue;
-                }
-                let hit = origin + direction * d;
-                if winding_contains(&Winding::new(piece.clone()), normal, hit)
-                    && best.is_none_or(|(b, _)| d < b)
-                {
-                    best = Some((d, Picked::Mesh(mesh.id)));
-                }
-            }
-        }
-    }
-    best.map(|(_, p)| p)
+    point[depth] = 0.0;
+    let mut towards = Vec3::ZERO;
+    towards[depth] = 1.0;
+    mesh.faces.iter().any(|face| {
+        mesh.face_pieces(face).iter_mut().any(|piece| {
+            piece.iter_mut().for_each(|p| p[depth] = 0.0);
+            polygon_normal(piece) != Vec3::ZERO && contains(piece, towards, point)
+        })
+    })
 }
 
 /// What a 3D ray reaches first, found exactly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
-    /// A point entity, by its box: its model's bounds, or its marker's.
+    /// An entity that is only a place, by its box: its model's bounds, or its
+    /// marker's.
     Entity(u32),
-    /// One face of a brush.
-    Face { solid: u32, side: u32 },
-    /// A mesh.
-    Mesh(u32),
+    /// One face of a mesh, by their ids.
+    Face { mesh: u32, face: u32 },
 }
 
 /// The first thing along a ray, and how far away it is.
 ///
-/// Brushes by their faces rather than their bounds, so what the pointer is
-/// over is what is drawn under it; point entities by `entity_box`, which
-/// the caller answers with a model's bounds where there is one. Picking in
-/// the 3D pane used to test brushes only, which made an entity there
-/// impossible to click.
+/// Meshes by their faces rather than their bounds, so what the pointer is
+/// over is what is drawn under it; entities that are only a place by
+/// `entity_box`, which the caller answers with a model's bounds where there
+/// is one.
 pub fn hit_3d(
     document: &Document,
     origin: Vec3,
     direction: Vec3,
     entity_box: &dyn Fn(&kerosene_map::Entity) -> Aabb,
 ) -> Option<(f32, Hit)> {
-    let mut best: Option<(f32, Hit)> = None;
-    let mut consider = |d: f32, hit: Hit| {
-        if best.is_none_or(|(b, _)| d < b) {
-            best = Some((d, hit));
-        }
-    };
-    if let Some((solid, side)) = pick_face_3d(document, origin, direction)
-        && let Some(d) = face_distance(document, solid, side, origin, direction)
-    {
-        consider(d, Hit::Face { solid, side });
-    }
-    for mesh in document.visible_meshes() {
-        for face in &mesh.faces {
-            for piece in mesh.face_pieces(face) {
-                let normal = kerosene_map::polygon_normal(&piece);
-                let facing = normal.dot(direction);
-                if facing >= -1e-6 {
-                    continue;
-                }
-                let d = -(normal.dot(origin) - normal.dot(piece[0])) / facing;
-                if d >= 0.0
-                    && winding_contains(
-                        &Winding::new(piece.clone()),
-                        normal,
-                        origin + direction * d,
-                    )
-                {
-                    consider(d, Hit::Mesh(mesh.id));
-                }
-            }
-        }
-    }
+    let mut best = pick_face_3d(document, origin, direction).map(
+        |FaceHit {
+             distance,
+             mesh,
+             face,
+         }| (distance, Hit::Face { mesh, face }),
+    );
     for entity in document.visible_point_entities() {
         if let Some(d) = ray_box(origin, direction, entity_box(entity)) {
             // An entity inside a wall's face still wins over the wall: it
             // is small, and the thing you were aiming at.
-            consider((d - 1.0).max(0.0), Hit::Entity(entity.id));
+            let d = (d - 1.0).max(0.0);
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, Hit::Entity(entity.id)));
+            }
         }
     }
     best
-}
-
-/// How far along a ray one brush face is.
-fn face_distance(
-    document: &Document,
-    solid: u32,
-    side: u32,
-    origin: Vec3,
-    direction: Vec3,
-) -> Option<f32> {
-    let plane = document
-        .find_solid(solid)?
-        .sides
-        .iter()
-        .find(|s| s.id == side)?
-        .plane()?;
-    let facing = plane.normal.dot(direction);
-    (facing.abs() > 1e-6).then(|| -(plane.normal.dot(origin) - plane.dist) / facing)
 }
 
 /// The entity nearest a point in a 2D view.
@@ -827,74 +731,76 @@ pub fn pick_entity_2d(document: &Document, point: Vec3, viewport: &Viewport) -> 
     best.map(|(_, id)| id)
 }
 
-/// The solid a 3D pick ray hits first.
-pub fn pick_solid_3d(document: &Document, origin: Vec3, direction: Vec3) -> Option<u32> {
-    let mut best: Option<(f32, u32)> = None;
-    for (_, solid) in document.visible_solids() {
-        let Some(distance) = ray_box(origin, direction, solid.bounds()) else {
+/// A face a ray has hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceHit {
+    pub distance: f32,
+    /// The mesh's id, and the face's.
+    pub mesh: u32,
+    pub face: u32,
+}
+
+/// The mesh a 3D pick ray hits first.
+pub fn pick_mesh_3d(document: &Document, origin: Vec3, direction: Vec3) -> Option<u32> {
+    pick_face_3d(document, origin, direction).map(|hit| hit.mesh)
+}
+
+/// The face a 3D pick ray hits first.
+///
+/// Faces turned away are passed through, so clicking a wall from inside a
+/// room picks the wall you can see and not the one behind you.
+pub fn pick_face_3d(document: &Document, origin: Vec3, direction: Vec3) -> Option<FaceHit> {
+    let mut best: Option<FaceHit> = None;
+    let nearer = |d: f32, best: &Option<FaceHit>| best.is_none_or(|b| d < b.distance);
+    for (_, mesh) in document.visible_meshes() {
+        // The box first: most meshes are nowhere near the ray. A little room
+        // around it, for a mesh that is flat.
+        let Some(reached) = ray_box(origin, direction, mesh.bounds().expanded(0.1)) else {
             continue;
         };
-        if best.is_none_or(|(d, _)| distance < d) {
-            best = Some((distance, solid.id));
+        if !nearer(reached, &best) {
+            continue;
         }
-    }
-    best.map(|(_, id)| id)
-}
-
-/// The face a 3D pick ray hits first, as `(solid id, side id)`.
-///
-/// Against the actual face polygons rather than the brush's bounding box:
-/// picking a *face* is what the texture tool does, and a box hit says nothing
-/// about which of six faces you meant. Back-facing polygons are skipped, so
-/// clicking a wall from inside a room picks the wall you can see and not the
-/// one behind you.
-pub fn pick_face_3d(document: &Document, origin: Vec3, direction: Vec3) -> Option<(u32, u32)> {
-    let mut best: Option<(f32, (u32, u32))> = None;
-    for (_, solid) in document.visible_solids() {
-        for (side, winding) in solid.face_windings() {
-            let Some(plane) = side.plane() else { continue };
-            let facing = plane.normal.dot(direction);
-            // Only faces turned towards the ray, and never one it runs along.
-            if facing >= -1e-6 {
-                continue;
-            }
-
-            let distance = -(plane.normal.dot(origin) - plane.dist) / facing;
-            if distance < 0.0 {
-                continue;
-            }
-            let hit = origin + direction * distance;
-            if !winding_contains(&winding, plane.normal, hit) {
-                continue;
-            }
-            if best.is_none_or(|(d, _)| distance < d) {
-                best = Some((distance, (solid.id, side.id)));
+        for face in &mesh.faces {
+            for piece in mesh.face_pieces(face) {
+                let normal = polygon_normal(&piece);
+                let facing = normal.dot(direction);
+                // Only faces turned towards the ray, and never one it runs
+                // along.
+                if facing >= -1e-6 {
+                    continue;
+                }
+                let distance = normal.dot(piece[0] - origin) / facing;
+                if distance >= 0.0
+                    && nearer(distance, &best)
+                    && contains(&piece, normal, origin + direction * distance)
+                {
+                    best = Some(FaceHit {
+                        distance,
+                        mesh: mesh.id,
+                        face: face.id,
+                    });
+                }
             }
         }
     }
-    best.map(|(_, ids)| ids)
+    best
 }
 
-/// Whether a point on a face's plane is inside the face.
+/// Whether a point in the plane of a convex polygon is inside it.
 ///
-/// The winding is convex, so the point is inside when it falls on the same
-/// side of every edge. Which side that is depends on the winding order, and
-/// this project's is clockwise seen from the front -- so rather than encode
-/// that here and be wrong the day it changes, the first edge that says
-/// anything decides and the rest must agree.
+/// It is when it falls on the same side of every edge. Which side that is
+/// depends on the winding order, and this project's is clockwise seen from
+/// the front -- so rather than encode that here and be wrong the day it
+/// changes, the first edge that says anything decides and the rest must
+/// agree.
 ///
 /// The epsilon lets a click landing exactly on an edge count for one of the
 /// two faces rather than for neither.
-fn winding_contains(winding: &Winding, normal: Vec3, point: Vec3) -> bool {
-    let n = winding.points.len();
-    if n < 3 {
-        return false;
-    }
-
+fn contains(polygon: &[Vec3], normal: Vec3, point: Vec3) -> bool {
     let mut sign = 0.0f32;
-    for i in 0..n {
-        let a = winding.points[i];
-        let b = winding.points[(i + 1) % n];
+    for (i, &a) in polygon.iter().enumerate() {
+        let b = polygon[(i + 1) % polygon.len()];
         let side = (b - a).cross(point - a).dot(normal);
         if side.abs() <= 0.05 {
             continue;
@@ -925,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn dragging_the_block_tool_asks_for_a_brush() {
+    fn dragging_the_block_tool_asks_for_a_mesh() {
         let (document, viewport) = setup();
         let mut tool = Tool {
             kind: ToolKind::Block,
@@ -944,7 +850,7 @@ mod tests {
 
     #[test]
     fn a_click_with_the_block_tool_creates_nothing() {
-        // Otherwise every stray click leaves a one-grid-unit brush behind.
+        // Otherwise every stray click leaves a one-grid-unit mesh behind.
         let (document, viewport) = setup();
         let mut tool = Tool {
             kind: ToolKind::Block,
@@ -1015,8 +921,8 @@ mod tests {
         tool.press(&document, &viewport, 400.0, 300.0);
         tool.drag_to(&document, &viewport, 500.0, 200.0);
         match tool.release(false) {
-            // The top view hides Z; the new brush should sit at the selected
-            // brush's Z rather than back at zero.
+            // The top view hides Z; the new mesh should sit at the selected
+            // mesh's Z rather than back at zero.
             Some(ToolAction::CreateBlock(bounds)) => assert_eq!(bounds.min.z, 128.0),
             other => panic!("{other:?}"),
         }
@@ -1024,16 +930,16 @@ mod tests {
 
     #[test]
     fn picking_in_2d_reaches_through_the_depth_axis() {
-        // A top view must select a brush at any height, not only at z = 0.
+        // A top view must select a mesh at any height, not only at z = 0.
         let (mut document, viewport) = setup();
         let id = document.create_block(Vec3::new(0.0, 0.0, 500.0), Vec3::new(64.0, 64.0, 564.0));
-        let hit = pick_solid_2d(&document, Vec3::new(32.0, 32.0, 0.0), &viewport);
+        let hit = pick_mesh_2d(&document, Vec3::new(32.0, 32.0, 0.0), &viewport);
         assert_eq!(hit, Some(id));
     }
 
     #[test]
-    fn picking_prefers_the_smaller_brush() {
-        // A detail brush inside a room brush is the one you meant to click.
+    fn picking_prefers_the_smaller_mesh() {
+        // A detail mesh inside a room mesh is the one you meant to click.
         let (mut document, viewport) = setup();
         document.create_block(
             Vec3::new(-256.0, -256.0, 0.0),
@@ -1041,7 +947,7 @@ mod tests {
         );
         let small = document.create_block(Vec3::new(0.0, 0.0, 0.0), Vec3::new(32.0, 32.0, 32.0));
         assert_eq!(
-            pick_solid_2d(&document, Vec3::new(16.0, 16.0, 0.0), &viewport),
+            pick_mesh_2d(&document, Vec3::new(16.0, 16.0, 0.0), &viewport),
             Some(small)
         );
     }
@@ -1051,7 +957,7 @@ mod tests {
         let (mut document, viewport) = setup();
         document.create_block(Vec3::ZERO, Vec3::splat(64.0));
         assert_eq!(
-            pick_solid_2d(&document, Vec3::new(1000.0, 1000.0, 0.0), &viewport),
+            pick_mesh_2d(&document, Vec3::new(1000.0, 1000.0, 0.0), &viewport),
             None
         );
     }
@@ -1089,7 +995,7 @@ mod tests {
         // `create_block` snaps to the grid, so the near face may not sit
         // exactly at 100 -- ask the document what it actually built instead
         // of assuming the input survived unrounded.
-        let near_x = document.find_solid(near).unwrap().bounds().min.x;
+        let near_x = document.find_mesh(near).unwrap().bounds().min.x;
         let point = pick_point_3d(&document, Vec3::ZERO, Vec3::X);
         assert_eq!(point.x, near_x, "should land on the near face of {near}");
     }
@@ -1102,13 +1008,13 @@ mod tests {
     }
 
     #[test]
-    fn the_3d_ray_picks_the_nearest_brush() {
+    fn the_3d_ray_picks_the_nearest_mesh() {
         let mut document = Document::new();
         let near =
             document.create_block(Vec3::new(100.0, -32.0, -32.0), Vec3::new(164.0, 32.0, 32.0));
         document.create_block(Vec3::new(400.0, -32.0, -32.0), Vec3::new(464.0, 32.0, 32.0));
-        assert_eq!(pick_solid_3d(&document, Vec3::ZERO, Vec3::X), Some(near));
-        assert_eq!(pick_solid_3d(&document, Vec3::ZERO, -Vec3::X), None);
+        assert_eq!(pick_mesh_3d(&document, Vec3::ZERO, Vec3::X), Some(near));
+        assert_eq!(pick_mesh_3d(&document, Vec3::ZERO, -Vec3::X), None);
     }
 
     #[test]
@@ -1127,7 +1033,7 @@ mod tests {
         let bounds = Aabb::new(Vec3::ZERO, Vec3::splat(128.0));
         let id = document.create_block(bounds.min, bounds.max);
         document.selection.clear();
-        document.selection.solids.insert(id);
+        document.selection.meshes.insert(id);
         (document, viewport, bounds)
     }
 
@@ -1196,7 +1102,7 @@ mod tests {
 
     #[test]
     fn only_the_select_tool_has_grips() {
-        // Dragging a corner with the block tool draws a brush there, which is
+        // Dragging a corner with the block tool draws a mesh there, which is
         // what the block tool is for.
         let (document, viewport, bounds) = with_a_selected_box();
         let mut tool = Tool {
@@ -1226,12 +1132,12 @@ mod tests {
     }
 
     #[test]
-    fn a_brush_entity_never_grabs_a_grip() {
+    fn a_entity_with_a_shape_never_grabs_a_grip() {
         // A door is configured, not stretched: selecting it shows no grips,
         // and a press on its corner is a move, not a resize.
         let (mut document, viewport) = setup();
         document.create_block(Vec3::ZERO, Vec3::splat(128.0));
-        document.tie_to_entity("door").unwrap();
+        document.set_mesh_class(Some("door"));
         let bounds = document.selection_bounds().unwrap();
         let mut tool = Tool::new();
 
@@ -1344,7 +1250,7 @@ mod tests {
 
     #[test]
     fn dragging_a_grip_past_the_far_side_stops_at_the_smallest_size() {
-        // Otherwise the brush turns inside out on the way through, which
+        // Otherwise the mesh turns inside out on the way through, which
         // compiles and produces a hole in the world.
         let (_, viewport, bounds) = with_a_selected_box();
         let grip = Handle { h: 1, v: 1 };
@@ -1424,7 +1330,7 @@ mod tests {
         let (document, viewport) = setup();
         let mut tool = Tool {
             kind: ToolKind::Shape,
-            shape: crate::shapes::Shape::Arch,
+            shape: shapes::Shape::Arch,
             ..Tool::new()
         };
         tool.press(&document, &viewport, 400.0, 300.0);
@@ -1436,9 +1342,9 @@ mod tests {
                 shape,
                 options,
             }) => {
-                assert_eq!(shape, crate::shapes::Shape::Arch);
+                assert_eq!(shape, shapes::Shape::Arch);
                 assert!(bounds.size().x > 0.0);
-                assert_eq!(options, crate::shapes::Options::default());
+                assert_eq!(options, shapes::Options::default());
             }
             other => panic!("expected a shape, got {other:?}"),
         }
@@ -1487,6 +1393,13 @@ mod tests {
     }
 
     #[test]
+    fn a_new_tool_has_something_to_place() {
+        let tool = Tool::new();
+        assert_eq!(tool.entity_class, "info_player_start");
+        assert_ne!(tool.shape, shapes::Shape::Box, "the block tool makes those");
+    }
+
+    #[test]
     fn the_texture_targets_are_labelled() {
         let mut seen = std::collections::HashSet::new();
         for target in TextureTarget::all() {
@@ -1500,55 +1413,44 @@ mod tests {
 #[cfg(test)]
 mod face_picking_tests {
     use super::*;
-    use kerosene_map::Solid;
+    use kerosene_map::Mesh;
     use kerosene_math::Aabb;
 
     fn room() -> (Document, u32) {
         let mut document = Document::new();
-        document.map.world.solids.clear();
-        let id = document.map.next_id();
-        let mut solid = Solid::cube(Aabb::new(Vec3::ZERO, Vec3::splat(128.0)), "dev/grid");
-        solid.id = id;
-        document.map.world.solids.push(solid);
+        document.map.world.meshes.clear();
+        let cube = Mesh::cube(Aabb::new(Vec3::ZERO, Vec3::splat(128.0)), "dev/grid");
+        let id = document.map.add_world_mesh(cube);
         (document, id)
     }
 
     #[test]
-    fn a_ray_picks_the_face_it_points_at_not_just_the_brush() {
+    fn a_ray_picks_the_face_it_points_at_not_just_the_mesh() {
         // The texture tool needs a face; a bounding-box hit says nothing about
         // which of six faces you meant.
         let (document, id) = room();
         let hit = pick_face_3d(&document, Vec3::new(-100.0, 64.0, 64.0), Vec3::X)
             .expect("the ray hits the cube");
-        assert_eq!(hit.0, id);
+        assert_eq!(hit.mesh, id);
 
-        let side = document
-            .find_solid(id)
-            .unwrap()
-            .sides
-            .iter()
-            .find(|s| s.id == hit.1)
-            .expect("the side exists");
-        assert!(
-            side.plane().unwrap().normal.x < -0.9,
-            "picked the wrong face: {:?}",
-            side.plane().unwrap().normal
-        );
+        let mesh = document.find_mesh(id).unwrap();
+        let normal = mesh.face_normal(mesh.face_index(hit.face).unwrap());
+        assert!(normal.x < -0.9, "picked the wrong face: {normal:?}");
     }
 
     #[test]
     fn the_nearest_face_wins() {
         let (mut document, first) = room();
         let id = document.map.next_id();
-        let mut nearer = Solid::cube(
+        let mut nearer = Mesh::cube(
             Aabb::new(Vec3::new(-200.0, 0.0, 0.0), Vec3::new(-150.0, 128.0, 128.0)),
             "dev/wall",
         );
         nearer.id = id;
-        document.map.world.solids.push(nearer);
+        document.map.world.meshes.push(nearer);
 
         let hit = pick_face_3d(&document, Vec3::new(-400.0, 64.0, 64.0), Vec3::X).unwrap();
-        assert_eq!(hit.0, id, "the far brush was picked over the near one");
+        assert_eq!(hit.mesh, id, "the far mesh was picked over the near one");
         let _ = first;
     }
 
@@ -1573,13 +1475,8 @@ mod face_picking_tests {
         let hit = pick_face_3d(&document, Vec3::new(256.0, 256.0, 64.0), Vec3::X)
             .expect("a sealed room has a wall in every direction");
 
-        let solid = document.find_solid(hit.0).expect("the brush exists");
-        let side = solid
-            .sides
-            .iter()
-            .find(|s| s.id == hit.1)
-            .expect("the side exists");
-        let normal = side.plane().unwrap().normal;
+        let mesh = document.find_mesh(hit.mesh).expect("the mesh exists");
+        let normal = mesh.face_normal(mesh.face_index(hit.face).unwrap());
         assert!(
             normal.x < -0.9,
             "picked a face turned away from the camera: {normal:?}"
@@ -1588,7 +1485,7 @@ mod face_picking_tests {
 
     #[test]
     fn a_camera_buried_in_solid_rock_picks_nothing() {
-        // Every face of the brush around it is either behind it or turned
+        // Every face of the mesh around it is either behind it or turned
         // away. Reporting a hit would mean texturing a face you cannot see.
         let (document, _) = room();
         assert!(pick_face_3d(&document, Vec3::splat(64.0), Vec3::X).is_none());
@@ -1607,8 +1504,8 @@ mod face_picking_tests {
             (Vec3::new(64.0, 64.0, 300.0), -Vec3::Z),
         ] {
             let hit = pick_face_3d(&document, from, direction).expect("hits");
-            assert_eq!(hit.0, id);
-            picked.insert(hit.1);
+            assert_eq!(hit.mesh, id);
+            picked.insert(hit.face);
         }
         assert_eq!(picked.len(), 6, "some faces are unreachable: {picked:?}");
     }
@@ -1649,20 +1546,20 @@ mod face_picking_tests {
     #[test]
     fn a_click_on_a_mesh_in_2d_picks_it_over_the_floor_under_it() {
         let (mut document, viewport) = mesh_setup();
-        document.create_block(
+        let floor = document.create_block(
             Vec3::new(-512.0, -512.0, -16.0),
             Vec3::new(512.0, 512.0, 0.0),
         );
         let mesh = ramp(&mut document);
         assert_eq!(
-            pick_2d(&document, Vec3::new(64.0, 32.0, 0.0), &viewport),
-            Some(Picked::Mesh(mesh)),
+            pick_mesh_2d(&document, Vec3::new(64.0, 32.0, 0.0), &viewport),
+            Some(mesh),
             "the smaller thing under the cursor"
         );
-        assert!(matches!(
-            pick_2d(&document, Vec3::new(300.0, 300.0, 0.0), &viewport),
-            Some(Picked::Solid(_))
-        ));
+        assert_eq!(
+            pick_mesh_2d(&document, Vec3::new(300.0, 300.0, 0.0), &viewport),
+            Some(floor)
+        );
     }
 
     #[test]
@@ -1671,18 +1568,18 @@ mod face_picking_tests {
         let mesh = ramp(&mut document);
         // Straight down onto the slope.
         assert_eq!(
-            pick_3d(&document, Vec3::new(64.0, 32.0, 200.0), -Vec3::Z),
-            Some(Picked::Mesh(mesh))
+            pick_mesh_3d(&document, Vec3::new(64.0, 32.0, 200.0), -Vec3::Z),
+            Some(mesh)
         );
         // Through the air under the slope, across it: well inside the
         // bounding box, which is what a box pick would have hit, but it never
         // meets the surface.
         let under = Vec3::new(100.0, 200.0, 5.0);
         assert!(ray_box(under, -Vec3::Y, document.map.world.meshes[0].bounds()).is_some());
-        assert_eq!(pick_3d(&document, under, -Vec3::Y), None);
+        assert_eq!(pick_mesh_3d(&document, under, -Vec3::Y), None);
         // And from beneath, it is the back of the face: not pickable.
         assert_eq!(
-            pick_3d(&document, Vec3::new(64.0, 32.0, -10.0), Vec3::Z),
+            pick_mesh_3d(&document, Vec3::new(64.0, 32.0, -10.0), Vec3::Z),
             None
         );
     }

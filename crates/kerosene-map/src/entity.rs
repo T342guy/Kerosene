@@ -4,12 +4,12 @@
 use crate::MapError;
 use crate::editor::EditorData;
 use crate::mesh::Mesh;
-use crate::solid::{Solid, SolidError};
+use crate::solid::Solid;
 use crate::{plain_properties, read_id, vec3_to_kv};
 use kerosene_kv::{Connection, KeyValues, Vec3Value};
-use kerosene_math::{Angles, Vec3};
+use kerosene_math::{Aabb, Angles, Vec3};
 
-/// An entity: a bag of string properties, optionally with brushes.
+/// An entity: a bag of string properties, and the shapes that belong to it.
 ///
 /// Properties stay as strings in an ordered list rather than being parsed into
 /// a typed struct, because the set of meaningful keys is defined by the *game*,
@@ -20,11 +20,9 @@ use kerosene_math::{Angles, Vec3};
 pub struct Entity {
     pub id: u32,
     pub properties: Vec<(String, String)>,
-    /// Brushes belonging to this entity. Empty for point entities; non-empty
-    /// makes it a brush entity like `door`.
-    pub solids: Vec<Solid>,
-    /// Polygon meshes belonging to this entity: detail geometry, compiled
-    /// beside the brushes but never into the tree. See [`crate::mesh`].
+    /// The shapes it is made of: none for something that is only a place,
+    /// like a light, and at least one for something with a body, like a
+    /// `door`. See [`crate::mesh`].
     pub meshes: Vec<Mesh>,
     pub connections: Vec<Connection>,
     /// What the editor keeps about the entity and the game never sees:
@@ -38,7 +36,6 @@ impl Entity {
         Entity {
             id,
             properties: vec![("classname".to_string(), classname.to_string())],
-            solids: Vec::new(),
             meshes: Vec::new(),
             connections: Vec::new(),
             editor: EditorData::default(),
@@ -51,8 +48,17 @@ impl Entity {
     pub fn targetname(&self) -> Option<&str> {
         self.get("targetname")
     }
-    pub fn is_brush_entity(&self) -> bool {
-        !self.solids.is_empty()
+
+    /// Whether it has a shape of its own, rather than only a place.
+    pub fn has_meshes(&self) -> bool {
+        !self.meshes.is_empty()
+    }
+
+    /// The box around its meshes: an empty one if it has none.
+    pub fn mesh_bounds(&self) -> Aabb {
+        self.meshes
+            .iter()
+            .fold(Aabb::EMPTY, |b, m| b.union(&m.bounds()))
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -107,20 +113,15 @@ impl Entity {
 
     /// Where the entity sits.
     ///
-    /// A point entity carries an explicit `origin`. A brush entity usually has
-    /// none, and its position *is* its geometry -- so the brush centre stands
-    /// in, which is what a mover like `door` rotates about.
+    /// Something that is only a place carries an explicit `origin`. Something
+    /// with a shape usually has none, and is where its shape is -- so the
+    /// middle of that stands in, which is what a mover like `door` turns
+    /// about.
     pub fn origin(&self) -> Vec3 {
         if let Some(o) = self.get_vec3("origin") {
             return o;
         }
-        if self.solids.is_empty() {
-            return Vec3::ZERO;
-        }
-        let mut b = kerosene_math::Aabb::EMPTY;
-        for s in &self.solids {
-            b = b.union(&s.bounds());
-        }
+        let b = self.mesh_bounds();
         if b.is_empty() { Vec3::ZERO } else { b.center() }
     }
 
@@ -167,16 +168,17 @@ impl Entity {
         // let it round-trip into the compiled entity lump as a fake keyvalue.
         properties.retain(|(k, _)| k != "id");
 
-        let mut solids = Vec::new();
+        // Maps from before format 2 have brushes, which are made into meshes
+        // here and never written back.
+        let mut meshes = Vec::new();
         for s in kv.blocks("solid") {
             let solid = Solid::from_kv(s).map_err(|source| MapError::Solid {
                 id: read_id(s),
                 source,
             })?;
-            solids.push(solid);
+            meshes.push(solid.to_mesh());
         }
-
-        let meshes = kv.blocks("mesh").map(Mesh::from_kv).collect();
+        meshes.extend(kv.blocks("mesh").map(Mesh::from_kv));
 
         let mut connections = Vec::new();
         if let Some(conn) = kv.block("connections") {
@@ -193,7 +195,6 @@ impl Entity {
         Ok(Entity {
             id,
             properties,
-            solids,
             meshes,
             connections,
             editor: kv
@@ -208,9 +209,6 @@ impl Entity {
         kv.push_value("id", self.id);
         for (k, v) in &self.properties {
             kv.push(k.clone(), v.clone());
-        }
-        for s in &self.solids {
-            kv.push_block(s.to_kv());
         }
         for m in &self.meshes {
             kv.push_block(m.to_kv());
@@ -227,14 +225,6 @@ impl Entity {
         }
         kv
     }
-
-    /// Validate the entity's brushes.
-    pub fn validate_solids(&self) -> Vec<(u32, SolidError)> {
-        self.solids
-            .iter()
-            .filter_map(|s| s.validate().err().map(|e| (s.id, e)))
-            .collect()
-    }
 }
 
 #[cfg(test)]
@@ -250,15 +240,14 @@ mod tests {
     }
 
     #[test]
-    fn brush_entity_origin_falls_back_to_its_geometry() {
-        use kerosene_math::Aabb;
+    fn something_with_a_shape_is_where_its_shape_is() {
         let mut e = Entity::new(1, "door");
-        e.solids.push(Solid::cube(
+        e.meshes.push(Mesh::cube(
             Aabb::new(Vec3::ZERO, Vec3::splat(64.0)),
             "dev/grid",
         ));
         assert_eq!(e.origin(), Vec3::splat(32.0));
-        assert!(e.is_brush_entity());
+        assert!(e.has_meshes());
     }
 
     #[test]

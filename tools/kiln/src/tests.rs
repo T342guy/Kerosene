@@ -101,7 +101,7 @@ fn a_missing_directory_yields_no_sources_rather_than_an_error() {
 fn a_dry_run_touches_nothing_and_says_what_it_would_do() {
     let dir = scratch("dry");
     touch(&dir.join("art/props/crate.obj"));
-    touch(&dir.join("maps/arena.kmap"));
+    touch(&dir.join("maps/arena.kscene"));
 
     let settings = Settings {
         content: dir.clone(),
@@ -123,7 +123,7 @@ fn a_dry_run_touches_nothing_and_says_what_it_would_do() {
 fn naming_a_stage_runs_only_that_one() {
     let dir = scratch("only");
     touch(&dir.join("art/props/crate.obj"));
-    touch(&dir.join("maps/arena.kmap"));
+    touch(&dir.join("maps/arena.kscene"));
 
     let settings = Settings {
         content: dir.clone(),
@@ -178,7 +178,7 @@ fn the_texture_stage_builds_a_real_tree() {
 fn sources_are_never_packed() {
     // Shipping the .png next to the .ktex doubles the download to deliver
     // a file the engine cannot read.
-    for source in ["png", "obj", "kmap", "kmat", "kbuild"] {
+    for source in ["png", "obj", "kscene", "kmat", "kbuild"] {
         assert!(!PACKED.contains(&source), "{source} should not be packed");
     }
     for compiled in ["ktex", "kmat_c", "kmdl", "kscene_c"] {
@@ -215,7 +215,7 @@ fn an_output_newer_than_its_source_is_current_and_one_older_is_not() {
 #[test]
 fn a_fast_map_is_current_for_a_fast_build_and_never_for_a_full_one() {
     let dir = scratch("stamp");
-    let map = dir.join("maps/a.kmap");
+    let map = dir.join("maps/a.kscene");
     touch(&map);
     age(&map, 60);
     touch(&map.with_extension("kscene_c"));
@@ -264,7 +264,10 @@ fn a_fast_map_is_current_for_a_fast_build_and_never_for_a_full_one() {
 #[test]
 fn a_map_is_as_old_as_the_prefabs_baked_into_it() {
     let dir = scratch("prefab-stamp");
-    let (map, gate) = (dir.join("maps/a.kmap"), dir.join("maps/prefabs/gate.kmap"));
+    let (map, gate) = (
+        dir.join("maps/a.kscene"),
+        dir.join("maps/prefabs/gate.kscene"),
+    );
     touch(&gate);
     touch(&map);
     let level = r#"world { "classname" "worldspawn" }
@@ -349,7 +352,7 @@ fn clean_deletes_what_the_build_wrote_and_nothing_else() {
     let dir = std::env::temp_dir().join(format!("kiln-clean-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for (path, compiled) in [
-        ("maps/a.kmap", false),
+        ("maps/a.kscene", false),
         ("maps/a.kscene_c", true),
         ("maps/a.kbuild", true),
         ("art/dev/grid.png", false),
@@ -386,7 +389,7 @@ fn clean_deletes_what_the_build_wrote_and_nothing_else() {
     let done = crate::clean(&dir, None, false).unwrap();
     assert_eq!(done, dry);
     for source in [
-        "maps/a.kmap",
+        "maps/a.kscene",
         "art/dev/grid.png",
         "materials/dev/grid.kmat",
         "models/props/cube.kmdl",
@@ -410,4 +413,16 @@ fn clean_deletes_what_the_build_wrote_and_nothing_else() {
     );
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&shared);
+}
+
+#[test]
+fn an_old_map_is_mentioned_until_it_has_been_saved_as_a_scene() {
+    let dir = scratch("old-maps");
+    touch(&dir.join("maps/arena.kmap"));
+    touch(&dir.join("maps/old/yard.kmap"));
+    touch(&dir.join("maps/arena.kscene"));
+    assert_eq!(left_behind(&dir), [dir.join("maps/old/yard.kmap")]);
+    touch(&dir.join("maps/old/yard.kscene"));
+    assert!(left_behind(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -234,11 +234,11 @@ impl Dice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kerosene_map::{Map, Solid};
+    use kerosene_map::{Map, Mesh};
     use kerosene_world::VisKind;
 
-    fn slab(lo: [f32; 3], hi: [f32; 3]) -> Solid {
-        Solid::cube(Aabb::new(lo.into(), hi.into()), "dev/wall")
+    fn slab(lo: [f32; 3], hi: [f32; 3]) -> Mesh {
+        Mesh::cube(Aabb::new(lo.into(), hi.into()), "dev/wall")
     }
 
     /// Three rooms in a row, each 512 across. The first two are joined by a
@@ -256,14 +256,14 @@ mod tests {
             // The first wall, with a doorway at one side.
             slab([512.0, 64.0, 0.0], [528.0, d, h]),
         ] {
-            map.add_world_solid(s);
+            map.add_world_mesh(s);
         }
         let wall = if open {
             slab([1040.0, 0.0, 0.0], [1056.0, d - 64.0, h])
         } else {
             slab([1040.0, 0.0, 0.0], [1056.0, d, h])
         };
-        map.add_world_solid(wall);
+        map.add_world_mesh(wall);
         for x in [100, 1300] {
             map.add_entity("info_player_start")
                 .set("origin", format!("{x} 256 20"));

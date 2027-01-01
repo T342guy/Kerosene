@@ -2,7 +2,7 @@
 //! Chisel -- the Kerosene world editor.
 //!
 //! The Hammer analogue, and the flagship of the tool suite. A level is built
-//! by drawing convex brushes, texturing their faces, placing entities and
+//! by drawing meshes, shaping and texturing their faces, placing entities and
 //! wiring their outputs to each other's inputs -- then compiling the result
 //! through Cleave, Umbra and Radiance and running it.
 //!
@@ -16,11 +16,10 @@
 //! only be tested by a person clicking around is an editor whose bugs are
 //! found by its users.
 
+pub mod about;
 pub mod app;
 pub mod autosave;
 pub mod browse;
-pub mod brush;
-pub mod brush_edit;
 pub use cleave::classes;
 pub mod compile;
 pub mod document;
@@ -36,7 +35,6 @@ pub mod inspector;
 pub mod motion;
 pub mod preview;
 pub mod raster;
-pub mod shapes;
 pub mod textures;
 pub mod tools;
 pub mod viewport;

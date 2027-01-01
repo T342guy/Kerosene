@@ -164,7 +164,7 @@ mod tests {
     use crate::light::{BakeOptions, bake};
     use crate::lights::LightSet;
     use crate::props::{Props, tests::crate_model};
-    use kerosene_map::{Map, Solid};
+    use kerosene_map::{Map, Mesh};
     use kerosene_math::{Aabb, Vec3};
     use kerosene_world::{LightGrid, World, decode_rgb9e5};
     use std::collections::HashMap;
@@ -184,7 +184,7 @@ mod tests {
             ([248.0, 0.0, 0.0], [264.0, 512.0, wall]),
         ] {
             let b = Aabb::new(Vec3::from(lo), Vec3::from(hi));
-            map.add_world_solid(Solid::cube(b, "dev/wall"));
+            map.add_world_mesh(Mesh::cube(b, "dev/wall"));
         }
         map
     }

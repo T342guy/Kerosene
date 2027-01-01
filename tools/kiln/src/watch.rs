@@ -125,7 +125,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kiln-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for file in [
-            "maps/a.kmap",
+            "maps/a.kscene",
             "maps/a.kscene_c",
             "maps/a.kbuild",
             "art/wall.png",
@@ -135,7 +135,7 @@ mod tests {
             "sound/hum.wav",
             "sound/hum.kaud",
             "content.vault",
-            "maps/.a.kmap.123.tmp",
+            "maps/.a.kscene.123.tmp",
         ] {
             let path = dir.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -155,18 +155,18 @@ mod tests {
             seen,
             [
                 "art/wall.png",
-                "maps/a.kmap",
+                "maps/a.kscene",
                 "materials/wall.kmat",
                 "sound/hum.wav"
             ]
         );
 
         std::fs::remove_file(dir.join("sound/hum.wav")).unwrap();
-        std::fs::write(dir.join("maps/b.kmap"), "y").unwrap();
+        std::fs::write(dir.join("maps/b.kscene"), "y").unwrap();
         let after = snapshot(&dir);
         let mut what = changed(&before, &after);
         what.sort();
-        assert_eq!(what, [dir.join("maps/b.kmap"), dir.join("sound/hum.wav")]);
+        assert_eq!(what, [dir.join("maps/b.kscene"), dir.join("sound/hum.wav")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

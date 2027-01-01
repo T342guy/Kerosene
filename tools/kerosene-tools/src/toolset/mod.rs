@@ -6,7 +6,7 @@
 //! page, switched from a sidebar down the left edge. Across the top, a bar
 //! with where you are, a box that searches everything, and whatever job is
 //! running; along the bottom, one output panel every job logs into. Each
-//! tool is the tool it used to be, so a designer goes from drawing brushes
+//! tool is the tool it used to be, so a designer goes from drawing meshes
 //! to building the project to checking the archive without leaving the
 //! window -- and `ctrl-P` finds any map, model, sound or command without
 //! knowing which tab it lives on.

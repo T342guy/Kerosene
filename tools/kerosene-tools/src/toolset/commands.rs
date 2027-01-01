@@ -226,8 +226,8 @@ mod tests {
             Some(Action::Build { fast: true })
         );
         assert_eq!(
-            action_for("map:/c/maps/a.kmap"),
-            Some(Action::OpenMap(PathBuf::from("/c/maps/a.kmap")))
+            action_for("map:/c/maps/a.kscene"),
+            Some(Action::OpenMap(PathBuf::from("/c/maps/a.kscene")))
         );
         assert_eq!(
             action_for("model:props/crate"),

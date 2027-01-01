@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 //! Drawing the viewports.
 //!
-//! The 2D panes are drawn with egui's painter: a grid, then brush outlines,
+//! The 2D panes are drawn with egui's painter: a grid, then the meshes' edges,
 //! then entities, then whatever the current tool is previewing. That is all a
 //! 2D view needs, and doing it in immediate mode means there is no scene graph
 //! to keep in step with the document.
@@ -18,7 +18,7 @@ use crate::document::Document;
 use crate::tools::{Tool, ToolAction, ToolKind};
 use crate::viewport::Viewport;
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
-use kerosene_map::{Solid, WalkmapRule};
+use kerosene_map::{Mesh, MeshFace, WalkmapRule, polygon_normal, shapes};
 use kerosene_math::{Aabb, Vec3};
 
 /// The editor's colours, in one place so the panes agree.
@@ -29,10 +29,9 @@ pub mod colors {
     pub const GRID_MINOR: Color32 = Color32::from_rgb(38, 41, 47);
     pub const GRID_MAJOR: Color32 = Color32::from_rgb(52, 56, 64);
     pub const AXIS: Color32 = Color32::from_rgb(78, 84, 96);
-    pub const BRUSH: Color32 = Color32::from_rgb(170, 178, 190);
-    pub const BRUSH_ENTITY: Color32 = Color32::from_rgb(120, 200, 160);
-    /// A mesh, told apart from a brush: the tools that work on each differ.
-    pub const MESH: Color32 = Color32::from_rgb(200, 150, 230);
+    pub const MESH: Color32 = Color32::from_rgb(170, 178, 190);
+    /// A mesh that belongs to an entity: a door, a trigger.
+    pub const ENTITY_MESH: Color32 = Color32::from_rgb(120, 200, 160);
     pub const SELECTED: Color32 = Color32::from_rgb(255, 190, 70);
     pub const ENTITY: Color32 = Color32::from_rgb(120, 170, 255);
     pub const TOOL_PREVIEW: Color32 = Color32::from_rgb(255, 120, 200);
@@ -51,7 +50,7 @@ pub mod colors {
     pub const GIZMO_Y: Color32 = Color32::from_rgb(80, 200, 100);
     pub const GIZMO_Z: Color32 = Color32::from_rgb(90, 140, 240);
     /// The handle currently being dragged, in place of its usual colour --
-    /// otherwise a red arrow dragged against a red-tinted brush is easy to
+    /// otherwise a red arrow dragged against a red-tinted wall is easy to
     /// lose track of mid-drag.
     pub const GIZMO_ACTIVE: Color32 = Color32::from_rgb(255, 220, 90);
 
@@ -77,57 +76,40 @@ pub mod colors {
 /// squares at a glance rather than by dragging along them.
 const MAJOR_EVERY: i64 = 4;
 
+/// The outline of some meshes under a transform, as world polygons.
+///
+/// The same drawing as the selection ghost, for the cases where "what is
+/// selected" is not the answer -- a door's shape, drawn where the door will
+/// be when it has opened.
+pub fn transformed_outline_of<'a>(
+    meshes: impl IntoIterator<Item = &'a Mesh>,
+    transform: impl Fn(Vec3) -> Vec3,
+) -> Vec<Vec<Vec3>> {
+    meshes
+        .into_iter()
+        .flat_map(|mesh| mesh.faces.iter().map(|face| mesh.face_points(face)))
+        .map(|points| points.into_iter().map(&transform).collect())
+        .collect()
+}
+
 /// The selection's outline under an arbitrary transform, as world polygons.
 ///
 /// Both previews come through here -- a move is a translation, a resize is a
 /// scale about an anchor -- because a preview that computed the shape
 /// differently from the edit would be a preview that lies, and the whole
 /// point of drawing one is to be believed.
-/// The outline of a specific set of solids under a transform.
-///
-/// The same drawing as the selection ghost, for the cases where "what is
-/// selected" is not the answer -- a door's brushes, drawn where the door will
-/// be when it has opened.
-pub fn transformed_outline_of(
-    _document: &Document,
-    solids: &[kerosene_map::Solid],
-    transform: impl Fn(Vec3) -> Vec3,
-) -> Vec<Vec<Vec3>> {
-    solids
-        .iter()
-        .flat_map(|s| s.face_windings().into_iter().map(|(_, w)| w))
-        .map(|w| w.points.iter().map(|p| transform(*p)).collect())
-        .collect()
-}
-
 pub fn transformed_outline(
     document: &Document,
     transform: impl Fn(Vec3) -> Vec3,
 ) -> Vec<Vec<Vec3>> {
-    let mut polygons = Vec::new();
+    let selection = &document.selection;
+    let moving = document.map.all_meshes().filter(|(entity, mesh)| {
+        selection.meshes.contains(&mesh.id) || selection.entities.contains(&entity.id)
+    });
+    let mut polygons = transformed_outline_of(moving.map(|(_, mesh)| mesh), &transform);
 
-    for (entity, solid) in document.map.all_solids() {
-        let moving = document.selection.solids.contains(&solid.id)
-            || document.selection.entities.contains(&entity.id);
-        if !moving {
-            continue;
-        }
-        for (_, winding) in solid.face_windings() {
-            polygons.push(winding.points.iter().map(|p| transform(*p)).collect());
-        }
-    }
-
-    for mesh in &document.map.world.meshes {
-        if !document.selection.meshes.contains(&mesh.id) {
-            continue;
-        }
-        for face in &mesh.faces {
-            polygons.push(mesh.face_points(face).into_iter().map(&transform).collect());
-        }
-    }
-
-    for entity in document.map.entities.iter().filter(|e| e.solids.is_empty()) {
-        if !document.selection.entities.contains(&entity.id) {
+    for entity in document.map.entities.iter().filter(|e| !e.has_meshes()) {
+        if !selection.entities.contains(&entity.id) {
             continue;
         }
         let at = transform(entity.origin());
@@ -164,7 +146,7 @@ pub fn ghost_outline(document: &Document, delta: Vec3) -> Vec<Vec<Vec3>> {
 }
 
 /// Stroke world-space polygons into a 2D pane.
-fn stroke_polygons(
+pub fn stroke_polygons(
     painter: &Painter,
     rect: Rect,
     viewport: &Viewport,
@@ -263,51 +245,31 @@ pub fn draw_2d(
     painter.rect_filled(rect, 0.0, colors::BACKGROUND);
     draw_grid(painter, rect, viewport, document);
 
-    let (h, v, _) = viewport.kind.axes();
     let to_screen = |world: Vec3| {
         let (x, y) = viewport.world_to_screen(world);
         Pos2::new(rect.min.x + x, rect.min.y + y)
     };
 
-    // Brushes, world first so entity brushes draw over them.
-    for (entity, solid) in document.visible_solids() {
-        let bounds = solid.bounds();
-        if !viewport.shows(bounds) {
-            continue;
-        }
-
-        let selected = document.selection.solids.contains(&solid.id)
-            || document.selection.entities.contains(&entity.id);
-        let color = if selected {
-            colors::SELECTED
-        } else if let Some(own) = editor_color(document, entity, &solid.editor) {
-            own
-        } else if entity.is_brush_entity() && entity.classname() != "worldspawn" {
-            colors::BRUSH_ENTITY
-        } else {
-            colors::BRUSH
-        };
-
-        draw_solid_outline(painter, solid, viewport, rect, color, selected);
-        let _ = (h, v);
-    }
-
-    // Meshes: every edge of every face, in their own colour.
-    for mesh in document.visible_meshes() {
+    // The world's meshes come first, so an entity's are drawn over them.
+    for (entity, mesh) in document.visible_meshes() {
         if !viewport.shows(mesh.bounds()) {
             continue;
         }
-        let selected = document.selection.meshes.contains(&mesh.id);
+        let selected = document.selection.meshes.contains(&mesh.id)
+            || document.selection.entities.contains(&entity.id);
         let color = if selected {
             colors::SELECTED
+        } else if let Some(own) = editor_color(document, entity, &mesh.editor) {
+            own
+        } else if entity.id != document.map.world.id {
+            colors::ENTITY_MESH
         } else {
             colors::MESH
         };
         let stroke = Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, color);
-        for face in &mesh.faces {
-            let points: Vec<Pos2> = mesh.face_points(face).into_iter().map(to_screen).collect();
-            for i in 0..points.len() {
-                painter.line_segment([points[i], points[(i + 1) % points.len()]], stroke);
+        for edge in mesh.edges() {
+            if let Some((a, b)) = mesh.edge_points(edge) {
+                painter.line_segment([to_screen(a), to_screen(b)], stroke);
             }
         }
     }
@@ -622,33 +584,6 @@ fn axis_point(axis: usize, value: f32) -> Vec3 {
     p
 }
 
-/// Outline a brush by drawing each of its faces' edges.
-fn draw_solid_outline(
-    painter: &Painter,
-    solid: &Solid,
-    viewport: &Viewport,
-    rect: Rect,
-    color: Color32,
-    selected: bool,
-) {
-    let width = if selected { 2.0_f32 } else { 1.0_f32 };
-    let stroke = Stroke::new(width, color);
-
-    for (_, winding) in solid.face_windings() {
-        let points: Vec<Pos2> = winding
-            .points
-            .iter()
-            .map(|p| {
-                let (x, y) = viewport.world_to_screen(*p);
-                Pos2::new(rect.min.x + x, rect.min.y + y)
-            })
-            .collect();
-        for i in 0..points.len() {
-            painter.line_segment([points[i], points[(i + 1) % points.len()]], stroke);
-        }
-    }
-}
-
 /// Where the selected entity is going, or which way it faces.
 ///
 /// A door is a box until you compile the map and walk into it. How far it
@@ -713,7 +648,7 @@ pub fn draw_arrow(painter: &Painter, from: Pos2, to: Pos2, stroke: Stroke, label
 
 /// The eight grips around the selection, which is how it gets resized.
 ///
-/// Only for the select tool, and only around world brushes: entities cannot
+/// Only for the select tool, and only around meshes: entities cannot
 /// be resized, so a selected entity gets no grips. A handle that does nothing
 /// when dragged is worse than no handle, and the grips are also the only
 /// thing on screen that says resizing is possible at all.
@@ -725,6 +660,10 @@ fn draw_resize_grips(
     tool: &Tool,
 ) {
     if tool.kind != ToolKind::Select {
+        return;
+    }
+    // Nor while it is the mesh's own corners there are to take hold of.
+    if tool.select_mode != crate::document::SelectMode::Object && !document.editing_cordon {
         return;
     }
     // The cordon's grips stand in for the selection's while it is edited.
@@ -869,17 +808,14 @@ fn draw_tool_preview(
     if tool.kind == ToolKind::Shape {
         let (min, max) = document.grid.snap_box(drag.bounds().min, drag.bounds().max);
         let axis = viewport.kind.axes().2;
-        let solids = crate::shapes::build(
+        let mesh = shapes::build(
             tool.shape,
             Aabb::new(min, max),
             axis,
-            tool.shape_options,
+            &tool.shape_options,
             "dev/grid",
         );
-        let outlines: Vec<Vec<Vec3>> = solids
-            .iter()
-            .flat_map(|s| s.face_windings().into_iter().map(|(_, w)| w.points.clone()))
-            .collect();
+        let outlines = transformed_outline_of(&mesh, |p| p);
         stroke_polygons(
             painter,
             rect,
@@ -895,15 +831,10 @@ fn draw_tool_preview(
             Pos2::new(rect.min.x + x + 4.0, rect.min.y + y + 4.0),
             egui::Align2::LEFT_TOP,
             format!(
-                "{} x {}  {} {}",
+                "{} x {}  {} faces",
                 kerosene_math::units::length_short(size[h]),
                 kerosene_math::units::length_short(size[v]),
-                solids.len(),
-                if solids.len() == 1 {
-                    "brush"
-                } else {
-                    "brushes"
-                },
+                mesh.map_or(0, |m| m.faces.len()),
             ),
             egui::FontId::monospace(11.0),
             colors::TOOL_PREVIEW,
@@ -1006,21 +937,8 @@ impl FaceVertex {
 /// reads, so what Chisel shows and what the compiled map shows are the same
 /// thing. A preview that computed this differently would be a preview that
 /// lies about texture alignment, which is the one thing it is for.
-pub fn texel_for(side: &kerosene_map::Side, point: Vec3) -> (f32, f32) {
-    texel_for_axes(&side.uaxis, &side.vaxis, point)
-}
-
-/// [`texel_for`], from the axes alone -- a mesh face has them without being
-/// a brush side.
-pub fn texel_for_axes(
-    u: &kerosene_map::TextureAxis,
-    v: &kerosene_map::TextureAxis,
-    point: Vec3,
-) -> (f32, f32) {
-    (
-        point.dot(u.axis) / u.safe_scale() + u.offset,
-        point.dot(v.axis) / v.safe_scale() + v.offset,
-    )
+pub fn texel_for(face: &MeshFace, point: Vec3) -> (f32, f32) {
+    (face.uaxis.project(point), face.vaxis.project(point))
 }
 
 /// Clip a camera-space polygon against the near plane.
@@ -1112,7 +1030,7 @@ pub struct VisibleFace {
     /// How this face participates in the NPC walkmap.
     pub walkmap: WalkmapRule,
     pub selected: bool,
-    /// Whether this face in particular is selected, as against its brush.
+    /// Whether this face in particular is selected, as against its mesh.
     pub face_selected: bool,
 }
 
@@ -1129,60 +1047,17 @@ pub fn visible_faces(
 ) -> Vec<VisibleFace> {
     let mut faces = Vec::new();
 
-    for (entity, solid) in document.visible_solids() {
-        let selected = document.selection.solids.contains(&solid.id)
+    for (entity, mesh) in document.visible_meshes() {
+        let selected = document.selection.meshes.contains(&mesh.id)
             || document.selection.entities.contains(&entity.id);
-
-        for (side, winding) in solid.face_windings() {
-            let Some(plane) = side.plane() else { continue };
-            // Back-face cull: a face pointing away is inside the brush.
-            if plane.normal.dot(eye - winding.center()) <= 0.0 {
-                continue;
-            }
-
-            let camera = to_camera_space(&winding.points, eye, basis);
-            let vertices: Vec<FaceVertex> = winding
-                .points
-                .iter()
-                .zip(camera)
-                .map(|(world, position)| FaceVertex {
-                    position,
-                    texel: texel_for(side, *world),
-                })
-                .collect();
-            let polygon = clip_near(&vertices, NEAR);
-            if polygon.len() < 3 {
-                continue;
-            }
-
-            // Sort by the *farthest* vertex, not the average. A small object
-            // standing on a large surface has a greater average depth than the
-            // surface it sits on, so averaging sorts the surface later and
-            // paints it straight over the object.
-            let depth = polygon
-                .iter()
-                .fold(f32::MIN, |acc, v| acc.max(v.position.z));
-            let face_selected = document.selection.faces.contains(&(solid.id, side.id));
-            faces.push(VisibleFace {
-                polygon,
-                depth,
-                normal: plane.normal,
-                material: side.material.clone(),
-                walkmap: side.walkmap,
-                selected,
-                face_selected,
-            });
-        }
-    }
-
-    // Meshes, flat convex piece by piece, so a notched or bent face draws
-    // the way Cleave will compile it.
-    for mesh in document.visible_meshes() {
-        let selected = document.selection.meshes.contains(&mesh.id);
         for face in &mesh.faces {
+            let face_selected = document.selection.faces.contains(&(mesh.id, face.id));
+            // Flat convex piece by piece, so a notched or bent face draws the
+            // way Cleave will compile it.
             for piece in mesh.face_pieces(face) {
-                let normal = kerosene_map::polygon_normal(&piece);
+                let normal = polygon_normal(&piece);
                 let centre = piece.iter().copied().sum::<Vec3>() / piece.len() as f32;
+                // Not the ones that look away.
                 if normal.dot(eye - centre) <= 0.0 {
                     continue;
                 }
@@ -1192,13 +1067,17 @@ pub fn visible_faces(
                     .zip(camera)
                     .map(|(world, position)| FaceVertex {
                         position,
-                        texel: texel_for_axes(&face.uaxis, &face.vaxis, *world),
+                        texel: texel_for(face, *world),
                     })
                     .collect();
                 let polygon = clip_near(&vertices, NEAR);
                 if polygon.len() < 3 {
                     continue;
                 }
+                // Sort by the *farthest* vertex, not the average. A small
+                // object standing on a large surface has a greater average
+                // depth than the surface it sits on, so averaging sorts the
+                // surface later and paints it straight over the object.
                 let depth = polygon
                     .iter()
                     .fold(f32::MIN, |acc, v| acc.max(v.position.z));
@@ -1209,7 +1088,7 @@ pub fn visible_faces(
                     material: face.material.clone(),
                     walkmap: face.walkmap,
                     selected,
-                    face_selected: false,
+                    face_selected,
                 });
             }
         }
@@ -1243,8 +1122,10 @@ pub fn apply_action(document: &mut Document, viewport: &Viewport, action: ToolAc
             let (min, max) = document.grid.snap_box(bounds.min, bounds.max);
             let axis = viewport.kind.axes().2;
             let material = document.current_material.clone();
-            let solids = crate::shapes::build(shape, Aabb::new(min, max), axis, options, &material);
-            document.create_shape(solids, shape.label());
+            let bounds = Aabb::new(min, max);
+            if let Some(mesh) = shapes::build(shape, bounds, axis, &options, &material) {
+                document.create_mesh(mesh, shape.label());
+            }
         }
         ToolAction::CreateEntity(class, at) => {
             document.create_entity(&class, at);
@@ -1252,8 +1133,8 @@ pub fn apply_action(document: &mut Document, viewport: &Viewport, action: ToolAc
         ToolAction::Move(delta) => document.move_selection(delta),
         ToolAction::Resize { from, grip, to } => {
             // One grid square is the smallest thing worth having: below it a
-            // brush cannot be snapped to anything, and at zero it is a
-            // surface rather than a solid.
+            // mesh cannot be snapped to anything, and at zero there is nothing
+            // inside it.
             let minimum = document.grid.size;
             if let Some((anchor, factor)) =
                 crate::tools::resize_factor(from, viewport.kind.plane_axes(), grip, to, minimum)
@@ -1272,9 +1153,9 @@ pub fn apply_action(document: &mut Document, viewport: &Viewport, action: ToolAc
             }
         }
         ToolAction::ApplyMaterialAt(point) => {
-            if let Some(id) = crate::tools::pick_solid_2d(document, point, viewport) {
+            if let Some(id) = crate::tools::pick_mesh_2d(document, point, viewport) {
                 document.selection.clear();
-                document.selection.solids.insert(id);
+                document.selection.meshes.insert(id);
                 document.apply_material();
             }
         }
@@ -1286,37 +1167,29 @@ pub fn apply_action(document: &mut Document, viewport: &Viewport, action: ToolAc
             // Entities take priority: they are drawn on top and are smaller
             // targets, so a click near one almost always means the entity.
             if let Some(id) = crate::tools::pick_entity_2d(document, point, viewport) {
-                toggle(&mut document.selection.entities, id, add);
-                document.expand_selection_groups();
+                pick_entity(document, id, add);
                 return;
             }
-            let id = match crate::tools::pick_2d(document, point, viewport) {
-                Some(crate::tools::Picked::Mesh(id)) => {
-                    toggle(&mut document.selection.meshes, id, add);
-                    document.expand_selection_groups();
-                    return;
-                }
-                Some(crate::tools::Picked::Solid(id)) => Some(id),
-                None => None,
-            };
-            if let Some(id) = id {
-                // Clicking a brush that belongs to an entity selects the
-                // entity: that is the thing a designer thinks of as the door.
-                let owner = document
-                    .map
-                    .all_solids()
-                    .find(|(_, s)| s.id == id)
-                    .map(|(e, _)| (e.id, e.is_brush_entity() && e.classname() != "worldspawn"));
-                match owner {
-                    Some((entity_id, true)) => {
-                        toggle(&mut document.selection.entities, entity_id, add)
-                    }
-                    _ => toggle(&mut document.selection.solids, id, add),
-                }
-                document.expand_selection_groups();
+            if let Some(id) = crate::tools::pick_mesh_2d(document, point, viewport) {
+                pick_mesh(document, id, add);
             }
         }
     }
+}
+
+pub fn pick_entity(document: &mut Document, id: u32, add: bool) {
+    toggle(&mut document.selection.entities, id, add);
+    document.expand_selection_groups();
+}
+
+/// Select what a click on a mesh means: the entity it belongs to, which is
+/// the thing a designer thinks of as the door, or else the mesh.
+pub fn pick_mesh(document: &mut Document, id: u32, add: bool) {
+    match document.map.owner_of(id).map(|owner| owner.id) {
+        Some(owner) => toggle(&mut document.selection.entities, owner, add),
+        None => toggle(&mut document.selection.meshes, id, add),
+    }
+    document.expand_selection_groups();
 }
 
 fn toggle(set: &mut std::collections::HashSet<u32>, id: u32, add: bool) {
@@ -1361,7 +1234,7 @@ mod tests {
     }
 
     #[test]
-    fn picking_a_brush_selects_it() {
+    fn picking_a_mesh_selects_it() {
         let (mut document, viewport) = setup();
         let id = document.create_block(Vec3::ZERO, Vec3::splat(64.0));
         document.selection.clear();
@@ -1371,8 +1244,8 @@ mod tests {
             &viewport,
             ToolAction::PickAt(Vec3::new(32.0, 32.0, 0.0), false),
         );
-        assert_eq!(document.selection.solids.len(), 1);
-        assert!(document.selection.solids.contains(&id));
+        assert_eq!(document.selection.meshes.len(), 1);
+        assert!(document.selection.meshes.contains(&id));
     }
 
     #[test]
@@ -1404,8 +1277,8 @@ mod tests {
             &viewport,
             ToolAction::PickAt(Vec3::new(160.0, 32.0, 0.0), true),
         );
-        assert_eq!(document.selection.solids.len(), 2);
-        assert!(document.selection.solids.contains(&a) && document.selection.solids.contains(&b));
+        assert_eq!(document.selection.meshes.len(), 2);
+        assert!(document.selection.meshes.contains(&a) && document.selection.meshes.contains(&b));
 
         // Shift-clicking the same thing again removes it.
         apply_action(
@@ -1413,15 +1286,16 @@ mod tests {
             &viewport,
             ToolAction::PickAt(Vec3::new(160.0, 32.0, 0.0), true),
         );
-        assert_eq!(document.selection.solids.len(), 1);
+        assert_eq!(document.selection.meshes.len(), 1);
     }
 
     #[test]
-    fn clicking_a_brush_entity_selects_the_entity_not_the_brush() {
-        // A designer thinks of the door, not of the brushes it is made of.
+    fn clicking_an_entity_with_a_shape_selects_the_entity_not_the_mesh() {
+        // A designer thinks of the door, not of the meshes it is made of.
         let (mut document, viewport) = setup();
         document.create_block(Vec3::ZERO, Vec3::splat(64.0));
-        let door = document.tie_to_entity("door").unwrap();
+        document.set_mesh_class(Some("door"));
+        let door = document.selected_mesh_class().unwrap().0;
         document.selection.clear();
 
         apply_action(
@@ -1430,11 +1304,11 @@ mod tests {
             ToolAction::PickAt(Vec3::new(32.0, 32.0, 0.0), false),
         );
         assert!(document.selection.entities.contains(&door));
-        assert!(document.selection.solids.is_empty());
+        assert!(document.selection.meshes.is_empty());
     }
 
     #[test]
-    fn point_entities_win_over_brushes_underneath_them() {
+    fn point_entities_win_over_meshes_underneath_them() {
         let (mut document, viewport) = setup();
         document.create_block(Vec3::ZERO, Vec3::splat(128.0));
         let light = document.create_entity("light", Vec3::new(64.0, 64.0, 64.0));
@@ -1460,9 +1334,9 @@ mod tests {
         );
         assert!(
             document
-                .find_solid(id)
+                .find_mesh(id)
                 .unwrap()
-                .sides
+                .faces
                 .iter()
                 .all(|s| s.material == "dev/wall")
         );
@@ -1472,7 +1346,7 @@ mod tests {
 
     /// Two boxes in the world, so a move has something to move and something
     /// to leave behind.
-    fn two_brushes() -> (Document, u32, u32) {
+    fn two_meshes() -> (Document, u32, u32) {
         let mut document = Document::new();
         document.grid.size = 16.0;
         let a = document.create_block(Vec3::new(0.0, 0.0, 0.0), Vec3::new(64.0, 64.0, 64.0));
@@ -1483,7 +1357,7 @@ mod tests {
 
     #[test]
     fn nothing_selected_means_no_ghost() {
-        let (document, _, _) = two_brushes();
+        let (document, _, _) = two_meshes();
         assert!(ghost_outline(&document, Vec3::new(64.0, 0.0, 0.0)).is_empty());
     }
 
@@ -1491,11 +1365,11 @@ mod tests {
     fn the_ghost_is_the_selection_where_it_will_land() {
         // The bug: a drag drew the rubber band between where the pointer
         // started and where it is now, which says nothing about where the
-        // brush ends up. This is the shape, at the destination.
-        let (mut document, a, _) = two_brushes();
-        document.selection.solids.insert(a);
+        // mesh ends up. This is the shape, at the destination.
+        let (mut document, a, _) = two_meshes();
+        document.selection.meshes.insert(a);
 
-        let before = document.find_solid(a).expect("the brush exists").bounds();
+        let before = document.find_mesh(a).expect("the mesh exists").bounds();
         let delta = Vec3::new(64.0, -32.0, 16.0);
         let ghost = ghost_outline(&document, delta);
         assert_eq!(ghost.len(), 6, "six faces of one box");
@@ -1516,16 +1390,16 @@ mod tests {
     }
 
     #[test]
-    fn an_unselected_brush_leaves_no_ghost_behind() {
-        let (mut document, a, _) = two_brushes();
-        document.selection.solids.insert(a);
+    fn an_unselected_mesh_leaves_no_ghost_behind() {
+        let (mut document, a, _) = two_meshes();
+        document.selection.meshes.insert(a);
         let ghost = ghost_outline(&document, Vec3::ZERO);
         assert_eq!(ghost.len(), 6, "only the selected box, not both");
         for polygon in &ghost {
             for p in polygon {
                 assert!(
                     p.x <= 64.0 + 1e-3,
-                    "a brush that is not selected was drawn as moving"
+                    "a mesh that is not selected was drawn as moving"
                 );
             }
         }
@@ -1535,7 +1409,7 @@ mod tests {
     fn a_selected_point_entity_ghosts_as_a_marker() {
         // The hardest case to guess at: a point entity has no faces, so
         // without this it simply vanishes for the length of the drag.
-        let (mut document, _, _) = two_brushes();
+        let (mut document, _, _) = two_meshes();
         let id = document.create_entity("light", Vec3::new(96.0, 96.0, 96.0));
         document.selection.clear();
         document.selection.entities.insert(id);
@@ -1554,18 +1428,17 @@ mod tests {
     }
 
     #[test]
-    fn selecting_a_brush_entity_ghosts_all_of_its_brushes() {
-        let (mut document, a, b) = two_brushes();
-        document.selection.solids.insert(a);
-        document.selection.solids.insert(b);
-        let entity = document
-            .tie_to_entity("door")
-            .expect("brushes tie to an entity");
+    fn selecting_an_entity_with_a_shape_ghosts_all_of_its_meshes() {
+        let (mut document, a, b) = two_meshes();
+        document.selection.meshes.insert(a);
+        document.selection.meshes.insert(b);
+        document.set_mesh_class(Some("door"));
+        let entity = document.selected_mesh_class().unwrap().0;
 
         document.selection.clear();
         document.selection.entities.insert(entity);
         let ghost = ghost_outline(&document, Vec3::new(0.0, 0.0, 32.0));
-        assert_eq!(ghost.len(), 12, "both brushes of the door move together");
+        assert_eq!(ghost.len(), 12, "both meshes of the door move together");
     }
 
     #[test]
@@ -1585,8 +1458,8 @@ mod tests {
         document.selection.clear();
         document
             .selection
-            .solids
-            .insert(document.map.world.solids[0].id);
+            .meshes
+            .insert(document.map.world.meshes[0].id);
         let bounds = framing_bounds(&document);
         assert_eq!(bounds.max, Vec3::splat(64.0));
     }
@@ -1595,8 +1468,8 @@ mod tests {
 
     #[test]
     fn a_resize_action_scales_the_selection_and_holds_the_far_side_still() {
-        let (mut document, a, _) = two_brushes();
-        document.selection.solids.insert(a);
+        let (mut document, a, _) = two_meshes();
+        document.selection.meshes.insert(a);
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
@@ -1625,8 +1498,8 @@ mod tests {
 
     #[test]
     fn a_resize_is_one_undo_step() {
-        let (mut document, a, _) = two_brushes();
-        document.selection.solids.insert(a);
+        let (mut document, a, _) = two_meshes();
+        document.selection.meshes.insert(a);
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
@@ -1655,14 +1528,14 @@ mod tests {
 
     #[test]
     fn a_resize_leaves_everything_that_is_not_selected_alone() {
-        let (mut document, a, b) = two_brushes();
-        document.selection.solids.insert(a);
+        let (mut document, a, b) = two_meshes();
+        document.selection.meshes.insert(a);
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
             ..Viewport::new(ViewportKind::Top)
         };
-        let untouched = document.find_solid(b).unwrap().bounds();
+        let untouched = document.find_mesh(b).unwrap().bounds();
         let from = document.selection_bounds().unwrap();
 
         apply_action(
@@ -1675,13 +1548,13 @@ mod tests {
             },
         );
 
-        assert_eq!(document.find_solid(b).unwrap().bounds(), untouched);
+        assert_eq!(document.find_mesh(b).unwrap().bounds(), untouched);
     }
 
     #[test]
-    fn a_resized_brush_is_still_a_brush_the_compiler_will_take() {
-        let (mut document, a, _) = two_brushes();
-        document.selection.solids.insert(a);
+    fn a_resized_mesh_is_still_a_mesh_the_compiler_will_take() {
+        let (mut document, a, _) = two_meshes();
+        document.selection.meshes.insert(a);
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
@@ -1706,8 +1579,8 @@ mod tests {
     fn the_resize_preview_is_the_shape_the_resize_will_produce() {
         // A preview computed differently from the edit is a preview that
         // lies, and the only reason to draw one is to be believed.
-        let (mut document, a, _) = two_brushes();
-        document.selection.solids.insert(a);
+        let (mut document, a, _) = two_meshes();
+        document.selection.meshes.insert(a);
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
@@ -1742,10 +1615,10 @@ mod tests {
     }
 
     #[test]
-    fn drawing_an_arch_makes_a_group_of_brushes_in_one_undo_step() {
+    fn drawing_an_arch_makes_one_mesh_in_one_undo_step() {
         let mut document = Document::new();
         document.grid.size = 16.0;
-        document.map.world.solids.clear();
+        document.map.world.meshes.clear();
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
@@ -1757,25 +1630,25 @@ mod tests {
             &viewport,
             ToolAction::CreateShape {
                 bounds: Aabb::new(Vec3::ZERO, Vec3::splat(256.0)),
-                shape: crate::shapes::Shape::Arch,
-                options: crate::shapes::Options {
+                shape: kerosene_map::shapes::Shape::Arch,
+                options: kerosene_map::shapes::Options {
                     sides: 8,
                     ..Default::default()
                 },
             },
         );
 
-        assert_eq!(document.map.world.solids.len(), 8);
+        assert_eq!(document.map.world.meshes.len(), 1);
         assert_eq!(
-            document.selection.solids.len(),
-            8,
+            document.selection.meshes.len(),
+            1,
             "and it is selected, ready to be moved"
         );
         assert!(document.problems().is_empty(), "{:?}", document.problems());
 
         // One press of ctrl-Z takes back the whole arch.
         document.undo();
-        assert!(document.map.world.solids.is_empty());
+        assert!(document.map.world.meshes.is_empty());
     }
 
     #[test]
@@ -1784,7 +1657,7 @@ mod tests {
         let make = |kind: ViewportKind| {
             let mut document = Document::new();
             document.grid.size = 16.0;
-            document.map.world.solids.clear();
+            document.map.world.meshes.clear();
             let viewport = Viewport {
                 size: (800.0, 600.0),
                 zoom: 1.0,
@@ -1795,29 +1668,28 @@ mod tests {
                 &viewport,
                 ToolAction::CreateShape {
                     bounds,
-                    shape: crate::shapes::Shape::Cylinder,
-                    options: crate::shapes::Options::default(),
+                    shape: kerosene_map::shapes::Shape::Cylinder,
+                    options: kerosene_map::shapes::Options::default(),
                 },
             );
-            document.map.world.solids[0].bounds().size()
+            // Which way its ends look: they are the only faces with more
+            // corners than four.
+            let mesh = &document.map.world.meshes[0];
+            let end = mesh.faces.iter().position(|f| f.indices.len() > 4);
+            mesh.face_normal(end.expect("a cylinder has ends")).abs()
         };
 
-        // Drawn from above, a cylinder stands up: full height on z, inscribed
-        // on x and y. Drawn from the front it is a pipe lying along y.
-        let standing = make(ViewportKind::Top);
-        assert_eq!(standing.z, 256.0);
-        assert!(standing.x < 256.0);
-
-        let lying = make(ViewportKind::Front);
-        assert_eq!(lying.y, 256.0);
-        assert!(lying.z < 256.0);
+        // Drawn from above, a cylinder stands up. Drawn from the front it is a
+        // pipe lying along y.
+        assert!(make(ViewportKind::Top).z > 0.99);
+        assert!(make(ViewportKind::Front).y > 0.99);
     }
 
     #[test]
     fn a_shape_takes_the_material_the_editor_is_set_to() {
         let mut document = Document::new();
         document.grid.size = 16.0;
-        document.map.world.solids.clear();
+        document.map.world.meshes.clear();
         document.current_material = "tools/clip".into();
         let viewport = Viewport {
             size: (800.0, 600.0),
@@ -1830,13 +1702,13 @@ mod tests {
             &viewport,
             ToolAction::CreateShape {
                 bounds: Aabb::new(Vec3::ZERO, Vec3::splat(256.0)),
-                shape: crate::shapes::Shape::Cylinder,
-                options: crate::shapes::Options::default(),
+                shape: kerosene_map::shapes::Shape::Cylinder,
+                options: kerosene_map::shapes::Options::default(),
             },
         );
 
-        let solid = &document.map.world.solids[0];
-        assert!(solid.sides.iter().all(|s| s.material == "tools/clip"));
+        let mesh = &document.map.world.meshes[0];
+        assert!(mesh.faces.iter().all(|s| s.material == "tools/clip"));
     }
 
     #[test]
@@ -1846,7 +1718,7 @@ mod tests {
         // produced nothing would look like a broken tool.
         let mut document = Document::new();
         document.grid.size = 16.0;
-        document.map.world.solids.clear();
+        document.map.world.meshes.clear();
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
@@ -1858,23 +1730,23 @@ mod tests {
             &viewport,
             ToolAction::CreateShape {
                 bounds: Aabb::new(Vec3::ZERO, Vec3::new(256.0, 256.0, 0.0)),
-                shape: crate::shapes::Shape::Cylinder,
-                options: crate::shapes::Options::default(),
+                shape: kerosene_map::shapes::Shape::Cylinder,
+                options: kerosene_map::shapes::Options::default(),
             },
         );
 
-        assert_eq!(document.map.world.solids.len(), 1);
-        assert_eq!(document.map.world.solids[0].bounds().size().z, 16.0);
+        assert_eq!(document.map.world.meshes.len(), 1);
+        assert_eq!(document.map.world.meshes[0].bounds().size().z, 16.0);
         assert!(document.problems().is_empty(), "{:?}", document.problems());
     }
 
     #[test]
     fn a_shape_with_no_room_to_exist_leaves_the_map_alone() {
         // With snapping off there is nothing to round a flat drag up to, and
-        // a brush enclosing no volume is not a brush.
+        // a mesh enclosing no volume is not a mesh.
         let mut document = Document::new();
         document.grid.snap = false;
-        document.map.world.solids.clear();
+        document.map.world.meshes.clear();
         let viewport = Viewport {
             size: (800.0, 600.0),
             zoom: 1.0,
@@ -1886,12 +1758,12 @@ mod tests {
             &viewport,
             ToolAction::CreateShape {
                 bounds: Aabb::new(Vec3::ZERO, Vec3::new(256.0, 256.0, 0.0)),
-                shape: crate::shapes::Shape::Cylinder,
-                options: crate::shapes::Options::default(),
+                shape: kerosene_map::shapes::Shape::Cylinder,
+                options: kerosene_map::shapes::Options::default(),
             },
         );
 
-        assert!(document.map.world.solids.is_empty());
+        assert!(document.map.world.meshes.is_empty());
         assert_eq!(document.undo_depth(), 0, "and nothing to undo");
     }
 }
@@ -2124,7 +1996,7 @@ mod view_tests {
         let crate_id =
             document.create_block(Vec3::new(-32.0, 400.0, 0.0), Vec3::new(32.0, 440.0, 64.0));
         document.selection.clear();
-        document.selection.solids.insert(crate_id);
+        document.selection.meshes.insert(crate_id);
 
         let eye = Vec3::new(0.0, -300.0, 96.0);
         let faces = visible_faces(&document, eye, basis_for(90.0, 0.0));

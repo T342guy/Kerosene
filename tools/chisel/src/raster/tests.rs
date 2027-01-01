@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::app::starter_document;
-use kerosene_map::{Solid, WalkmapRule};
+use kerosene_map::{Mesh, WalkmapRule};
 use kerosene_math::{Aabb, Angles};
 use std::collections::HashSet;
 
@@ -21,12 +21,9 @@ fn basis_for(yaw: f32, pitch: f32) -> Basis {
     Angles::new(pitch, yaw, 0.0).vectors()
 }
 
-fn brush(document: &mut Document, min: Vec3, max: Vec3) -> u32 {
-    let id = document.map.next_id();
-    let mut solid = Solid::cube(Aabb::new(min, max), "dev/grid");
-    solid.id = id;
-    document.map.world.solids.push(solid);
-    id
+fn block(document: &mut Document, min: Vec3, max: Vec3) -> u32 {
+    let cube = Mesh::cube(Aabb::new(min, max), "dev/grid");
+    document.map.add_world_mesh(cube)
 }
 
 fn render_at(document: &Document, eye: Vec3, yaw: f32, pitch: f32) -> Image {
@@ -44,7 +41,7 @@ fn any_pixel(image: &Image, want: [u8; 4]) -> bool {
 /// still readable while a face is being worked on.
 fn shade(normal: Vec3, selected: bool) -> [u8; 4] {
     let s = shading_for(normal);
-    let base = colors::BRUSH;
+    let base = colors::MESH;
     let mut out = [
         (base.r() as f32 * s) as u8,
         (base.g() as f32 * s) as u8,
@@ -71,22 +68,22 @@ fn a_wall_behind_another_wall_never_shows_through_it() {
     // paints the far one straight over it; sorting by average depth inverts a
     // different pair. Only a depth buffer gets both right.
     let mut document = Document::new();
-    document.map.world.solids.clear();
+    document.map.world.meshes.clear();
 
     // Near: a long slab beside the camera, stretching from just ahead to far
     // away, so it spans almost the whole depth range of the scene.
-    brush(
+    block(
         &mut document,
         Vec3::new(-200.0, 40.0, -100.0),
         Vec3::new(2000.0, 60.0, 100.0),
     );
     // Far: a small panel, directly behind the near slab from this viewpoint.
-    let hidden = brush(
+    let hidden = block(
         &mut document,
         Vec3::new(400.0, 80.0, -20.0),
         Vec3::new(440.0, 100.0, 20.0),
     );
-    document.selection.solids.insert(hidden);
+    document.selection.meshes.insert(hidden);
 
     // Look along +X with the slab filling the left of the view.
     let image = render_at(&document, Vec3::new(0.0, 0.0, 0.0), 0.0, 0.0);
@@ -115,18 +112,18 @@ fn something_poking_through_a_wall_is_not_painted_over_by_it() {
     // the rod first -- it reaches further -- and then the wall over the top of
     // it, so the half that should be in plain view vanishes.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    let rod = brush(
+    document.map.world.meshes.clear();
+    let rod = block(
         &mut document,
         Vec3::new(100.0, -20.0, -20.0),
         Vec3::new(600.0, 20.0, 20.0),
     );
-    brush(
+    block(
         &mut document,
         Vec3::new(380.0, -200.0, -200.0),
         Vec3::new(400.0, 200.0, 200.0),
     );
-    document.selection.solids.insert(rod);
+    document.selection.meshes.insert(rod);
 
     // Look down the rod from slightly above, so its top face is in view.
     let image = render(
@@ -204,8 +201,8 @@ fn a_face_clipped_at_the_near_plane_stays_inside_the_pane() {
     // written outside the buffer, so the test is simply that the render
     // completes and every pixel is one of the colours it should be.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    brush(
+    document.map.world.meshes.clear();
+    block(
         &mut document,
         Vec3::new(-4000.0, -20.0, -4000.0),
         Vec3::new(4000.0, 20.0, 4000.0),
@@ -226,7 +223,7 @@ fn a_face_clipped_at_the_near_plane_stays_inside_the_pane() {
 #[test]
 fn an_empty_document_is_all_background() {
     let mut document = Document::new();
-    document.map.world.solids.clear();
+    document.map.world.meshes.clear();
     let image = render_at(&document, Vec3::ZERO, 0.0, 0.0);
     assert_eq!(image.covered(), 0);
 }
@@ -234,8 +231,8 @@ fn an_empty_document_is_all_background() {
 #[test]
 fn geometry_behind_the_camera_is_not_drawn() {
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    brush(
+    document.map.world.meshes.clear();
+    block(
         &mut document,
         Vec3::new(-600.0, -100.0, -100.0),
         Vec3::new(-400.0, 100.0, 100.0),
@@ -252,18 +249,18 @@ fn geometry_behind_the_camera_is_not_drawn() {
 fn a_nearer_face_wins_the_pixel_whatever_order_it_arrives_in() {
     // Straight down the middle: two panels, one squarely behind the other.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    let near = brush(
+    document.map.world.meshes.clear();
+    let near = block(
         &mut document,
         Vec3::new(200.0, -50.0, -50.0),
         Vec3::new(220.0, 50.0, 50.0),
     );
-    brush(
+    block(
         &mut document,
         Vec3::new(400.0, -50.0, -50.0),
         Vec3::new(420.0, 50.0, 50.0),
     );
-    document.selection.solids.insert(near);
+    document.selection.meshes.insert(near);
 
     let image = render_at(&document, Vec3::ZERO, 0.0, 0.0);
     let centre = image.pixel(W / 2, H / 2);
@@ -277,9 +274,9 @@ fn a_nearer_face_wins_the_pixel_whatever_order_it_arrives_in() {
 #[test]
 fn point_entities_are_marked_but_do_not_show_through_walls() {
     let mut document = Document::new();
-    document.map.world.solids.clear();
+    document.map.world.meshes.clear();
     // A wall at x = 300, and a light hidden behind it at x = 500.
-    brush(
+    block(
         &mut document,
         Vec3::new(300.0, -200.0, -200.0),
         Vec3::new(320.0, 200.0, 200.0),
@@ -315,7 +312,7 @@ fn two_kinds_of_entity_are_marked_in_two_different_colours() {
     // The whole reason the marker takes its colour from the class: a wall of
     // identical squares tells you where things are and not what they are.
     let mut document = Document::new();
-    document.map.world.solids.clear();
+    document.map.world.meshes.clear();
     for (i, class) in ["light", "info_player_start"].into_iter().enumerate() {
         let id = document.map.next_id();
         let mut entity = kerosene_map::Entity::new(id, class);
@@ -341,7 +338,7 @@ fn a_selected_entity_draws_more_marker_pixels_for_its_halo_ring() {
     // must draw strictly more pixels than an unselected one at the same
     // spot, not merely different-coloured ones.
     let mut document = Document::new();
-    document.map.world.solids.clear();
+    document.map.world.meshes.clear();
     let id = document.map.next_id();
     let mut entity = kerosene_map::Entity::new(id, "light");
     entity.set_origin(Vec3::new(200.0, 0.0, 0.0));
@@ -455,8 +452,8 @@ fn render_textured(
 #[test]
 fn a_textured_face_shows_more_than_one_colour() {
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    brush(
+    document.map.world.meshes.clear();
+    block(
         &mut document,
         Vec3::new(300.0, -300.0, -300.0),
         Vec3::new(320.0, 300.0, 300.0),
@@ -506,8 +503,8 @@ fn texture_coordinates_are_perspective_correct() {
     // in the wrong place, and the cells are evenly spaced instead of
     // compressing towards the horizon.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    brush(
+    document.map.world.meshes.clear();
+    block(
         &mut document,
         Vec3::new(0.0, -400.0, -32.0),
         Vec3::new(4000.0, 400.0, 0.0),
@@ -550,8 +547,8 @@ fn a_material_with_no_texture_behind_it_is_a_colour_not_a_hole() {
     // The content has to be built for a texture to exist; until then, a wrong
     // colour is a much better answer than a black hole.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    brush(
+    document.map.world.meshes.clear();
+    block(
         &mut document,
         Vec3::new(300.0, -300.0, -300.0),
         Vec3::new(320.0, 300.0, 300.0),
@@ -588,8 +585,8 @@ fn a_material_with_no_texture_behind_it_is_a_colour_not_a_hole() {
 fn flat_mode_uses_the_average_rather_than_the_pixels() {
     // The point of flat mode: shape is readable when a texture is busy.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    brush(
+    document.map.world.meshes.clear();
+    block(
         &mut document,
         Vec3::new(300.0, -300.0, -300.0),
         Vec3::new(320.0, 300.0, 300.0),
@@ -631,8 +628,8 @@ fn walkmap_mode_colours_each_face_by_its_rule() {
     // so a designer can see where NPCs may go without compiling. A face that
     // changes rule must change colour even though its texture does not.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    let id = brush(
+    document.map.world.meshes.clear();
+    let id = block(
         &mut document,
         Vec3::new(300.0, -300.0, -300.0),
         Vec3::new(320.0, 300.0, 300.0),
@@ -669,19 +666,16 @@ fn walkmap_mode_colours_each_face_by_its_rule() {
 
     // Change the face the camera can see from allow to deny; the colour must
     // move from green to red, with no change to material or texture.
-    let side = document
-        .find_solid(id)
-        .unwrap()
-        .sides
-        .iter()
-        .find(|s| s.plane().is_some_and(|p| p.normal.x < -0.9))
-        .expect("the box has a face pointing at -X")
-        .id;
+    let side = {
+        let mesh = document.find_mesh(id).unwrap();
+        let at = (0..mesh.faces.len()).find(|&f| mesh.face_normal(f).x < -0.9);
+        mesh.faces[at.expect("the box has a face pointing at -X")].id
+    };
     document
         .map
-        .find_solid_mut(id)
+        .find_mesh_mut(id)
         .unwrap()
-        .sides
+        .faces
         .iter_mut()
         .find(|s| s.id == side)
         .unwrap()
@@ -704,15 +698,15 @@ fn a_selected_face_is_tinted_rather_than_painted_over() {
     // Replacing the colour hides what a face is textured with, which is the
     // thing you are usually looking at while you select it.
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    let id = brush(
+    document.map.world.meshes.clear();
+    let id = block(
         &mut document,
         Vec3::new(300.0, -300.0, -300.0),
         Vec3::new(320.0, 300.0, 300.0),
     );
 
     let plain = render_textured(&document, Vec3::ZERO, 0.0, 0.0, checker());
-    document.selection.solids.insert(id);
+    document.selection.meshes.insert(id);
     let selected = render_textured(&document, Vec3::ZERO, 0.0, 0.0, checker());
 
     assert_ne!(plain.pixels, selected.pixels, "selecting changed nothing");
@@ -729,24 +723,21 @@ fn a_selected_face_is_tinted_rather_than_painted_over() {
 }
 
 #[test]
-fn selecting_one_face_marks_that_face_and_not_its_brush() {
+fn selecting_one_face_marks_that_face_and_not_its_mesh() {
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    let id = brush(
+    document.map.world.meshes.clear();
+    let id = block(
         &mut document,
         Vec3::new(300.0, -300.0, -300.0),
         Vec3::new(320.0, 300.0, 300.0),
     );
     // The face the camera can actually see: the one whose normal points back
     // at it. A back-facing side is culled and would prove nothing.
-    let side = document
-        .find_solid(id)
-        .unwrap()
-        .sides
-        .iter()
-        .find(|s| s.plane().is_some_and(|p| p.normal.x < -0.9))
-        .expect("the box has a face pointing at -X")
-        .id;
+    let side = {
+        let mesh = document.find_mesh(id).unwrap();
+        let at = (0..mesh.faces.len()).find(|&f| mesh.face_normal(f).x < -0.9);
+        mesh.faces[at.expect("the box has a face pointing at -X")].id
+    };
     document.selection.faces.insert((id, side));
 
     let faces = crate::draw::visible_faces(&document, Vec3::ZERO, basis_for(0.0, 0.0));
@@ -754,17 +745,17 @@ fn selecting_one_face_marks_that_face_and_not_its_brush() {
     assert_eq!(marked, 1, "{} faces came back marked", marked);
     assert!(
         faces.iter().all(|f| !f.selected),
-        "the whole brush was marked instead"
+        "the whole mesh was marked instead"
     );
 }
 
-// ---- the reported symptom: trigger brushes are not semi-clear -------------
+// ---- the reported symptom: trigger meshes are not semi-clear -------------
 
-fn brush_with(document: &mut Document, min: Vec3, max: Vec3, material: &str) -> u32 {
+fn mesh_with(document: &mut Document, min: Vec3, max: Vec3, material: &str) -> u32 {
     let id = document.map.next_id();
-    let mut solid = Solid::cube(Aabb::new(min, max), material);
+    let mut solid = Mesh::cube(Aabb::new(min, max), material);
     solid.id = id;
-    document.map.world.solids.push(solid);
+    document.map.world.meshes.push(solid);
     id
 }
 
@@ -810,7 +801,7 @@ fn render_coloured(document: &Document) -> Image {
 }
 
 fn wall(document: &mut Document) {
-    brush_with(
+    mesh_with(
         document,
         Vec3::new(600.0, -400.0, -400.0),
         Vec3::new(620.0, 400.0, 400.0),
@@ -819,7 +810,7 @@ fn wall(document: &mut Document) {
 }
 
 fn volume(document: &mut Document, near: f32, material: &str) {
-    brush_with(
+    mesh_with(
         document,
         Vec3::new(near, -60.0, -60.0),
         Vec3::new(near + 40.0, 60.0, 60.0),
@@ -829,7 +820,7 @@ fn volume(document: &mut Document, near: f32, material: &str) {
 
 fn empty() -> Document {
     let mut document = Document::new();
-    document.map.world.solids.clear();
+    document.map.world.meshes.clear();
     document
 }
 
@@ -895,7 +886,7 @@ fn a_wall_shows_through_a_trigger_volume() {
 }
 
 #[test]
-fn a_nodraw_brush_hides_the_wall_behind_it() {
+fn a_nodraw_mesh_hides_the_wall_behind_it() {
     // The counter-case that makes the test above mean something: the same
     // geometry with a solid tool material covers what is behind it.
     let mut with_wall = empty();
@@ -908,7 +899,7 @@ fn a_nodraw_brush_hides_the_wall_behind_it() {
     assert_eq!(
         centre(&render_coloured(&with_wall)),
         centre(&render_coloured(&alone)),
-        "a solid tool brush let the wall through"
+        "a solid tool mesh let the wall through"
     );
 }
 
@@ -976,7 +967,7 @@ fn blending_is_a_mix_and_stays_opaque() {
     let mid = blend(black, white, 0.5);
     assert!((120..=136).contains(&mid[0]), "half way is {mid:?}");
     // The pane is handed to egui as an image; a hole in it is a hole in the
-    // viewport, not a see-through brush.
+    // viewport, not a see-through mesh.
     assert_eq!(blend(black, white, 0.45)[3], 255);
 }
 
@@ -1041,8 +1032,8 @@ fn a_ghost_in_the_open_is_visible_against_the_background() {
 #[test]
 fn a_ghost_behind_a_wall_is_completely_hidden() {
     let mut document = Document::new();
-    document.map.world.solids.clear();
-    brush(
+    document.map.world.meshes.clear();
+    block(
         &mut document,
         Vec3::new(100.0, -150.0, -150.0),
         Vec3::new(120.0, 150.0, 150.0),

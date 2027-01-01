@@ -18,14 +18,13 @@ fn an_empty_document_is_an_empty_scene() {
 }
 
 #[test]
-fn a_block_is_twelve_triangles_and_twelve_edges_each_way() {
+fn a_block_is_twelve_triangles_and_twelve_edges() {
     let mut document = Document::new();
     document.create_block(Vec3::splat(-32.0), Vec3::splat(32.0));
     document.selection.clear();
     let scene = build(&document, &[], &mut shaded());
     assert_eq!(scene.triangle_count(), 12);
-    // Every face strokes its own outline, so each edge is drawn twice.
-    assert_eq!(scene.lines.len() / 2, 24);
+    assert_eq!(scene.lines.len() / 2, 12, "each once, not once a face");
     assert!(
         scene.xray.is_empty(),
         "nothing selected, nothing through walls"
@@ -33,7 +32,7 @@ fn a_block_is_twelve_triangles_and_twelve_edges_each_way() {
 }
 
 #[test]
-fn a_selected_brush_is_tinted_and_found_through_walls() {
+fn a_selected_mesh_is_tinted_and_found_through_walls() {
     let mut document = Document::new();
     document.create_block(Vec3::splat(-32.0), Vec3::splat(32.0));
     let scene = build(&document, &[], &mut shaded());

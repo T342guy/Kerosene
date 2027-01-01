@@ -7,7 +7,7 @@
 //! This is the second of the four compile stages:
 //!
 //! ```text
-//! cleave     map.kmap      ->  map.kscene_c
+//! cleave     map.kscene    ->  map.kscene_c
 //! umbra      map.kscene_c  ->  with visibility   <- you are here
 //! resonance  map.kscene_c  ->  with acoustics
 //! radiance   map.kscene_c  ->  with lighting

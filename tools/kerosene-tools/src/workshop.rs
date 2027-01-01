@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! kerosene-tools workshop upload content/my_map.vault --title "My Map"
-//! kerosene-tools workshop upload content/my_map.vault --item 3141592653 --note "Fixed the leak"
+//! kerosene-tools workshop upload content/my_map.vault --item 3141592653 --note "Fixed the lift"
 //! ```
 //!
 //! The other half of the thesis in `positioning.md`: a map is a `.vault`, a
