@@ -212,8 +212,8 @@ mod tests {
         assert_eq!(parent("a/b/c.kmat"), "a/b");
         assert_eq!(parent("c.kmat"), "");
         assert_eq!(
-            with_extension("maps/kero_start.kmap", "kbsp"),
-            "maps/kero_start.kbsp"
+            with_extension("maps/kerosene_room.kmap", "kbsp"),
+            "maps/kerosene_room.kbsp"
         );
         assert_eq!(with_extension("maps/noext", "kbsp"), "maps/noext.kbsp");
     }

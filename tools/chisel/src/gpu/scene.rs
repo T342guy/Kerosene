@@ -305,7 +305,7 @@ pub fn build(document: &Document, helpers: &[Helper], options: &mut Options<'_>)
                 if *selected {
                     bounds_lines(
                         &mut builder,
-                        transformed_bounds(&model.bounds, pose),
+                        pose.bounds_of(model.bounds),
                         colors::SELECTED,
                         true,
                     );
@@ -505,51 +505,15 @@ fn model_triangles(
     }
 }
 
-/// The world-space box around a posed local box.
-pub fn transformed_bounds(bounds: &Aabb, pose: &kerosene_math::Pose) -> Aabb {
-    let mut out = Aabb::EMPTY;
-    for corner in corners(*bounds) {
-        out.add_point(pose.to_world(corner));
-    }
-    out
-}
-
-/// A box's eight corners, indexed by bit: x is bit 0, y bit 1, z bit 2.
-pub fn corners(b: Aabb) -> [Vec3; 8] {
-    std::array::from_fn(|i| {
-        Vec3::new(
-            if i & 1 == 0 { b.min.x } else { b.max.x },
-            if i & 2 == 0 { b.min.y } else { b.max.y },
-            if i & 4 == 0 { b.min.z } else { b.max.z },
-        )
-    })
-}
-
-/// The twelve edges of a box, as pairs of corner indices.
-pub const BOX_EDGES: [(usize, usize); 12] = [
-    (0, 1),
-    (2, 3),
-    (4, 5),
-    (6, 7),
-    (0, 2),
-    (1, 3),
-    (4, 6),
-    (5, 7),
-    (0, 4),
-    (1, 5),
-    (2, 6),
-    (3, 7),
-];
-
 fn bounds_lines(builder: &mut Builder, b: Aabb, color: Color32, xray: bool) {
-    let c = corners(b);
-    for (i, j) in BOX_EDGES {
+    let c = b.corners();
+    for (i, j) in Aabb::EDGES {
         builder.line(c[i], c[j], color, xray);
     }
 }
 
 fn box_triangles(builder: &mut Builder, b: Aabb, colour: Color32, selected: bool) {
-    let c = corners(b);
+    let c = b.corners();
     // Each face as four corner indices, counter-clockwise from outside.
     const FACES: [([usize; 4], Vec3); 6] = [
         ([0, 2, 3, 1], Vec3::NEG_Z),

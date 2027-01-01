@@ -514,10 +514,9 @@ impl ChiselApp {
         let model = crate::helpers::entity_model(entity, self.schema.get(entity.classname()))
             .and_then(|path| self.loaded_model_bounds(&path));
         match model {
-            Some(bounds) if !bounds.is_empty() => crate::gpu::scene::transformed_bounds(
-                &bounds,
-                &kerosene_math::Pose::new(entity.origin(), entity.angles()),
-            ),
+            Some(bounds) if !bounds.is_empty() => {
+                kerosene_math::Pose::new(entity.origin(), entity.angles()).bounds_of(bounds)
+            }
             _ => kerosene_math::Aabb::from_center_half(
                 entity.origin(),
                 Vec3::splat(crate::gpu::scene::MARKER_HALF),

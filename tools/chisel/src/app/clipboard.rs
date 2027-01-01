@@ -21,28 +21,36 @@ pub struct AutosaveState {
     written: Option<(Option<PathBuf>, u64)>,
 }
 
+/// Put something on egui's clipboard to stand for `clip`, which stays in the
+/// editor. egui only reports ctrl-V when there is text to paste.
+fn offer_paste(ctx: &Context, clip: &Clipboard) {
+    ctx.copy_text(format!("{} from Chisel", clip.describe()));
+}
+
 impl ChiselApp {
     /// Copy the selection to the editor's clipboard.
-    pub(super) fn copy(&mut self) {
+    pub(super) fn copy(&mut self, ctx: &Context) {
         self.commit_properties();
         let clip = self.document.copy_selection();
         if clip.is_empty() {
             return;
         }
         self.status = format!("copied {}", clip.len());
+        offer_paste(ctx, &clip);
         self.clipboard = clip;
         // The first paste lands one step over, so it is visibly a copy.
         self.pastes = 1;
     }
 
     /// Copy the selection, then delete it.
-    pub(super) fn cut(&mut self) {
+    pub(super) fn cut(&mut self, ctx: &Context) {
         self.commit_properties();
         let clip = self.document.cut_selection();
         if clip.is_empty() {
             return;
         }
         self.status = format!("cut {}", clip.len());
+        offer_paste(ctx, &clip);
         self.clipboard = clip;
         // A cut is a move: the first paste goes back where it came from.
         self.pastes = 0;

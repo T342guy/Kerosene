@@ -1291,7 +1291,7 @@ mod tests {
     #[test]
     fn non_numeric_convars_keep_their_text() {
         let mut c = Console::new();
-        c.register_cvar("map", "kero_start", ConVarFlags::NONE, "");
+        c.register_cvar("map", "kerosene_room", ConVarFlags::NONE, "");
         c.execute("map kero_arena");
         assert_eq!(c.string("map"), "kero_arena");
     }

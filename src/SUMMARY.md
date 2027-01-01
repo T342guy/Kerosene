@@ -62,3 +62,5 @@
   - [The store (Steam)](./devnotes/platform.md)
   - [Tools and the build](./devnotes/tools-and-build.md)
   - [Testing](./devnotes/testing.md)
+  - [Refactor design (2026)](<./refactor/Kerosene Engine — Refactor Design Document (Source 2 Study).md>)
+  - [Refactor phase 0 audit](./refactor/phase-0-audit.md)

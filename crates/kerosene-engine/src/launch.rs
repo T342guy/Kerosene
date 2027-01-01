@@ -639,7 +639,7 @@ mod tests {
             "--content",
             "c",
             "+map",
-            "kero_start",
+            "kerosene_room",
             "+sv_gravity",
             "200",
             "+developer",
@@ -649,7 +649,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(parsed.content_paths, vec![PathBuf::from("c")]);
-        assert_eq!(parsed.map.as_deref(), Some("kero_start"));
+        assert_eq!(parsed.map.as_deref(), Some("kerosene_room"));
         assert_eq!(parsed.commands, vec!["sv_gravity 200", "developer 1"]);
         assert_eq!(parsed.headless_ticks, Some(60));
     }

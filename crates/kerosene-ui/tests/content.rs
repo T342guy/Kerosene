@@ -27,7 +27,7 @@ fn store() -> UiStore {
     s.set("player.health", 100.0);
     s.set("player.alive", true);
     s.set("player.speed", 250.0);
-    s.set("map.name", "kero_start");
+    s.set("map.name", "kerosene_room");
     s.set("weapon.active", "pistol");
     s.set("weapon.slot", 1.0);
     s.set("weapon.ammo", 12.0);
@@ -54,11 +54,11 @@ fn store() -> UiStore {
     s.set("cvar.ui_debug", 0);
     s.set("cvar.r_fullscreen", 0);
     s.set("game.title", "Kerosene");
-    s.set("loading.map", "kero_start");
+    s.set("loading.map", "kerosene_room");
     s.set("saves.count", 2);
     for (i, name) in ["quick", "auto"].iter().enumerate() {
         s.set(&format!("saves.{i}.name"), *name);
-        s.set(&format!("saves.{i}.map"), "kero_start");
+        s.set(&format!("saves.{i}.map"), "kerosene_room");
         s.set(&format!("saves.{i}.when"), "5 min ago");
     }
     s

@@ -94,32 +94,8 @@ pub(super) fn section_debug_lines(
             SectionState::Wanted => [1.0, 0.9, 0.2],
             SectionState::Unloaded => [1.0, 0.25, 0.25],
         };
-        let c = |x: f32, y: f32, z: f32| kerosene_math::Vec3::new(x, y, z);
-        let (lo, hi) = (b.min, b.max);
-        let corners = [
-            c(lo.x, lo.y, lo.z),
-            c(hi.x, lo.y, lo.z),
-            c(hi.x, hi.y, lo.z),
-            c(lo.x, hi.y, lo.z),
-            c(lo.x, lo.y, hi.z),
-            c(hi.x, lo.y, hi.z),
-            c(hi.x, hi.y, hi.z),
-            c(lo.x, hi.y, hi.z),
-        ];
-        for (a, b) in [
-            (0, 1),
-            (1, 2),
-            (2, 3),
-            (3, 0),
-            (4, 5),
-            (5, 6),
-            (6, 7),
-            (7, 4),
-            (0, 4),
-            (1, 5),
-            (2, 6),
-            (3, 7),
-        ] {
+        let corners = b.corners();
+        for (a, b) in kerosene_math::Aabb::EDGES {
             lines.push(crate::physics::DebugLine {
                 a: corners[a],
                 b: corners[b],

@@ -3,6 +3,9 @@
 Sep 28, 2026 · scores the tree at `9bcdf13` against the Phase 0 checklist in the
 [refactor design document](<./Kerosene Engine — Refactor Design Document (Source 2 Study).md>).
 
+This is a record of that day and is not kept up to date; the
+[crate map](../devnotes/crate-map.md) describes the workspace as it is now.
+
 The design document was written before its author had seen the code ("this
 study has not yet seen Kerosene's code"). The main result of the audit is that
 the bootstrap is much further along than the document assumes. It is already a

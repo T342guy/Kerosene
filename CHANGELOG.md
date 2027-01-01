@@ -65,6 +65,18 @@ with what to do about them.
   the bottom of the stock `status.kui` panel sat 40 pixels short of it.
 - Chisel's asset browser shows every swatch. The last ones in a full row were
   laid out past the edge of the dock, under the inspector.
+- Tool windows rest when nothing is happening. Every frame asked for the
+  next, so the toolset drew as fast as the machine allowed for as long as it
+  was open. Timed redraws -- tooltips, and Chisel's autosave -- come when they
+  are due.
+- In Chisel, `ctrl-shift-Z` redoes and `alt-enter` opens the properties. Each
+  was taken for the same key without its modifiers: redo undid a second step,
+  and `alt-enter` applied the clip tool.
+- In Chisel, `ctrl-V` pastes what `ctrl-C` copied. Only the Edit menu did.
+- A text field in Chisel gets the keys pressed in it: `ctrl-A` selects its
+  text, where the editor's shortcuts used to swallow it.
+- The Models tab's rescan button is on the panel; the filter field pushed it
+  off the edge.
 
 ## [1.0.0-a4] - 2026-09-28
 

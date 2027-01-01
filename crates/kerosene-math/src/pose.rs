@@ -135,16 +135,7 @@ impl Pose {
         if !self.is_rotated() {
             return Aabb::new(local.min + self.origin, local.max + self.origin);
         }
-        let mut out = Aabb::EMPTY;
-        for i in 0..8 {
-            let corner = Vec3::new(
-                if i & 1 == 0 { local.min.x } else { local.max.x },
-                if i & 2 == 0 { local.min.y } else { local.max.y },
-                if i & 4 == 0 { local.min.z } else { local.max.z },
-            );
-            out.add_point(self.to_world(corner));
-        }
-        out
+        Aabb::from_points(&local.corners().map(|corner| self.to_world(corner)))
     }
 }
 

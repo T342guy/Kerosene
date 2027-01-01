@@ -192,7 +192,7 @@ fn the_shipped_hud_draws() {
     for (k, v) in [
         ("player.health", "20"),
         ("player.alive", "true"),
-        ("map.name", "kero_start"),
+        ("map.name", "kerosene_room"),
         ("weapon.active", "shotgun"),
         ("weapon.ammo", "2"),
         ("weapon.clip", "6"),

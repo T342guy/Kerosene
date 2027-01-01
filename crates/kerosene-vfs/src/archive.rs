@@ -570,7 +570,7 @@ mod tests {
         let mut b = ArchiveBuilder::new();
         b.add("materials/dev/grid.kmat", b"shader { }".to_vec())
             .unwrap();
-        b.add(r"Maps\Kero_Start.kbsp", vec![7u8; 5000]).unwrap();
+        b.add(r"Maps\Kerosene_Room.kbsp", vec![7u8; 5000]).unwrap();
         b.write(&out).unwrap();
 
         let a = Archive::open(&out).unwrap();
@@ -580,10 +580,13 @@ mod tests {
             b"shader { }"
         );
         // Path was normalised on the way in, so it reads back lowercase.
-        assert_eq!(a.read("maps/kero_start.kbsp").unwrap().unwrap().len(), 5000);
+        assert_eq!(
+            a.read("maps/kerosene_room.kbsp").unwrap().unwrap().len(),
+            5000
+        );
         assert!(a.read("nothing/here").unwrap().is_none());
         // And however the name is capitalised on the way out.
-        assert!(a.read("Maps/Kero_Start.kbsp").unwrap().is_some());
+        assert!(a.read("Maps/Kerosene_Room.kbsp").unwrap().is_some());
         let _ = std::fs::remove_file(&out);
     }
 

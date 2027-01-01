@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
-//! Per-frame setup: bone palettes, instances, render targets, tone mapping.
+//! Per-frame setup: bone palettes, instances, render targets.
 use kerosene_rhi::wgpu;
 
 use super::*;
@@ -9,23 +9,14 @@ impl Renderer {
     /// `palettes[i]` is bone slot `i + 1`. Past [`MAX_SKINNED`] they are
     /// dropped, and a draw asking for one gets the rest pose.
     pub fn update_palettes(&self, queue: &wgpu::Queue, palettes: &[Vec<Mat4>]) {
-        let stride = self.palette_stride as usize;
-        for (i, palette) in palettes.iter().take(MAX_SKINNED).enumerate() {
-            let mut matrices = vec![Mat4::IDENTITY.to_cols_array_2d(); kerosene_asset::MAX_BONES];
+        let slots = palettes.iter().map(|palette| {
+            let mut matrices = [Mat4::IDENTITY.to_cols_array_2d(); kerosene_asset::MAX_BONES];
             for (slot, m) in matrices.iter_mut().zip(palette) {
                 *slot = m.to_cols_array_2d();
             }
-            queue.write_buffer(
-                &self.bones_buffer,
-                ((i + 1) * stride) as u64,
-                bytemuck::cast_slice(&matrices),
-            );
-        }
-    }
-
-    pub(super) fn palette_offset(&self, slot: usize) -> u32 {
-        let slot = if slot <= MAX_SKINNED { slot } else { 0 };
-        self.palette_stride * slot as u32
+            matrices
+        });
+        self.bones.write(queue, 1, slots, &mut Vec::new());
     }
 
     /// Upload this frame's static-prop instances, growing the buffer when
@@ -82,8 +73,8 @@ impl Renderer {
         // The pipeline layout has the model slot; the instanced shader reads
         // its transform from the instance buffer instead, but a layout's
         // groups must all be bound.
-        pass.set_bind_group(2, &self.model_bind_group, &[0]);
-        pass.set_bind_group(3, &self.bones_bind_group, &[0]);
+        pass.set_bind_group(2, &self.models.bind_group, &[0]);
+        pass.set_bind_group(3, &self.bones.bind_group, &[0]);
         pass.set_vertex_buffer(0, gpu_model.vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instances.slice(..));
         pass.set_index_buffer(gpu_model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -108,40 +99,6 @@ impl Renderer {
             stats.triangles += (index_count / 3) as usize * count as usize;
         }
         stats
-    }
-
-    /// [`Renderer::draw_studio_instances`], into a shadow layer.
-    pub fn draw_studio_shadow_instances<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        layer: usize,
-        gpu_model: &'a GpuModel,
-        first: u32,
-        count: u32,
-    ) {
-        let Some(instances) = &self.instance_buffer else {
-            return;
-        };
-        if gpu_model.meshes.is_empty() || count == 0 {
-            return;
-        }
-        pass.set_pipeline(&self.shadow_instanced_pipeline);
-        pass.set_bind_group(
-            0,
-            &self.shadow_view_bind_group,
-            &[self.shadow_view_offset(layer)],
-        );
-        pass.set_bind_group(1, &self.model_bind_group, &[0]);
-        pass.set_vertex_buffer(0, gpu_model.vertex_buffer.slice(..));
-        pass.set_vertex_buffer(1, instances.slice(..));
-        pass.set_index_buffer(gpu_model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        for &(index_first, index_count, _) in &gpu_model.meshes {
-            pass.draw_indexed(
-                index_first..index_first + index_count,
-                0,
-                first..first + count,
-            );
-        }
     }
 
     /// The swapchain format the tone-map pass writes.
@@ -222,20 +179,7 @@ impl Renderer {
             self.samples,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
-        let tonemap_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tonemap"),
-            layout: &self.tonemap_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&resolved),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.tonemap_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let tonemap_bind_group = self.tone_map.bind(device, &resolved);
         self.targets = Some(Targets {
             width,
             height,
@@ -292,58 +236,5 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         })
-    }
-
-    /// Set the exposure and curve the next [`Renderer::tonemap`] applies.
-    pub fn update_tonemap(&self, queue: &wgpu::Queue, exposure: f32, operator: ToneMapOperator) {
-        self.update_display(queue, exposure, operator, 1.0);
-    }
-
-    /// [`update_tonemap`](Renderer::update_tonemap), with a gamma adjustment
-    /// for the display: see [`ToneMapUniform::gamma`].
-    pub fn update_display(
-        &self,
-        queue: &wgpu::Queue,
-        exposure: f32,
-        operator: ToneMapOperator,
-        gamma: f32,
-    ) {
-        let uniform = ToneMapUniform {
-            exposure: exposure.max(0.0),
-            curve: operator as u32,
-            gamma: gamma.clamp(0.1, 4.0),
-            ..Default::default()
-        };
-        queue.write_buffer(&self.tonemap_buffer, 0, bytemuck::bytes_of(&uniform));
-    }
-
-    /// Fold the HDR scene down into `output`, the swapchain image.
-    ///
-    /// Overwrites all of `output`; anything drawn after this -- the UI --
-    /// loads what it leaves.
-    pub fn tonemap(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
-        let Some(targets) = &self.targets else {
-            return;
-        };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("tonemap"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: output,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    // Every pixel is written, so there is nothing to load.
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(&self.tonemap_pipeline);
-        pass.set_bind_group(0, &targets.tonemap_bind_group, &[]);
-        pass.draw(0..3, 0..1);
     }
 }

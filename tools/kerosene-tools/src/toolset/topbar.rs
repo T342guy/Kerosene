@@ -125,7 +125,12 @@ impl Toolset {
             (self.build.job.as_ref(), JobKind::Build),
         ] {
             let Some(job) = job else { continue };
-            let recent = job.finished_ago().is_none_or(|ago| ago < VERDICT);
+            let left = job.finished_ago().map(|ago| VERDICT.saturating_sub(ago));
+            if let Some(left) = left.filter(|left| !left.is_zero()) {
+                // Nothing else happens when its time is up.
+                ui.ctx().request_repaint_after(left);
+            }
+            let recent = left.is_none_or(|left| !left.is_zero());
             if recent && let Some(action) = job_pill(ui, job, kind) {
                 actions.push(action);
             }

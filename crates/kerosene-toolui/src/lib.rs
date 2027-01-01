@@ -41,8 +41,9 @@ pub mod widgets;
 
 use anyhow::Result;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
@@ -126,6 +127,7 @@ pub fn run(title: &str, size: (u32, u32), app: impl App + 'static) -> Result<()>
         title: title.to_string(),
         initial_title: title.to_string(),
         size,
+        wake: None,
     };
     event_loop.run_app(&mut host)?;
     Ok(())
@@ -152,9 +154,28 @@ struct Host {
     title: String,
     initial_title: String,
     size: (u32, u32),
+    /// When to draw again even if nothing happens before then: a tooltip's
+    /// delay running out, or an autosave coming due.
+    wake: Option<Instant>,
 }
 
 impl ApplicationHandler for Host {
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+        if matches!(cause, StartCause::ResumeTimeReached { .. }) {
+            self.wake = None;
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        event_loop.set_control_flow(match self.wake {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gfx.is_some() {
             return;
@@ -174,9 +195,11 @@ impl ApplicationHandler for Host {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(gfx) = &mut self.gfx else { return };
 
-        // egui gets first refusal on every event.
+        // egui gets first refusal on every event. It answers a redraw by
+        // asking for a repaint, which the draw below is: passed on, every
+        // frame would ask for the next and an idle window never rest.
         let response = gfx.egui_state.on_window_event(&gfx.window, &event);
-        if response.repaint {
+        if response.repaint && event != WindowEvent::RedrawRequested {
             gfx.window.request_redraw();
         }
 
@@ -288,15 +311,22 @@ impl Host {
 
         // Only redraw when something asks to, or when the app says it is in
         // the middle of something worth watching.
-        let egui_wants = output
-            .viewport_output
-            .values()
-            .any(|v| v.repaint_delay.is_zero());
-        if egui_wants || self.app.wants_continuous_redraw() {
+        let now = Instant::now();
+        let delays = output.viewport_output.values().map(|v| v.repaint_delay);
+        self.wake = next_frame(delays, now);
+        if self.wake.is_some_and(|at| at <= now) || self.app.wants_continuous_redraw() {
+            self.wake = None;
             gfx.window.request_redraw();
         }
         Ok(())
     }
+}
+
+/// When the next frame is due, from how long each viewport can go without
+/// one. `None` is not until something happens, which egui spells as a delay
+/// no clock can reach.
+fn next_frame(delays: impl Iterator<Item = Duration>, now: Instant) -> Option<Instant> {
+    now.checked_add(delays.min()?)
 }
 
 /// What shows before egui has drawn anything: the canvas colour, so a
@@ -376,4 +406,48 @@ async fn create_gfx(event_loop: &ActiveEventLoop, title: &str, size: (u32, u32))
         egui_state,
         egui_renderer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// When egui wants the frame after one that ran `content`, once it has
+    /// settled: a first frame always asks for another.
+    fn after(now: Instant, content: impl Fn(&egui::Context)) -> Option<Instant> {
+        let ctx = egui::Context::default();
+        let mut delays = Vec::new();
+        for _ in 0..5 {
+            let output = run_undrawn(&ctx, egui::RawInput::default(), |ui| content(ui.ctx()));
+            delays = output
+                .viewport_output
+                .values()
+                .map(|v| v.repaint_delay)
+                .collect();
+        }
+        next_frame(delays.into_iter(), now)
+    }
+
+    #[test]
+    fn a_frame_asked_for_later_comes_later() {
+        let now = Instant::now();
+        let minute = Duration::from_secs(60);
+        let due = after(now, |ctx| ctx.request_repaint_after(minute)).expect("one is due");
+        let wait = due - now;
+        assert!(
+            wait > minute / 2 && wait <= minute,
+            "due in {wait:?}, not {minute:?}"
+        );
+    }
+
+    #[test]
+    fn a_frame_nobody_asked_for_never_comes() {
+        assert_eq!(after(Instant::now(), |_| {}), None);
+    }
+
+    #[test]
+    fn a_frame_asked_for_now_is_due_at_once() {
+        let now = Instant::now();
+        assert_eq!(after(now, |ctx| ctx.request_repaint()), Some(now));
+    }
 }

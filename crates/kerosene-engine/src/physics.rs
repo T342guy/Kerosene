@@ -270,27 +270,7 @@ impl PhysicsProps {
             let half_extent = (bounds.size() * 0.5).max(Vec3::splat(0.5));
             let position = origin + rotation * bounds.center();
             let body = self.rigid.add_static_box(half_extent, position, rotation);
-            let mut world = Aabb::EMPTY;
-            for i in 0..8 {
-                let corner = Vec3::new(
-                    if i & 1 == 0 {
-                        -half_extent.x
-                    } else {
-                        half_extent.x
-                    },
-                    if i & 2 == 0 {
-                        -half_extent.y
-                    } else {
-                        half_extent.y
-                    },
-                    if i & 4 == 0 {
-                        -half_extent.z
-                    } else {
-                        half_extent.z
-                    },
-                );
-                world.add_point(position + rotation * corner);
-            }
+            let world = Aabb::from_points(&box_corners(half_extent, position, rotation));
             self.statics.insert(id, (body, world));
         }
         self.previous.retain(|id, _| self.props.contains_key(id));
@@ -535,17 +515,7 @@ impl PhysicsProps {
             if !entities.keyvalue_bool(id, "pickable", true) {
                 continue;
             }
-            let (position, rotation) = self.rigid.body_transform(prop.body);
-            let h = prop.half_extent;
-            let mut aabb = Aabb::EMPTY;
-            for i in 0..8 {
-                let local = Vec3::new(
-                    if i & 1 == 0 { -h.x } else { h.x },
-                    if i & 2 == 0 { -h.y } else { h.y },
-                    if i & 4 == 0 { -h.z } else { h.z },
-                );
-                aabb.add_point(position + rotation * local);
-            }
+            let aabb = prop_aabb(&self.rigid, prop);
             if let Some((t, _)) =
                 kerosene_physics::sweep_point_vs_box(start, end, aabb.min, aabb.max)
             {
@@ -573,20 +543,10 @@ impl PhysicsProps {
         mins: Vec3,
         maxs: Vec3,
     ) -> Option<(f32, EntityId, Vec3)> {
-        let props = self.props.iter().map(|(&id, prop)| {
-            let (position, rotation) = self.rigid.body_transform(prop.body);
-            let h = prop.half_extent;
-            let mut aabb = Aabb::EMPTY;
-            for i in 0..8 {
-                let local = Vec3::new(
-                    if i & 1 == 0 { -h.x } else { h.x },
-                    if i & 2 == 0 { -h.y } else { h.y },
-                    if i & 4 == 0 { -h.z } else { h.z },
-                );
-                aabb.add_point(position + rotation * local);
-            }
-            (id, aabb)
-        });
+        let props = self
+            .props
+            .iter()
+            .map(|(&id, prop)| (id, prop_aabb(&self.rigid, prop)));
         let statics = self.statics.iter().map(|(&id, (_, aabb))| (id, *aabb));
         let mut best: Option<(f32, EntityId, Vec3)> = None;
         for (id, aabb) in props.chain(statics) {
@@ -858,17 +818,8 @@ impl PhysicsProps {
         let mut lines = Vec::with_capacity(self.props.len() * 12);
         for prop in self.props.values() {
             let (position, rotation) = self.rigid.body_transform(prop.body);
-            let h = prop.half_extent;
-            let mut corners = [Vec3::ZERO; 8];
-            for (i, corner) in corners.iter_mut().enumerate() {
-                let local = Vec3::new(
-                    if i & 1 == 0 { -h.x } else { h.x },
-                    if i & 2 == 0 { -h.y } else { h.y },
-                    if i & 4 == 0 { -h.z } else { h.z },
-                );
-                *corner = position + rotation * local;
-            }
-            for (a, b) in BOX_EDGES {
+            let corners = box_corners(prop.half_extent, position, rotation);
+            for (a, b) in Aabb::EDGES {
                 lines.push(DebugLine {
                     a: corners[a],
                     b: corners[b],
@@ -900,11 +851,6 @@ pub fn is_static_prop(classname: &str) -> bool {
     ModelRole::of_stock_class(classname) == Some(ModelRole::Static)
 }
 
-/// Read the physical material a prop's object properties describe.
-///
-/// `mass` is kilograms; the prop's box volume turns it into a density for
-/// Box3D. `friction` and `elasticity` are the usual 0..1 physical
-/// coefficients. Any key left unset falls back to a wood crate.
 /// How hard a carried prop may be driven toward the hold point.
 ///
 /// Ceilings, not targets: what the prop collides with on the way is still free
@@ -926,19 +872,21 @@ pub struct HoldLimits {
 /// The world-space axis-aligned bounds of one prop's oriented box.
 fn prop_aabb(rigid: &PhysicsWorld, prop: &PropBody) -> Aabb {
     let (position, rotation) = rigid.body_transform(prop.body);
-    let h = prop.half_extent;
-    let mut aabb = Aabb::EMPTY;
-    for i in 0..8 {
-        let local = Vec3::new(
-            if i & 1 == 0 { -h.x } else { h.x },
-            if i & 2 == 0 { -h.y } else { h.y },
-            if i & 4 == 0 { -h.z } else { h.z },
-        );
-        aabb.add_point(position + rotation * local);
-    }
-    aabb
+    Aabb::from_points(&box_corners(prop.half_extent, position, rotation))
 }
 
+/// The world-space corners of a turned box, in [`Aabb::corners`]'s order.
+fn box_corners(half_extent: Vec3, position: Vec3, rotation: Quat) -> [Vec3; 8] {
+    Aabb::new(-half_extent, half_extent)
+        .corners()
+        .map(|corner| position + rotation * corner)
+}
+
+/// Read the physical material a prop's object properties describe.
+///
+/// `mass` is kilograms; the prop's box volume turns it into a density for
+/// Box3D. `friction` and `elasticity` are the usual 0..1 physical
+/// coefficients. Any key left unset falls back to a wood crate.
 fn prop_material(
     entities: &EntityWorld,
     id: EntityId,
@@ -979,22 +927,6 @@ pub struct DebugLine {
     pub color: [f32; 3],
 }
 
-/// The 12 edges of a box, as corner index pairs.
-pub const BOX_EDGES: [(usize, usize); 12] = [
-    (0, 1),
-    (0, 2),
-    (0, 4),
-    (1, 3),
-    (1, 5),
-    (2, 3),
-    (2, 6),
-    (3, 7),
-    (4, 5),
-    (4, 6),
-    (5, 7),
-    (6, 7),
-];
-
 /// The bounding box of a `.kmdl` model, by the name an entity refers to it.
 fn model_bounds(vfs: &Vfs, name: &str) -> Option<Aabb> {
     let path = kerosene_asset::model_path(name);
@@ -1013,20 +945,6 @@ mod tests {
         assert!(is_physics_prop("PROP_PHYSICS"));
         assert!(!is_physics_prop("prop_static"));
         assert!(!is_physics_prop("prop_dynamic_spawner"));
-    }
-
-    #[test]
-    fn box_edges_cover_every_corner() {
-        // Every corner appears in exactly three edges (a box corner).
-        let mut degree = [0usize; 8];
-        for (a, b) in BOX_EDGES {
-            degree[a] += 1;
-            degree[b] += 1;
-        }
-        assert!(
-            degree.iter().all(|&d| d == 3),
-            "corners degrees: {degree:?}"
-        );
     }
 
     #[test]

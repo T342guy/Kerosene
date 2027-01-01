@@ -130,11 +130,11 @@ impl ChiselApp {
         }
         ui.separator();
         if menu_item_enabled(ui, has_selection, "Cut", Some("ctrl-X")).clicked() {
-            self.cut();
+            self.cut(ui.ctx());
             ui.close();
         }
         if menu_item_enabled(ui, has_selection, "Copy", Some("ctrl-C")).clicked() {
-            self.copy();
+            self.copy(ui.ctx());
             ui.close();
         }
         let can_paste = !self.clipboard.is_empty();

@@ -28,6 +28,7 @@ use kerosene_rhi::wgpu::util::DeviceExt;
 use kerosene_vfs::Vfs;
 use std::collections::HashMap;
 
+mod bindings;
 mod decals;
 mod draw;
 mod frame;
@@ -37,14 +38,20 @@ mod pipelines;
 mod probes;
 mod renderer;
 mod shadow;
+mod slots;
 #[cfg(test)]
 mod tests;
+mod tonemap;
 mod uniforms;
 
+use bindings::*;
 pub use decals::*;
 pub use map::*;
 pub use model::*;
 pub use pipelines::*;
 pub use probes::*;
 pub use renderer::*;
+use shadow::Shadows;
+use slots::Slots;
+use tonemap::ToneMap;
 pub use uniforms::*;

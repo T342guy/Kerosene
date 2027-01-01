@@ -139,19 +139,33 @@ impl Aabb {
             && self.max.z >= other.min.z
     }
 
-    /// The eight corners, in a fixed order.
+    /// The eight corners, numbered in binary: bit 0 of the index picks min or
+    /// max x, bit 1 y, bit 2 z. [`Aabb::EDGES`] says which are joined.
     pub fn corners(&self) -> [Vec3; 8] {
-        [
-            Vec3::new(self.min.x, self.min.y, self.min.z),
-            Vec3::new(self.max.x, self.min.y, self.min.z),
-            Vec3::new(self.max.x, self.max.y, self.min.z),
-            Vec3::new(self.min.x, self.max.y, self.min.z),
-            Vec3::new(self.min.x, self.min.y, self.max.z),
-            Vec3::new(self.max.x, self.min.y, self.max.z),
-            Vec3::new(self.max.x, self.max.y, self.max.z),
-            Vec3::new(self.min.x, self.max.y, self.max.z),
-        ]
+        std::array::from_fn(|i| {
+            Vec3::new(
+                if i & 1 == 0 { self.min.x } else { self.max.x },
+                if i & 2 == 0 { self.min.y } else { self.max.y },
+                if i & 4 == 0 { self.min.z } else { self.max.z },
+            )
+        })
     }
+
+    /// The twelve edges, as pairs of indices into [`Aabb::corners`].
+    pub const EDGES: [(usize, usize); 12] = [
+        (0, 1),
+        (2, 3),
+        (4, 5),
+        (6, 7),
+        (0, 2),
+        (1, 3),
+        (4, 6),
+        (5, 7),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
 
     /// Which side of a plane the whole box is on.
     pub fn classify(&self, plane: &Plane) -> PlaneSide {
@@ -243,5 +257,20 @@ mod tests {
             Aabb::new(Vec3::ZERO, Vec3::new(1.0, 5.0, 9.0)).longest_axis(),
             2
         );
+    }
+
+    #[test]
+    fn edges_join_corners_that_differ_in_one_axis() {
+        let b = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0));
+        let corners = b.corners();
+        let mut degree = [0usize; 8];
+        for (i, j) in Aabb::EDGES {
+            let along = corners[j] - corners[i];
+            let axes = along.to_array().iter().filter(|a| **a != 0.0).count();
+            assert_eq!(axes, 1, "{i}-{j} is not an edge");
+            degree[i] += 1;
+            degree[j] += 1;
+        }
+        assert_eq!(degree, [3; 8], "three edges meet at every corner");
     }
 }

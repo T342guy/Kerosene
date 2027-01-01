@@ -63,7 +63,7 @@ impl Engine {
             .collect()
     }
 
-    /// Load a map by name, e.g. `kero_start`.
+    /// Load a map by name, e.g. `kerosene_room`.
     pub fn load_map(&mut self, name: &str) -> anyhow::Result<()> {
         self.load_level(name, None)
     }

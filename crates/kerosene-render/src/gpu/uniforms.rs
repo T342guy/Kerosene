@@ -25,9 +25,6 @@ pub struct ModelVertex {
 /// palette. Past it, a model is drawn in its rest pose.
 pub const MAX_SKINNED: usize = 64;
 
-/// One skinning palette: a matrix per bone, as the shaders declare it.
-pub(super) const PALETTE_BYTES: u64 = (kerosene_asset::MAX_BONES * 64) as u64;
-
 /// One copy of a studio model, for instanced drawing: where it is and which
 /// probe it reflects.
 #[repr(C)]

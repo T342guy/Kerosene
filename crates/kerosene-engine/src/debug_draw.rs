@@ -9,7 +9,7 @@
 //! look at; zero seconds is one frame, for something redrawn every tick.
 
 use crate::engine::Engine;
-use crate::physics::{BOX_EDGES, DebugLine};
+use crate::physics::DebugLine;
 use kerosene_math::{Aabb, Vec3};
 
 /// A line and when it goes.
@@ -70,17 +70,8 @@ impl Engine {
 
     /// Draw the edges of a box. See [`debug_line`](Engine::debug_line).
     pub fn debug_box(&mut self, bounds: Aabb, color: [f32; 3], seconds: f32) {
-        // BOX_EDGES counts corners in binary -- bit 0 is x, 1 is y, 2 is z --
-        // which is not `Aabb::corners`'s order.
-        let (lo, hi) = (bounds.min, bounds.max);
-        let corners: [Vec3; 8] = std::array::from_fn(|i| {
-            Vec3::new(
-                if i & 1 == 0 { lo.x } else { hi.x },
-                if i & 2 == 0 { lo.y } else { hi.y },
-                if i & 4 == 0 { lo.z } else { hi.z },
-            )
-        });
-        for (i, j) in BOX_EDGES {
+        let corners = bounds.corners();
+        for (i, j) in Aabb::EDGES {
             self.debug_line(corners[i], corners[j], color, seconds);
         }
     }

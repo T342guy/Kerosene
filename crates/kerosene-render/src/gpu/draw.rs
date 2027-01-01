@@ -25,32 +25,13 @@ impl Renderer {
 
     /// [`Renderer::update_models`], with a probe for each slot as well.
     pub fn update_model_uniforms(&self, queue: &wgpu::Queue, entries: &[ModelUniform]) {
-        // Written as one span with the device's stride between entries, so
-        // the same buffer can be addressed by dynamic offset. The staging
-        // buffer is kept between frames: this runs every frame, and the
-        // span is over a hundred kilobytes.
-        let stride = self.model_stride as usize;
-        let mut bytes = self.model_staging.lock().unwrap_or_else(|e| e.into_inner());
-        bytes.clear();
-        bytes.resize(stride * MAX_MODELS, 0);
-        let identity = ModelUniform::default();
-        for i in 0..MAX_MODELS {
-            let entry = entries.get(i).copied().unwrap_or(identity);
-            let at = i * stride;
-            bytes[at..at + std::mem::size_of::<ModelUniform>()]
-                .copy_from_slice(bytemuck::bytes_of(&entry));
-        }
-        queue.write_buffer(&self.model_buffer, 0, &bytes);
-    }
-
-    /// The dynamic offset that addresses one model's entry.
-    ///
-    /// A model past the cap addresses slot 0, the world's identity, which is
-    /// what "drawn unmoved" means; clamping to the last slot instead drew it
-    /// at whatever pose happened to live there.
-    pub(super) fn model_offset(&self, model: usize) -> u32 {
-        let slot = if model < MAX_MODELS { model } else { 0 };
-        self.model_stride * slot as u32
+        // Every slot, so one nobody posed this frame is at the identity and
+        // not where last frame's model left it. The staging buffer is kept
+        // between frames: this is over a hundred kilobytes, every frame.
+        let mut staging = self.model_staging.lock().unwrap_or_else(|e| e.into_inner());
+        let unposed = std::iter::repeat(ModelUniform::default());
+        let slots = entries.iter().copied().chain(unposed).take(MAX_MODELS);
+        self.models.write(queue, 0, slots, &mut staging);
     }
 
     /// Draw one uploaded studio model, at the pose in model slot `slot`.
@@ -75,8 +56,8 @@ impl Renderer {
         }
 
         pass.set_bind_group(0, frame_bind_group, &[]);
-        pass.set_bind_group(2, &self.model_bind_group, &[self.model_offset(slot)]);
-        pass.set_bind_group(3, &self.bones_bind_group, &[self.palette_offset(bones)]);
+        pass.set_bind_group(2, &self.models.bind_group, &[self.models.offset(slot)]);
+        pass.set_bind_group(3, &self.bones.bind_group, &[self.bones.offset(bones)]);
         pass.set_vertex_buffer(0, gpu_model.vertex_buffer.slice(..));
         pass.set_index_buffer(gpu_model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         pass.set_pipeline(&self.pipelines[&PipelineKey::from(Pass::Model)]);
@@ -163,11 +144,11 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&self.shadow_array),
+                    resource: wgpu::BindingResource::TextureView(&self.shadows.array),
                 },
                 wgpu::BindGroupEntry {
                     binding: 8,
-                    resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                    resource: wgpu::BindingResource::Sampler(&self.shadows.sampler),
                 },
             ],
         })
@@ -315,7 +296,7 @@ impl Renderer {
         }
 
         pass.set_bind_group(0, frame_bind_group, &[]);
-        pass.set_bind_group(2, &self.model_bind_group, &[self.model_offset(model)]);
+        pass.set_bind_group(2, &self.models.bind_group, &[self.models.offset(model)]);
         pass.set_vertex_buffer(0, resources.vertices.slice(..));
         pass.set_index_buffer(resources.indices.slice(..), wgpu::IndexFormat::Uint32);
 

@@ -11,8 +11,8 @@ use super::*;
 ///
 /// ```
 /// # use kerosene_engine::EngineConfig;
-/// let config = EngineConfig::default().with_content("content").with_map("kero_start");
-/// assert_eq!(config.map.as_deref(), Some("kero_start"));
+/// let config = EngineConfig::default().with_content("content").with_map("kerosene_room");
+/// assert_eq!(config.map.as_deref(), Some("kerosene_room"));
 /// ```
 ///
 /// Non-exhaustive, so a new setting is never a breaking change.

@@ -85,7 +85,7 @@ pub struct ChangeLevel {
     #[reflect(
         @Key("map"),
         @Label("Map"),
-        @Help("The map to go to, by name: kero_start, not maps/kero_start.kbsp.")
+        @Help("The map to go to, by name: kerosene_room, not maps/kerosene_room.kbsp.")
     )]
     pub map: String,
     /// The `info_landmark` both maps share, if any.

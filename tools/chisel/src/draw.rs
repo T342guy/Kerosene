@@ -383,14 +383,13 @@ fn draw_helpers_2d(painter: &Painter, to_screen: &dyn Fn(Vec3) -> Pos2, helpers:
                 let Some(bounds) = (helpers.model_bounds)(path) else {
                     continue;
                 };
-                let corners =
-                    crate::gpu::scene::corners(bounds).map(|c| to_screen(pose.to_world(c)));
+                let corners = bounds.corners().map(|c| to_screen(pose.to_world(c)));
                 let color = if *selected {
                     colors::SELECTED
                 } else {
                     crate::icons::Kind::Prop.colour().gamma_multiply(0.7)
                 };
-                for (a, b) in crate::gpu::scene::BOX_EDGES {
+                for (a, b) in kerosene_math::Aabb::EDGES {
                     painter.line_segment([corners[a], corners[b]], Stroke::new(1.0_f32, color));
                 }
             }

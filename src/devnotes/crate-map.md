@@ -1,9 +1,10 @@
 # Crate map
 
-The workspace is 23 engine crates, 11 tool crates, the toolset that joins
-them, the `kerosene` game crate, one application and `xtask`: 39 packages,
-all one version. `Cargo.toml` at the root lists them; the interesting part
-is the direction of the arrows.
+The workspace is the engine's crates (`crates/`), one crate per tool and the
+toolset that joins them (`tools/`), the `kerosene` game crate, one application
+and `xtask`, all one version. `Cargo.toml` at the root lists them, and `cargo
+xtask layers` counts them; the interesting part is the direction of the
+arrows.
 
 ## The dependency graph
 
@@ -14,8 +15,8 @@ The crates sit in layers, and a crate depends only on the layers below it.
 
 | Layer | Crates | May depend on |
 |---|---|---|
-| 0 core | math, kv, console | each other |
-| 1 core services | config, vfs, platform | layer 0; each other |
+| 0 core | math, kv, console, kerror | each other |
+| 1 core services | config, vfs, platform, reflect, ecs | layer 0; each other |
 | 2 data and hardware | resource, asset, bsp, walk, map, scene, rhi, material | layers 0–1; each other |
 | 3 subsystems | render, physics, anim, audio, entity, script, ui | layers 0–2, **not each other** |
 | 4 lifecycle | lifecycle | layers 0–3 |
@@ -39,11 +40,14 @@ flowchart TB
         math["kerosene-math<br/>units, planes, windings, poses"]
         kv["kerosene-kv<br/>KeyValues, value encodings, I/O connections"]
         console["kerosene-console<br/>convars, commands, logging"]
+        kerror["kerror<br/>engine errors, graceful aborts, health"]
     end
     subgraph L1["1 core services"]
         config["kerosene-config<br/>engine.kcfg"]
         vfs["kerosene-vfs<br/>search paths, archives, content root, toolchain"]
         platform["kerosene-platform<br/>store seam: Steam or none"]
+        reflect["kerosene-reflect<br/>fields declared once"]
+        ecs["kerosene-ecs<br/>bevy_ecs, behind one crate"]
     end
     subgraph L2["2 data and hardware"]
         resource["kerosene-resource<br/>compiled container, handles"]
@@ -98,8 +102,13 @@ flowchart TB
     kv --> audio
     math --> physics
     bsp --> physics
+    math --> reflect
+    reflect --> ecs
+    reflect --> entity
+    ecs --> entity
     math --> entity
     kv --> entity
+    kerror --> lifecycle
     math --> render
     asset --> render
     bsp --> render
@@ -114,6 +123,7 @@ flowchart TB
     math --> game
     kv --> game
     entity --> game
+    ecs --> game
     L0 --> engine
     L1 --> engine
     anim --> engine
@@ -271,9 +281,12 @@ internal dependency is pinned at `=<version>` and moved by
 | `kerosene-math` | Units, `Plane`/`Winding`/`Aabb`, angles, `Pose`, epsilon constants | `src/units.rs`, `src/plane.rs`, `src/winding.rs` |
 | `kerosene-kv` | KeyValues parse/serialise, typed reads, `format_float`, the I/O `Connection` encoding | `src/parse.rs`, `src/value.rs`, `src/connection.rs` |
 | `kerosene-console` | ConVars, ConCommands, command buffer, log relay, crash handler | `src/lib.rs`, `src/logging.rs` |
+| `kerror` | The engine's own errors, aborting cleanly on a signal or a fatal one, and counts of what went wrong and was recovered from | `src/error.rs`, `src/abort.rs`, `src/health.rs` |
 | `kerosene-lifecycle` | `Module`s started in phases and stopped in reverse, managed named threads and the worker `Pool`, the counting `TrackingAllocator` | `src/manager.rs`, `src/thread.rs`, `src/pool.rs`, `src/mem.rs` |
 | `kerosene-config` | `engine.kcfg` with defaults for every key | `src/lib.rs`, `src/renderer.rs` |
 | `kerosene-vfs` | Search-path stack, `.vault` archives, content discovery, toolchain | `src/lib.rs`, `src/root.rs`, `src/archive.rs` |
+| `kerosene-reflect` | Entity fields declared once, and read by the class, the editor, saves and the engine | `src/lib.rs`, `src/value.rs` |
+| `kerosene-ecs` | The entity-component-system every entity lives in: a pinned `bevy_ecs` behind one crate | `src/lib.rs` |
 | `kerosene-resource` | The compiled resource container (header, typed blocks, references, source hash), `Resource<T>` handles and their cache, the asset-type table | `src/container.rs`, `src/handle.rs`, `src/types.rs` |
 | `kerosene-asset` | `.ktex`, `.kmdl` readers/writers; `.kmat` source and its compiled `.kmat_c` | `src/texture.rs`, `src/material.rs`, `src/model.rs` |
 | `kerosene-map` | `.kmap` source, brush ops (clip/carve/hollow), editor metadata | `src/solid.rs`, `src/ops.rs`, `src/editor.rs` |

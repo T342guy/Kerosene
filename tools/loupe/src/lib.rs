@@ -127,16 +127,21 @@ impl LoupeApp {
         widgets::section(ui, "models", |ui| {
             ui.horizontal(|ui| {
                 ui.label(theme::icon(icons::MAGNIFYING_GLASS).color(colors::TEXT_MUTED));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("filter models"),
-                );
-                // A model Forge just compiled has no other way to appear
-                // here: nothing tells this list the content tree changed.
-                if widgets::icon_button(ui, icons::ARROW_CLOCKWISE, "rescan models/").clicked() {
-                    self.refresh();
-                }
+                // From the right, so the field takes what the button leaves
+                // rather than pushing it off the panel.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // A model Forge just compiled has no other way to appear
+                    // here: nothing tells this list the content tree changed.
+                    if widgets::icon_button(ui, icons::ARROW_CLOCKWISE, "rescan models/").clicked()
+                    {
+                        self.refresh();
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("filter models"),
+                    );
+                });
             });
             ui.add_space(2.0);
 

@@ -143,7 +143,7 @@ impl GpuDecals {
             if !bound {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, frame_bind_group, &[]);
-                pass.set_bind_group(2, &renderer.model_bind_group, &[renderer.model_offset(0)]);
+                pass.set_bind_group(2, &renderer.models.bind_group, &[renderer.models.offset(0)]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 bound = true;
             }

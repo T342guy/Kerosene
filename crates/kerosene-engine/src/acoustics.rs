@@ -188,7 +188,7 @@ pub fn debug_lines(
     eye: Vec3,
     voices: impl Iterator<Item = (Vec3, Option<f32>)>,
 ) -> Vec<crate::physics::DebugLine> {
-    use crate::physics::{BOX_EDGES, DebugLine};
+    use crate::physics::DebugLine;
     let mut lines = Vec::new();
     if let Some(acoustics) = &bsp.acoustics {
         for (i, leaf) in bsp.leaves.iter().enumerate() {
@@ -204,27 +204,8 @@ pub fn debug_lines(
             let t = ((room.rt60[1].max(0.01).ln() - 0.2f32.ln()) / (3.0f32.ln() - 0.2f32.ln()))
                 .clamp(0.0, 1.0);
             let color = [t, 0.2, 1.0 - t];
-            // Corners in the bit order `BOX_EDGES` expects: x, y, z.
-            let corners: [Vec3; 8] = std::array::from_fn(|i| {
-                Vec3::new(
-                    if i & 1 == 0 {
-                        bounds.min.x
-                    } else {
-                        bounds.max.x
-                    },
-                    if i & 2 == 0 {
-                        bounds.min.y
-                    } else {
-                        bounds.max.y
-                    },
-                    if i & 4 == 0 {
-                        bounds.min.z
-                    } else {
-                        bounds.max.z
-                    },
-                )
-            });
-            for (a, b) in BOX_EDGES {
+            let corners = bounds.corners();
+            for (a, b) in kerosene_math::Aabb::EDGES {
                 lines.push(DebugLine {
                     a: corners[a],
                     b: corners[b],

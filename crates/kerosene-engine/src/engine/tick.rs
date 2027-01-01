@@ -225,12 +225,6 @@ impl Engine {
         }
     }
 
-    /// Decide what the world around the listener sounds like, and tell the
-    /// mixer: the room's reverb, and per voice the air and walls between it
-    /// and the ear.
-    ///
-    /// A forced preset wins over the map, so a designer can audition a hall
-    /// without compiling one. A map with no acoustics is dry.
     /// Decide which sections should be resident, and keep the physics
     /// hulls in step with the answer. The host reads the same answer to
     /// build and drop the GPU data.
@@ -267,6 +261,12 @@ impl Engine {
         }
     }
 
+    /// Decide what the world around the listener sounds like, and tell the
+    /// mixer: the room's reverb, and per voice the air and walls between it
+    /// and the ear.
+    ///
+    /// A forced preset wins over the map, so a designer can audition a hall
+    /// without compiling one. A map with no acoustics is dry.
     pub(super) fn update_acoustics(&mut self) {
         let eye = self.player.movement.eye_position();
         let basis = self.player.view_angles.vectors();

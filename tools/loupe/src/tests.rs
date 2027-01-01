@@ -131,3 +131,18 @@ fn refresh_picks_up_a_model_added_after_opening() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_model_list_fits_the_panel_it_is_in() {
+    let root = tree_with_crate("width");
+    let mut app = LoupeApp::open(root.clone());
+    let ctx = egui::Context::default();
+    let width = 220.0;
+    let mut used = 0.0;
+    let _ = kerosene_toolui::run_undrawn(&ctx, egui::RawInput::default(), |ui| {
+        ui.set_max_width(width);
+        used = ui.scope(|ui| app.model_list(ui)).response.rect.width();
+    });
+    assert!(used <= width, "the list took {used} of {width}");
+    let _ = std::fs::remove_dir_all(&root);
+}
