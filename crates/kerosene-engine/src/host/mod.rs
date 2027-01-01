@@ -19,7 +19,7 @@ use kerosene_entity::ModelRole;
 use kerosene_math::Pose;
 use kerosene_render::decals::DecalSpec;
 use kerosene_render::gpu::{
-    CameraUniform, GpuModel, GpuProbes, LineVertex, MAX_MODELS, MapResources, ModelInstance,
+    CameraUniform, Display, GpuModel, GpuProbes, LineVertex, MapResources, ModelInstance,
     ModelUniform, Renderer, ToneMapOperator, load_model,
 };
 use kerosene_render::gpu::{DecalDraw, GpuDecals};
@@ -34,10 +34,12 @@ use std::time::Instant;
 mod draw;
 mod gfx;
 mod keys;
+mod props;
 mod sections;
 
 use gfx::*;
 use keys::*;
+use props::*;
 use sections::*;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
@@ -59,9 +61,9 @@ struct App {
     console_ui: ConsoleUi,
     /// Uploaded `.kmdl` models, keyed by the name an entity refers to them by.
     model_cache: HashMap<String, Option<GpuModel>>,
-    /// The probe each static prop reflects. Chosen once -- a static prop
-    /// does not move -- rather than traced for every frame.
-    static_probes: HashMap<kerosene_entity::EntityId, u32>,
+    probes: ProbeCache,
+    /// How many static props the map has, for `r_speeds`.
+    static_props: usize,
     decal_cache: DecalCache,
     /// Whether a UI layer had the mouse and keyboard last frame, so the
     /// frame it lets go can hand the mouse back to the game.
@@ -99,7 +101,8 @@ pub fn run_with(config: EngineConfig, game: Box<dyn Game>) -> anyhow::Result<()>
         since_report: 0.0,
         console_ui: ConsoleUi::new(),
         model_cache: HashMap::new(),
-        static_probes: HashMap::new(),
+        probes: ProbeCache::default(),
+        static_props: 0,
         decal_cache: DecalCache::default(),
         menu_open: false,
         focused: true,
@@ -554,7 +557,7 @@ impl App {
         // Models are per map: a `.kmdl` that failed to load, and was then
         // compiled, gets its retry on the next load rather than on restart.
         self.model_cache.clear();
-        self.static_probes.clear();
+        self.probes.clear();
         let bsp = &level.bsp;
         let probes = GpuProbes::upload(&gfx.device, &gfx.queue, bsp.cubemaps.as_ref());
         // The world section, with the map. Baked at unit exposure:

@@ -17,10 +17,10 @@
 //! size back, so `contain` and `cover` can fit it.
 use kerosene_rhi::wgpu;
 
-use crate::gpu::{DEPTH_FORMAT, HDR_FORMAT};
+use crate::gpu::{CameraUniform, DEPTH_FORMAT, HDR_FORMAT};
 use bytemuck::{Pod, Zeroable};
 use kerosene_material::load_texture;
-use kerosene_math::{Mat4, Vec3};
+use kerosene_math::Vec3;
 use kerosene_rhi::wgpu::util::DeviceExt;
 use kerosene_scene::{ATLAS_SIZE, DisplayList, DrawItem, Images, TextureRef};
 use kerosene_vfs::Vfs;
@@ -45,6 +45,9 @@ pub struct GpuQuad {
     pub transform_x: [f32; 3],
     pub transform_y: [f32; 3],
 }
+
+/// What a world panel reads of the scene's camera: all of it.
+const CAMERA_BYTES: u64 = std::mem::size_of::<CameraUniform>() as u64;
 
 const QUAD_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     0 => Float32x4,
@@ -296,11 +299,11 @@ impl UiRenderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(64),
+                        min_binding_size: wgpu::BufferSize::new(CAMERA_BYTES),
                     },
                     count: None,
                 },
@@ -325,7 +328,7 @@ impl UiRenderer {
             });
         let panel_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("world panel view"),
-            size: 64,
+            size: CAMERA_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -701,7 +704,7 @@ impl UiRenderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        view_proj: Mat4,
+        camera: &CameraUniform,
         samples: u32,
         quads: &[PanelQuad],
     ) {
@@ -713,11 +716,7 @@ impl UiRenderer {
         {
             self.panel_pipeline = Some((samples, self.create_panel_pipeline(device, samples)));
         }
-        queue.write_buffer(
-            &self.panel_uniform,
-            0,
-            bytemuck::cast_slice(&view_proj.to_cols_array()),
-        );
+        queue.write_buffer(&self.panel_uniform, 0, bytemuck::bytes_of(camera));
 
         let mut vertices = Vec::with_capacity(quads.len() * 6);
         for quad in quads {
@@ -764,7 +763,7 @@ impl UiRenderer {
 
     /// Draw the panels [`UiRenderer::prepare_world_panels`] set up, inside
     /// the scene pass.
-    pub fn draw_world_panels<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+    pub fn draw_world_panels(&self, pass: &mut wgpu::RenderPass<'_>) {
         let (Some((_, pipeline)), Some((buffer, _))) = (&self.panel_pipeline, &self.panel_vertices)
         else {
             return;

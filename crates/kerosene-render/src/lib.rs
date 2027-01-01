@@ -24,7 +24,7 @@ pub mod ui;
 
 // The CPU-side data the renderer draws lives in `kerosene-scene`; these
 // re-exports keep the paths callers already use.
-pub use kerosene_scene::{brdf, camera, decals, lightmap, lights, mesh, probes};
+pub use kerosene_scene::{Fog, brdf, camera, decals, lightmap, lights, mesh, probes};
 
 pub use camera::{Camera, Frustum, vertical_fov};
 pub use lightmap::{ATLAS_SIZE, AtlasRect, LightmapAtlas};
@@ -53,6 +53,9 @@ pub struct FrameStats {
     /// Dynamic lights drawn, and shadow layers rendered for them.
     pub lights: usize,
     pub shadow_views: usize,
+    /// Props in the map, and how many of them the camera's view had in it.
+    pub props_total: usize,
+    pub props_drawn: usize,
 }
 
 impl FrameStats {

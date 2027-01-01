@@ -4,18 +4,14 @@ use kerosene_rhi::wgpu;
 
 use super::*;
 
-/// A drawn prop: its model slot, its name, and its bone palette slot.
-type Prop = (usize, String, usize);
-
 /// What one frame draws, gathered before any pass starts.
 struct FrameScene {
     camera: Camera,
     /// Brush entities: model index and the pose blended between ticks.
     brush_models: Vec<(usize, Pose)>,
-    /// Each drawn prop: its model slot, its name, and its bone palette slot.
     props: Vec<Prop>,
-    /// Static props grouped by model: name, first instance, instance count.
-    static_ranges: Vec<(String, u32, u32)>,
+    /// The static props in the camera's view, and then in each shadow layer's.
+    statics: Vec<Vec<StaticRange>>,
     lights: Vec<DynamicLight>,
     light_frame: LightFrame,
 }
@@ -67,23 +63,35 @@ impl App {
         uniform.set_specular(self.engine.console.float("r_specular"));
         if let Some(level) = &self.engine.level {
             uniform.set_sky_color(level.sky_color);
+            uniform.set_fog(level.fog.filter(|_| self.engine.console.bool("r_fog")));
         }
         gfx.renderer.update_camera(&gfx.queue, &uniform);
+        let console = &self.engine.console;
         gfx.renderer.update_display(
             &gfx.queue,
-            self.engine.console.float("mat_exposure"),
-            ToneMapOperator::from_index(self.engine.console.int("mat_tonemap")),
-            self.engine.console.float("mat_gamma"),
+            &Display {
+                exposure: console.float("mat_exposure"),
+                curve: ToneMapOperator::from_index(console.int("mat_tonemap")),
+                gamma: console.float("mat_gamma"),
+                bloom: if console.bool("r_bloom") {
+                    console.float("r_bloom_intensity")
+                } else {
+                    0.0
+                },
+            },
         );
 
-        let (brush_models, props) = self.gather_models(gfx, alpha);
-        let static_ranges = self.upload_props(gfx, &props);
+        // The lights first: each shadow layer is a view that props are culled
+        // against, as the camera's is.
         let (lights, light_frame) = self.gather_lights(gfx, &camera);
+        self.load_models(gfx);
+        let (brush_models, props) = self.gather_models(gfx, alpha);
+        let statics = self.gather_statics(gfx, &camera, &light_frame);
         let scene = FrameScene {
             camera,
             brush_models,
             props,
-            static_ranges,
+            statics,
             lights,
             light_frame,
         };
@@ -95,7 +103,7 @@ impl App {
                 label: Some("frame"),
             });
 
-        self.prepare_ui(gfx, &mut encoder, &scene.camera);
+        self.prepare_ui(gfx, &mut encoder, &uniform);
         self.shadow_passes(gfx, &mut encoder, &scene);
         self.scene_pass(gfx, &mut encoder, &scene, &line_buffer, line_count);
         self.stats.lights = scene.light_frame.drawn.len();
@@ -169,6 +177,30 @@ impl App {
         }
     }
 
+    /// Load any model this frame draws and no frame before it has. A failed
+    /// load is cached as `None` so the warning is not repeated every frame.
+    fn load_models(&mut self, gfx: &Gfx) {
+        let entities = &self.engine.entities;
+        let wanted: Vec<String> = entities
+            .iter()
+            .filter(|e| entities.registry.model_role(&e.classname).is_some())
+            .filter_map(|e| e.fields.text("model"))
+            .filter(|name| !self.model_cache.contains_key(&**name))
+            .map(|name| name.into_owned())
+            .collect();
+        for name in wanted {
+            if self.model_cache.contains_key(&name) {
+                continue;
+            }
+            let vfs = &self.engine.vfs;
+            let model = load_model(&gfx.device, &gfx.queue, &gfx.renderer, vfs, &name);
+            if model.is_none() {
+                self.engine.console.warn(format!("missing model: {name}"));
+            }
+            self.model_cache.insert(name, model);
+        }
+    }
+
     /// Brush and prop poses and bone palettes for this frame, uploaded.
     /// Returns the brush models and the props to draw.
     fn gather_models(&mut self, gfx: &mut Gfx, alpha: f32) -> (Vec<(usize, Pose)>, Vec<Prop>) {
@@ -178,156 +210,127 @@ impl App {
         // against the raw current-tick pose; only the drawn position lags by
         // up to one tick's worth of motion, same as the camera does.
         let brush_models = self.engine.interpolated_brush_model_poses(alpha);
-        let mut poses = vec![ModelUniform::default(); MAX_MODELS];
-        let mut next_slot = 1usize;
+        // A brush model's slot is its number, and the props follow them.
+        let slots = brush_models.iter().map(|(model, _)| model + 1).max();
+        let mut poses = vec![ModelUniform::default(); slots.unwrap_or(1)];
         for (model, pose) in &brush_models {
-            if *model < MAX_MODELS {
-                poses[*model] = ModelUniform::from(*pose);
-            }
-            next_slot = next_slot.max(model + 1);
+            poses[*model] = ModelUniform::from(*pose);
         }
 
-        // Physics props each take a model slot and draw where their body is,
-        // blended from where it was last tick so motion stays smooth between
-        // the 64Hz simulation and a faster display.
-        // Each drawn model: its model slot, its name, and its bone palette
-        // slot -- 0, the identity, for anything that is not animated.
-        let mut props: Vec<Prop> = Vec::new();
-        for entity in self.engine.entities.iter() {
-            if self.engine.entities.registry.model_role(&entity.classname)
-                != Some(ModelRole::Physics)
-            {
-                continue;
-            }
-            let Some(name) = entity.fields.text("model") else {
-                continue;
-            };
-            if next_slot >= MAX_MODELS {
-                break;
-            }
-            let (prev_origin, prev_angles) = self
-                .engine
-                .physics
-                .previous_pose(entity.id)
-                .unwrap_or((entity.origin, entity.angles));
-            let origin = prev_origin.lerp(entity.origin, alpha);
-            let angles = prev_angles.slerp(entity.angles, alpha);
-            // The probe it reflects is the nearest one its centre can see,
-            // chosen the way a world face chooses: by line of sight first.
-            let probe = self
-                .engine
-                .level
-                .as_ref()
-                .map_or(kerosene_render::NO_PROBE, |level| {
-                    kerosene_render::probe_for(&level.bsp, origin)
-                });
-            poses[next_slot] = ModelUniform::with_probe(Pose::new(origin, angles), probe);
-            props.push((next_slot, name.to_string(), 0));
-            next_slot += 1;
-        }
-
-        // Animated props: a model slot each, and a palette of their pose at
-        // the moment being drawn, between ticks like everything else.
         let now = self.engine.render_time(alpha);
         let mut palettes = Vec::new();
+        let mut props: Vec<Prop> = Vec::new();
         let engine = &mut self.engine;
         for entity in engine.entities.iter() {
-            if engine.entities.registry.model_role(&entity.classname) != Some(ModelRole::Animated) {
-                continue;
-            }
+            let role = engine.entities.registry.model_role(&entity.classname);
+            let pose = match role {
+                // Physics props draw where their body is, blended from where
+                // it was last tick so motion stays smooth between the 64Hz
+                // simulation and a faster display.
+                Some(ModelRole::Physics) => {
+                    let (origin, angles) = engine
+                        .physics
+                        .previous_pose(entity.id)
+                        .unwrap_or((entity.origin, entity.angles));
+                    Pose::new(
+                        origin.lerp(entity.origin, alpha),
+                        angles.slerp(entity.angles, alpha),
+                    )
+                }
+                Some(ModelRole::Animated) => Pose::new(entity.origin, entity.angles),
+                _ => continue,
+            };
             let Some(name) = entity.fields.text("model") else {
                 continue;
             };
-            if next_slot >= MAX_MODELS {
-                break;
-            }
-            let probe = match (&engine.level, self.static_probes.get(&entity.id)) {
-                (_, Some(&p)) => p,
-                (Some(level), None) => {
-                    let p = kerosene_render::probe_for(&level.bsp, entity.origin);
-                    self.static_probes.insert(entity.id, p);
-                    p
-                }
-                (None, None) => kerosene_render::NO_PROBE,
+            let Some(model) = self.model_cache.get(&*name).and_then(Option::as_ref) else {
+                continue;
             };
-            poses[next_slot] =
-                ModelUniform::with_probe(Pose::new(entity.origin, entity.angles), probe);
-            let bones =
-                match engine
-                    .animations
-                    .palette(&engine.vfs, &engine.entities, entity.id, now)
-                {
-                    Some(palette) if palettes.len() < kerosene_render::gpu::MAX_SKINNED => {
-                        palettes.push(palette);
-                        palettes.len()
-                    }
-                    _ => 0,
-                };
-            props.push((next_slot, name.to_string(), bones));
-            next_slot += 1;
+            // An animated prop has a palette too: its pose at the moment
+            // being drawn, between ticks like everything else.
+            let mut bounds = model.bounds;
+            let mut bones = 0;
+            if role == Some(ModelRole::Animated)
+                && let Some(palette) =
+                    engine
+                        .animations
+                        .palette(&engine.vfs, &engine.entities, entity.id, now)
+            {
+                bounds = posed_bounds(bounds, &palette);
+                palettes.push(palette);
+                bones = palettes.len();
+            }
+            // The probe it reflects is the nearest one its centre can see,
+            // chosen the way a world face chooses: by line of sight first.
+            let probe = match &engine.level {
+                Some(level) => self.probes.get(entity.id, pose.origin, |at| {
+                    kerosene_render::probe_for(&level.bsp, at)
+                }),
+                None => kerosene_render::NO_PROBE,
+            };
+            props.push(Prop {
+                slot: poses.len(),
+                model: name.into_owned(),
+                bones,
+                bounds: pose.bounds_of(bounds),
+            });
+            poses.push(ModelUniform::with_probe(pose, probe));
         }
-        gfx.renderer.update_palettes(&gfx.queue, &palettes);
-        gfx.renderer.update_model_uniforms(&gfx.queue, &poses);
+        gfx.renderer
+            .update_palettes(&gfx.device, &gfx.queue, &palettes);
+        gfx.renderer
+            .update_model_uniforms(&gfx.device, &gfx.queue, &poses);
         (brush_models, props)
     }
 
-    /// Group the static props by model, upload their instances, and load any
-    /// prop model not seen yet. Returns each static model's instance range.
-    fn upload_props(&mut self, gfx: &mut Gfx, props: &[Prop]) -> Vec<(String, u32, u32)> {
-        // Static props, grouped by model so every copy of one model draws in
-        // a single instanced call: a room of forty identical crates is one
-        // draw per mesh, not forty.
-        let mut static_groups: Vec<(String, Vec<ModelInstance>)> = Vec::new();
+    /// The static props each view can see, uploaded: the camera's first, then
+    /// each shadow layer's.
+    ///
+    /// Grouped by model so every copy of one draws in a single instanced
+    /// call: a room of forty identical crates is one draw per mesh, not forty.
+    fn gather_statics(
+        &mut self,
+        gfx: &mut Gfx,
+        camera: &Camera,
+        light_frame: &LightFrame,
+    ) -> Vec<Vec<StaticRange>> {
+        let mut groups: Vec<StaticGroup> = Vec::new();
         if let Some(level) = &self.engine.level {
-            for entity in self.engine.entities.iter() {
-                if self.engine.entities.registry.model_role(&entity.classname)
-                    != Some(ModelRole::Static)
-                {
+            let entities = &self.engine.entities;
+            for entity in entities.iter() {
+                if entities.registry.model_role(&entity.classname) != Some(ModelRole::Static) {
                     continue;
                 }
                 let Some(name) = entity.fields.text("model") else {
                     continue;
                 };
-                let probe = *self
-                    .static_probes
-                    .entry(entity.id)
-                    .or_insert_with(|| kerosene_render::probe_for(&level.bsp, entity.origin));
-                let instance = ModelInstance::new(Pose::new(entity.origin, entity.angles), probe);
-                match static_groups.iter_mut().find(|(n, _)| *n == name) {
-                    Some((_, list)) => list.push(instance),
-                    None => static_groups.push((name.into_owned(), vec![instance])),
+                let Some(model) = self.model_cache.get(&*name).and_then(Option::as_ref) else {
+                    continue;
+                };
+                let probe = self.probes.get(entity.id, entity.origin, |at| {
+                    kerosene_render::probe_for(&level.bsp, at)
+                });
+                let copy = (Pose::new(entity.origin, entity.angles), probe);
+                match groups.iter_mut().find(|g| g.model == name) {
+                    Some(group) => group.copies.push(copy),
+                    None => groups.push(StaticGroup {
+                        model: name.into_owned(),
+                        bounds: model.bounds,
+                        copies: vec![copy],
+                    }),
                 }
             }
         }
-        let mut static_instances = Vec::new();
-        let mut static_ranges: Vec<(String, u32, u32)> = Vec::new();
-        for (name, list) in static_groups {
-            static_ranges.push((name, static_instances.len() as u32, list.len() as u32));
-            static_instances.extend(list);
-        }
+        let seen = (!self.engine.console.bool("r_novis")).then(|| camera.frustum());
+        let layers = light_frame.shadow_views.iter();
+        let views: Vec<Option<Frustum>> = std::iter::once(seen)
+            .chain(layers.map(|(view, _)| Some(Frustum::from_view_projection(*view))))
+            .collect();
+        let (instances, ranges) = cull_statics(&groups, &views);
         gfx.renderer
-            .update_instances(&gfx.device, &gfx.queue, &static_instances);
-
-        // Upload any prop model we have not seen yet, once. A failed load is
-        // cached as `None` so the warning is not repeated every frame.
-        let static_names = static_ranges.iter().map(|(n, _, _)| n);
-        for name in props.iter().map(|(_, n, _)| n).chain(static_names) {
-            if self.model_cache.contains_key(name) {
-                continue;
-            }
-            let model = load_model(
-                &gfx.device,
-                &gfx.queue,
-                &gfx.renderer,
-                &self.engine.vfs,
-                name,
-            );
-            if model.is_none() {
-                self.engine.console.warn(format!("missing model: {name}"));
-            }
-            self.model_cache.insert(name.clone(), model);
-        }
-        static_ranges
+            .update_instances(&gfx.device, &gfx.queue, &instances);
+        self.static_props = groups.iter().map(|g| g.copies.len()).sum();
+        ranges
     }
 
     /// The frame's dynamic lights, binned into clusters with shadow layers.
@@ -348,7 +351,8 @@ impl App {
             }
         }
         let light_frame = LightFrame::build(&lights, camera, gfx.config.width, gfx.config.height);
-        gfx.renderer.update_lights(&gfx.queue, &light_frame);
+        gfx.renderer
+            .update_lights(&gfx.device, &gfx.queue, &light_frame);
         (lights, light_frame)
     }
 
@@ -409,7 +413,12 @@ impl App {
     /// The UI's side of the frame, before any pass that uses it: glyphs
     /// and images it asked for, world panels drawn into their textures,
     /// and decals cut out of whatever geometry is loaded.
-    fn prepare_ui(&mut self, gfx: &mut Gfx, encoder: &mut wgpu::CommandEncoder, camera: &Camera) {
+    fn prepare_ui(
+        &mut self,
+        gfx: &mut Gfx,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &CameraUniform,
+    ) {
         let ui = &mut self.engine.ui;
         let atlas = &mut ui.system.fonts.atlas;
         if std::mem::take(&mut atlas.dirty) {
@@ -447,7 +456,7 @@ impl App {
         gfx.ui_renderer.prepare_world_panels(
             &gfx.device,
             &gfx.queue,
-            camera.view_projection(),
+            camera,
             gfx.renderer.msaa_samples(),
             &panel_quads,
         );
@@ -488,7 +497,7 @@ impl App {
         let FrameScene {
             brush_models,
             props,
-            static_ranges,
+            statics,
             lights,
             light_frame,
             ..
@@ -529,16 +538,20 @@ impl App {
                         );
                     }
                 }
-                for (slot, name, bones) in props {
-                    if let Some(model) = self.model_cache.get(name).and_then(Option::as_ref) {
+                for prop in props {
+                    if in_view(Some(&frustum), &prop.bounds)
+                        && let Some(model) = self.model(&prop.model)
+                    {
                         gfx.renderer
-                            .draw_studio_shadow(&mut pass, layer, model, *slot, *bones);
+                            .draw_studio_shadow(&mut pass, layer, model, prop.slot, prop.bones);
                     }
                 }
-                for (name, first, count) in static_ranges {
-                    if let Some(model) = self.model_cache.get(name).and_then(Option::as_ref) {
-                        gfx.renderer
-                            .draw_studio_shadow_instances(&mut pass, layer, model, *first, *count);
+                // The camera's are first.
+                for run in &statics[layer + 1] {
+                    if let Some(model) = self.model(&run.model) {
+                        gfx.renderer.draw_studio_shadow_instances(
+                            &mut pass, layer, model, run.first, run.count,
+                        );
                     }
                 }
             }
@@ -559,7 +572,7 @@ impl App {
             camera,
             brush_models,
             props,
-            static_ranges,
+            statics,
             ..
         } = scene;
         {
@@ -654,32 +667,41 @@ impl App {
 
                 // Physics props, at the pose in their model slot.
                 pass.push_debug_group("props");
-                for (slot, name, bones) in props {
-                    if let Some(model) = self.model_cache.get(name).and_then(Option::as_ref) {
-                        let drawn = gfx.renderer.draw_studio_model(
-                            &mut pass,
-                            &world.frame_bind_group,
-                            model,
-                            *slot,
-                            *bones,
-                        );
-                        self.stats.draw_calls += drawn.draw_calls;
-                        self.stats.triangles += drawn.triangles;
+                self.stats.props_total = props.len() + self.static_props;
+                let seen = (!novis).then_some(&frustum);
+                for prop in props {
+                    let Some(model) = self.model_cache.get(&prop.model).and_then(Option::as_ref)
+                    else {
+                        continue;
+                    };
+                    if !in_view(seen, &prop.bounds) {
+                        continue;
                     }
+                    let drawn = gfx.renderer.draw_studio_model(
+                        &mut pass,
+                        &world.frame_bind_group,
+                        model,
+                        prop.slot,
+                        prop.bones,
+                    );
+                    self.stats.props_drawn += 1;
+                    self.stats.draw_calls += drawn.draw_calls;
+                    self.stats.triangles += drawn.triangles;
                 }
                 pass.pop_debug_group();
 
                 // Static props, one instanced draw per model.
                 pass.push_debug_group("static props");
-                for (name, first, count) in static_ranges {
-                    if let Some(model) = self.model_cache.get(name).and_then(Option::as_ref) {
+                for run in &statics[0] {
+                    if let Some(model) = self.model_cache.get(&run.model).and_then(Option::as_ref) {
                         let drawn = gfx.renderer.draw_studio_instances(
                             &mut pass,
                             &world.frame_bind_group,
                             model,
-                            *first,
-                            *count,
+                            run.first,
+                            run.count,
                         );
+                        self.stats.props_drawn += run.count as usize;
                         self.stats.draw_calls += drawn.draw_calls;
                         self.stats.triangles += drawn.triangles;
                     }
@@ -735,6 +757,11 @@ impl App {
         }
     }
 
+    /// An uploaded model, if it is one that loaded.
+    fn model(&self, name: &str) -> Option<&GpuModel> {
+        self.model_cache.get(name)?.as_ref()
+    }
+
     /// Periodic `r_speeds` output.
     pub(super) fn report_speeds(&mut self, real_dt: f32) {
         if !self.engine.console.bool("r_speeds") {
@@ -748,11 +775,13 @@ impl App {
 
         let s = self.stats;
         let message = format!(
-            "{:.0} fps | {}/{} surfaces ({:.0}% culled) | {} tris | {} draws | {} lights, {} shadow views | cluster {}",
+            "{:.0} fps | {}/{} surfaces ({:.0}% culled) | {}/{} props | {} tris | {} draws | {} lights, {} shadow views | cluster {}",
             1.0 / real_dt.max(1e-6),
             s.surfaces_drawn,
             s.surfaces_total,
             s.culled_fraction() * 100.0,
+            s.props_drawn,
+            s.props_total,
             s.triangles,
             s.draw_calls,
             s.lights,

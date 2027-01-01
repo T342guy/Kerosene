@@ -83,8 +83,8 @@ for completeness.
   512² shadow maps are fixed-size rather than a convar.
 - **Post-processing.** The scene is HDR (`Rgba16Float`) and tone-mapped once
   per frame (`mat_tonemap`: ACES by default, Reinhard, or none) with a live
-  `mat_exposure`. Still no bloom, SSAO, color grading, auto-exposure or
-  motion blur; the HDR target is what each of those needs first.
+  `mat_exposure`, with bloom before it (`r_bloom`, `r_bloom_intensity`).
+  Still no SSAO, color grading, auto-exposure or motion blur.
 - ~~**Anti-aliasing.**~~ Fixed: `r_msaa` (4x by default) on the HDR target,
   resolved before tone-mapping. No TAA or FXAA.
 - **PBR material model.** Materials are a small closed set
@@ -476,8 +476,9 @@ The runtime:
   or step smoothing; crouch-jumping does not tuck the feet; no underwater
   tint, fog or muffling; no drowning, though `WaterLevel::Eyes` is there to
   drive it.
-- **Rendering.** The worldspawn docs describe fog, and nothing implements
-  it. The sky is one equirectangular texture: no cubemap or 3D skybox.
+- **Rendering.** ~~Fog~~ is in, set on a map's `worldspawn`; it is the same
+  everywhere in the map and does not change while it runs. The sky is one
+  equirectangular texture: no cubemap or 3D skybox.
 - **Audio.** No music system (playlists, crossfades), no `env_soundscape`,
   no subtitles or closed captions, no per-sound priority, and animated props
   make no sound. ~~Doors and buttons~~ do now: `noise_move`, `noise_stop`
@@ -621,7 +622,8 @@ Entities:
 - **Missing classes.** ~~`breakable`, `wall_toggle`,
   `point_hurt`, `item_*` pickups, `game_end`, `player_speedmod`~~ are in,
   with `point_teleport`. Still missing: `physbox`, `env_spark`,
-  `env_explosion`, and fog and water controllers.
+  `env_explosion`, and fog and water controllers (`env_fog_controller` is what
+  changing a map's fog in play would need).
 - **Thin common inputs.** `Kill`, `AddOutput` and `FireUser1` to `4` work on
   everything; `SetParent` does not, and `Enable`/`Disable` are each class's
   own rather than universal.

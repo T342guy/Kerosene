@@ -136,6 +136,20 @@ class
         "help" "Material drawn on faces textured with a sky material, and used by Radiance as the sky light source."
     }
     key { "name" "message" "label" "Level title" "type" "string" }
+    key {
+        "name" "fogenable" "label" "Fog" "type" "bool" "default" "0"
+        "help" "Fade what is far away into a colour. The horizon of the sky fades with it."
+    }
+    key {
+        "name" "fogcolor" "label" "Fog colour" "type" "color" "default" "150 165 180"
+        "help" "What distant things fade to. Close to the sky's colour at the horizon reads as air; much darker reads as smoke."
+    }
+    key { "name" "fogstart" "label" "Fog starts at" "type" "float" "default" "256" "help" "Units from the eye. Nothing nearer is fogged." }
+    key { "name" "fogend" "label" "Fog ends at" "type" "float" "default" "4096" "help" "Units from the eye. From here on it is as thick as it gets." }
+    key {
+        "name" "fogmaxdensity" "label" "Thickest fog" "type" "float" "default" "1"
+        "help" "How much of a distant thing the fog hides: 1 is all of it, 0.5 is half."
+    }
 }
 
 // ------------------------------------------------------------ placement ----

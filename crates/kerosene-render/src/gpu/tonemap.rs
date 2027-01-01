@@ -18,8 +18,8 @@ impl ToneMap {
             label: Some("tonemap"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/tonemap.wgsl").into()),
         });
-        // The pass reads the resolved scene by texel, so it needs no sampler:
-        // the source and the target are the same size.
+        // The pass reads the resolved scene by texel, since the source and the
+        // target are the same size. The bloom is half that, so it is sampled.
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tonemap"),
             entries: &[
@@ -33,6 +33,12 @@ impl ToneMap {
                     wgpu::ShaderStages::FRAGMENT,
                     std::mem::size_of::<ToneMapUniform>(),
                 ),
+                texture_entry(
+                    2,
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D2,
+                ),
+                sampler_entry(3, wgpu::SamplerBindingType::Filtering),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -72,57 +78,82 @@ impl ToneMap {
         }
     }
 
-    /// The group that reads `scene`, remade whenever the scene target is.
-    pub(super) fn bind(&self, device: &wgpu::Device, scene: &wgpu::TextureView) -> wgpu::BindGroup {
+    /// The group that reads `scene` and its `bloom`, remade whenever they are.
+    pub(super) fn bind(
+        &self,
+        device: &wgpu::Device,
+        scene: &wgpu::TextureView,
+        bloom: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        use wgpu::BindingResource::{Sampler, TextureView};
+        let resources = [
+            TextureView(scene),
+            self.buffer.as_entire_binding(),
+            TextureView(bloom),
+            Sampler(sampler),
+        ];
+        let entries: Vec<wgpu::BindGroupEntry> = (0u32..)
+            .zip(resources)
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tonemap"),
             layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(scene),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.buffer.as_entire_binding(),
-                },
-            ],
+            entries: &entries,
         })
     }
 }
 
-impl Renderer {
-    /// Set the exposure and curve the next [`Renderer::tonemap`] applies.
-    pub fn update_tonemap(&self, queue: &wgpu::Queue, exposure: f32, operator: ToneMapOperator) {
-        self.update_display(queue, exposure, operator, 1.0);
-    }
+/// How a finished frame is put on the display.
+#[derive(Clone, Copy, Debug)]
+pub struct Display {
+    /// Multiplies the scene before the curve: overall brightness.
+    pub exposure: f32,
+    pub curve: ToneMapOperator,
+    /// See [`ToneMapUniform::gamma`].
+    pub gamma: f32,
+    /// How much light spreads from what is bright, 0 to 1. At 0 the bloom
+    /// passes are not run at all.
+    pub bloom: f32,
+}
 
-    /// [`update_tonemap`](Renderer::update_tonemap), with a gamma adjustment
-    /// for the display: see [`ToneMapUniform::gamma`].
-    pub fn update_display(
-        &self,
-        queue: &wgpu::Queue,
-        exposure: f32,
-        operator: ToneMapOperator,
-        gamma: f32,
-    ) {
+impl Default for Display {
+    fn default() -> Self {
+        Display {
+            exposure: 1.0,
+            curve: ToneMapOperator::default(),
+            gamma: 1.0,
+            bloom: 0.0,
+        }
+    }
+}
+
+impl Renderer {
+    /// Say how the next [`Renderer::tonemap`] puts the frame on the display.
+    pub fn update_display(&mut self, queue: &wgpu::Queue, display: &Display) {
         let uniform = ToneMapUniform {
-            exposure: exposure.max(0.0),
-            curve: operator as u32,
-            gamma: gamma.clamp(0.1, 4.0),
-            ..Default::default()
+            exposure: display.exposure.max(0.0),
+            curve: display.curve as u32,
+            gamma: display.gamma.clamp(0.1, 4.0),
+            bloom: display.bloom.clamp(0.0, 1.0),
         };
+        self.blooming = uniform.bloom > 0.0;
         queue.write_buffer(&self.tone_map.buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
     /// Fold the HDR scene down into `output`, the swapchain image.
     ///
-    /// Overwrites all of `output`; anything drawn after this -- the UI --
+    /// The bloom is made first, if there is to be any. Overwrites all of
+    /// `output`; anything drawn after this -- the UI --
     /// loads what it leaves.
     pub fn tonemap(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
         let Some(targets) = &self.targets else {
             return;
         };
+        if self.blooming {
+            self.bloom.run(encoder, &targets.bloom);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tonemap"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

@@ -1077,10 +1077,12 @@ the thing they set it for.
 | `sv_stepsize` | tallest step walked up without jumping (18) |
 | `cl_fov` `sensitivity` `m_yaw` `m_pitch` | view and mouse |
 | `r_drawworld` `r_fullbright` `r_lightmap` `r_novis` | rendering toggles (cheat) |
-| `r_speeds` | per-frame culling and draw statistics |
+| `r_speeds` | culling and draw statistics, printed to the console once a second |
 | `sv_stream` `sv_stream_linger` `r_stream_debug` | streamed sections: on/off, seconds a section lingers, draw their bounds |
 | `mat_exposure` | overall brightness, applied by the tone-map pass |
 | `mat_tonemap` | tone curve: `0` none (clip), `1` Reinhard, `2` ACES filmic (default) |
+| `r_bloom` `r_bloom_intensity` | light spreading from bright things: on/off (default on), and how much of it, `0` to `1` (default `0.1`) |
+| `r_fog` | draw the map's fog (default on; cheat) |
 | `r_msaa` | multisample anti-aliasing: `0`/`1` off, anything higher 4x (default) |
 | `r_bumpmap` `r_specular` | material debug scales: `0` removes normal maps / reflections, `2` exaggerates (cheat) |
 | `r_dynamic` `r_shadows` | dynamic lights (`light_dynamic`, the flashlight) and their real-time shadows |
@@ -1089,6 +1091,11 @@ the thing they set it for.
 | `sv_pause_on_menu` / `pause` | stop the world while the pause menu, console or Steam overlay is open, or the window is in the background (default on) / pause whatever is open |
 | `snd_mute_losefocus` | silence the game while its window is in the background (default on) |
 | `developer` | verbosity; `2` also traces entity I/O |
+
+`wait` holds back the commands after it for one frame, and `wait 60` for
+sixty. It works in a config file and in an alias as well as on a line of its
+own, so a file run with `exec` can be a script: load a map, wait, take a
+screenshot, quit.
 
 `sv_air_max_wishspeed` is the air-speed cap that makes bunny-hopping and
 surfing work. It is 30 by default, and it is not a bug: changing it changes the

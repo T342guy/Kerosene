@@ -154,6 +154,7 @@ impl Engine {
         ));
 
         let sky_color = self.sky_color_from_map();
+        let fog = self.fog_from_map();
         let streaming = crate::streaming::Streaming::new(&bsp);
         if !streaming.is_static() {
             self.console.print(format!(
@@ -173,6 +174,7 @@ impl Engine {
             bsp: std::sync::Arc::new(bsp),
             streaming,
             sky_color,
+            fog,
             nav,
         });
         self.load_generation += 1;
@@ -240,6 +242,33 @@ impl Engine {
             return Vec3::ONE;
         }
         Vec3::new(numbers[0], numbers[1], numbers[2]) / 255.0
+    }
+
+    /// The fog `worldspawn` asks for: `fogenable`, and the keys that say what
+    /// it looks like, which have the schema's defaults when they are missing.
+    pub(super) fn fog_from_map(&self) -> Option<kerosene_render::Fog> {
+        let world = self.entities.first_of_class("worldspawn")?;
+        if !self.entities.keyvalue_bool(world, "fogenable", false) {
+            return None;
+        }
+        let color: Vec<f32> = self
+            .entities
+            .keyvalue_text(world, "fogcolor")
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        let color = match color[..] {
+            [r, g, b, ..] => Vec3::new(r, g, b),
+            _ => Vec3::new(150.0, 165.0, 180.0),
+        };
+        let number = |key, default| self.entities.keyvalue_f32(world, key, default);
+        Some(kerosene_render::Fog::new(
+            color,
+            number("fogstart", 256.0),
+            number("fogend", 4096.0),
+            number("fogmaxdensity", 1.0),
+        ))
     }
 
     /// Put the player at an `info_player_start`, or somewhere sane if there is

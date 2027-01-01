@@ -25,6 +25,10 @@ struct Camera {
     sky_color: vec4<f32>,
     // x: normal-map scale (r_bumpmap), y: specular scale (r_specular)
     render: vec4<f32>,
+    // rgb: fog colour, w: how much of what is furthest it hides, 0 for none
+    fog_color: vec4<f32>,
+    // x: where the fog starts, y: 1 / (where it ends - where it starts)
+    fog_range: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -493,6 +497,13 @@ fn metalness(uv: vec2<f32>) -> f32 {
     return clamp(material.metalness * textureSample(metalness_texture, base_sampler, uv).r, 0.0, 1.0);
 }
 
+// Distance fog. The reference is `Fog::at` in `crates/kerosene-scene/src/fog.rs`.
+fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    let far = distance(world_position, camera.position.xyz);
+    let t = clamp((far - camera.fog_range.x) * camera.fog_range.y, 0.0, 1.0);
+    return mix(color, camera.fog_color.rgb, t * camera.fog_color.w);
+}
+
 @fragment
 fn fs_world(input: VertexOut) -> @location(0) vec4<f32> {
     let albedo = textureSample(base_texture, base_sampler, input.uv);
@@ -598,7 +609,7 @@ fn fs_world(input: VertexOut) -> @location(0) vec4<f32> {
         color = color + emissive * material.emissive_strength;
     }
 
-    return finish(color, albedo.a);
+    return finish(fogged(color, input.world_position), albedo.a);
 }
 
 @fragment
@@ -610,7 +621,12 @@ fn fs_sky(input: VertexOut) -> @location(0) vec4<f32> {
     let v = clamp(0.5 - asin(clamp(dir.z, -1.0, 1.0)) / 3.14159265, 0.0, 1.0);
 
     let sky = textureSample(base_texture, base_sampler, vec2<f32>(u, v)).rgb;
-    return vec4<f32>(sky * camera.sky_color.rgb, 1.0);
+    // The sky is as far away as anything gets, so at the horizon it is as
+    // fogged as anything gets, and the far end of a level meets it without an
+    // edge. Overhead there is less air to look through.
+    let low = 1.0 - smoothstep(0.0, 0.4, dir.z);
+    let color = mix(sky * camera.sky_color.rgb, camera.fog_color.rgb, low * camera.fog_color.w);
+    return vec4<f32>(color, 1.0);
 }
 
 @fragment
@@ -618,5 +634,5 @@ fn fs_unlit(input: VertexOut) -> @location(0) vec4<f32> {
     // Straight through: the texture is sampled through an sRGB view so this
     // is linear, and the tone-map pass takes it from there like anything else.
     let albedo = textureSample(base_texture, base_sampler, input.uv);
-    return finish(albedo.rgb, albedo.a);
+    return finish(fogged(albedo.rgb, input.world_position), albedo.a);
 }

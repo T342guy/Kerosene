@@ -67,12 +67,13 @@ flowchart TB
     models(["brush models"]) --> modelvis["WorldMesh::model_is_visible<br/>frustum only, by posed bounds"]
     modelvis --> drawmodel["Renderer::draw_model per model"]
     props(["physics props"]) --> proppose["blend previous/current pose<br/>by interpolation_alpha"]
-    proppose --> drawmodel
+    proppose --> propvis["in_view<br/>frustum only, by posed bounds"]
+    propvis --> drawmodel
 
     classDef proc fill:#FF6D00,color:#fff
     classDef data fill:#2962FF,color:#fff
     class eye,models,props data
-    class cluster,pvs,leafsurf,seen,sort,draw,modelvis,drawmodel,proppose proc
+    class cluster,pvs,leafsurf,seen,sort,draw,modelvis,drawmodel,proppose,propvis proc
 ```
 
 `WorldMesh::visible_surfaces` does the leaf walk: the PVS removes rooms you
@@ -98,9 +99,11 @@ point that means "spin where you stand". Collision traces the raw current-tick
 pose; only the drawn pose lags by up to one tick, the same as the camera.
 
 Physics props each take a model slot in the host's `draw` and draw where their
-body is, blended from `PhysicsProps::previous_pose`. `MAX_MODELS` slots are
-uploaded as a single `update_models` uniform array with a dynamic offset — see
-`gpu.rs`, `ModelUniform`.
+body is, blended from `PhysicsProps::previous_pose`. The slots are one uniform
+buffer with a dynamic offset, written once a frame by `update_models`. There is
+no limit on them: `gpu/slots.rs` makes a larger buffer when a frame needs one.
+A slot nothing was written to this frame reads as the first one, which is the
+identity.
 
 ## Lightmaps
 
@@ -138,12 +141,13 @@ config:
 ---
 flowchart LR
     scene["scene pass<br/>Rgba16Float HDR, MSAA x4<br/>world, brush models, props, lines"] --> resolve["resolve<br/>(end of pass)"]
-    resolve --> tonemap["tonemap pass<br/>exposure + ACES / Reinhard / clip"]
+    resolve --> bloom["bloom passes<br/>halve six times, add back up"]
+    bloom --> tonemap["tonemap pass<br/>mix in bloom, exposure,<br/>ACES / Reinhard / clip"]
     tonemap --> ui["UI pass<br/>egui, not tone-mapped"]
     ui --> present(["swapchain"])
 
     classDef pass fill:#FF6D00,color:#fff
-    class scene,resolve,tonemap,ui pass
+    class scene,resolve,bloom,tonemap,ui pass
 ```
 
 Every scene shader writes **linear HDR** into `HDR_FORMAT` and nothing
@@ -152,10 +156,37 @@ tone-maps per surface. `Renderer::begin_scene_pass` returns the pass; with
 one, discarding the samples (the cheap path on tiled GPUs). A change of sample
 count rebuilds the scene pipelines, which is why `set_msaa` keeps the shader
 modules and layouts (`SceneShaders`). `Renderer::tonemap` then draws one
-fullscreen triangle: exposure, then the `mat_tonemap` curve. The UI draws over
+fullscreen triangle: bloom, exposure, then the `mat_tonemap` curve. The UI draws over
 the result, so the console stays the colour it is. The host brackets the
 world, brush models, props and debug lines in `push_debug_group`s, so a
 RenderDoc capture reads as the frame's structure.
+
+### Bloom
+
+`gpu/bloom.rs` draws the scene into a half-size target, that one into a
+quarter-size one, and so on, then adds each back into the one above with a
+small tent filter. What comes out is the scene blurred at every width at once,
+and the tone-map pass mixes `r_bloom_intensity` of it in. It is a mix, not a
+sum: the light a glow puts around a lamp is taken from the lamp, so a scene
+with nothing bright in it is not brightened. There is no brightness threshold
+for the same reason, and because one makes things pop as they cross it. The
+first halving weighs each group of texels by how dim it is, which stops a
+single glinting pixel from flickering over half the screen.
+
+With `r_bloom 0`, or an intensity of 0, the passes are not recorded at all.
+
+### Fog
+
+A map's `worldspawn` says what its fog is (`fogenable`, `fogcolor`,
+`fogstart`, `fogend`, `fogmaxdensity`), `kerosene_scene::Fog` is the sum, and
+`CameraUniform` carries it to every scene shader. `fogged()` in `world.wgsl`,
+`model.wgsl` and `panel.wgsl` mixes a surface towards the colour by its
+distance from the eye, after lighting and before the tone curve. The sky has
+no distance, so it is fogged by how near the horizon it is, which is where
+fogged ground meets it. Debug lines and `r_fullbright` are left clear.
+
+Fog hides; it does not cull. A map that wants both still needs its geometry
+arranged so the PVS can drop what the fog covers.
 
 ## Shading
 
@@ -184,8 +215,8 @@ Studio-model vertices go to the GPU with their four bone indices and weights
 (`ModelVertex`, the same 40 bytes as the file). A second dynamic-offset
 uniform holds bone palettes, `kerosene_anim::MAX_BONES` (128) matrices each:
 slot 0 is identities and never rewritten, so every static model binds it and
-draws as before; animated models get slots 1 to `MAX_SKINNED` from
-`update_palettes`. `vs_model` and `vs_shadow_skinned` blend the four
+draws as before; animated models get the slots after it from
+`update_palettes`, as many as there are. `vs_model` and `vs_shadow_skinned` blend the four
 matrices. Models have their own pipeline layout (`SceneShaders::model_layout`,
 the world's plus the bones group), so world geometry is untouched.
 
@@ -200,9 +231,11 @@ moves smoothly between ticks.
 ## Static props
 
 `prop_static` is drawn and collided with and never moves. The host groups
-them by model each frame and uploads one `ModelInstance` per copy (transform
-and probe) into a growable instance buffer; `draw_studio_instances` then
-draws every copy of a model in one call per mesh, through the
+them by model when the map loads. Each frame `host/props.rs` tests every copy
+against the camera and against each shadow view, and uploads one
+`ModelInstance` (transform and probe) for each view it is in, so a view's
+copies of a model are side by side in the instance buffer;
+`draw_studio_instances` then draws them in one call per mesh, through the
 `vs_model_instanced` entry point, which reads the transform from the
 instance buffer instead of the per-draw uniform. Shadows use the matching
 `vs_shadow_instanced`. A static prop's probe is chosen once and cached.
@@ -259,7 +292,9 @@ Which probe a surface reflects is decided once, in `WorldMesh::build_for`:
 `probe_for` takes the nearest probe the face's centre can *see*, falling back
 to the nearest at all, and writes it into every vertex (`WorldVertex::probe`,
 flat-interpolated), so batching by material is untouched. Props choose the
-same way from their origin each frame and pass it in `ModelUniform::probe`.
+same way from their origin and pass it in `ModelUniform::probe`; the answer is
+a ray to every probe, so `ProbeCache` keeps it until the prop has moved 16
+units.
 Probes are map-wide rather than per section, since a probe is reflected by
 whatever can see it.
 
@@ -272,7 +307,8 @@ sorted by material, so the loop rebinds only when the material changes.
 
 `CameraUniform` carries `view_proj`, `position`, and a `params` vector of
 `[unused, time, lightmaps_enabled, fullbright]` plus bump/specular scales and
-the sky colour; the first slot was exposure, which moved to `ToneMapUniform`.
+the sky colour and the fog; the first slot was exposure, which moved to
+`ToneMapUniform`.
 The frame bind group is the camera, a section's lightmap atlas and the map's
 probes. `ModelUniform` is a full transform, not a displacement — the comment
 notes it was three floats until rotated brush entities showed up — plus the

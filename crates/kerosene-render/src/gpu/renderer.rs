@@ -4,13 +4,10 @@ use kerosene_rhi::wgpu;
 
 use super::*;
 
-/// How many brush models one map may have on screen.
-///
-/// Generous: a map with more moving brush entities than this has other
-/// problems. Anything past it is drawn unmoved rather than not at all, which
-/// is the failure that leaves a door in the wrong place rather than the one
-/// that makes it vanish.
-pub const MAX_MODELS: usize = 512;
+/// How many posed models, and how many animated ones, there is room for to
+/// begin with. Both grow, so these only say when the first time is.
+const MODELS: usize = 256;
+const PALETTES: usize = 16;
 
 /// GPU resources that outlive any one map.
 pub struct Renderer {
@@ -25,13 +22,8 @@ pub struct Renderer {
     pub materials: MaterialBindings,
     pub(super) camera_buffer: wgpu::Buffer,
     /// One [`ModelUniform`] per thing posed: brush models, then props. Slot 0
-    /// is the world, which never moves. A model past [`MAX_MODELS`] is drawn
-    /// at slot 0 too, which is what "drawn unmoved" means.
+    /// is the world, which never moves.
     pub(super) models: Slots,
-    /// Where the poses are laid out before upload, kept so it is not
-    /// reallocated every frame. A mutex only because `update_models` takes
-    /// `&self`; it is never contended.
-    pub(super) model_staging: std::sync::Mutex<Vec<u8>>,
     /// Bone palettes: slot 0 the identity, which every model that is not
     /// animated binds, then one per animated model.
     pub(super) bones: Slots,
@@ -45,6 +37,10 @@ pub struct Renderer {
     /// first [`Renderer::ensure_targets`] and after a change of sample count.
     pub(super) targets: Option<Targets>,
     pub(super) tone_map: ToneMap,
+    pub(super) bloom: Bloom,
+    /// Whether the tone-map pass mixes any bloom in. When it does not, there
+    /// is no reason to make any.
+    pub(super) blooming: bool,
     /// The swapchain's format: what the tone-map pass writes.
     pub(super) format: wgpu::TextureFormat,
     /// This frame's dynamic lights, and which cluster each can reach.
@@ -113,6 +109,7 @@ pub(super) struct Targets {
     /// The single-sampled HDR colour the tone-map pass reads.
     pub(super) resolved: wgpu::TextureView,
     pub(super) depth: wgpu::TextureView,
+    pub(super) bloom: BloomChain,
     pub(super) tonemap_bind_group: wgpu::BindGroup,
 }
 
@@ -134,13 +131,13 @@ impl Renderer {
         let models = Slots::new(
             device,
             "models",
-            MAX_MODELS,
+            MODELS,
             bytemuck::bytes_of(&ModelUniform::default()),
         );
         let bones = Slots::new(
             device,
             "bone palettes",
-            MAX_SKINNED + 1,
+            PALETTES,
             bytemuck::bytes_of(&[Mat4::IDENTITY.to_cols_array_2d(); kerosene_asset::MAX_BONES]),
         );
         let scene = SceneShaders::new(
@@ -168,12 +165,13 @@ impl Renderer {
             samples,
             targets: None,
             tone_map: ToneMap::new(device, format),
+            bloom: Bloom::new(device),
+            blooming: false,
             format,
             lights_buffer: uniform_buffer(device, "dynamic lights", &LightsUniform::default()),
             clusters_buffer: uniform_buffer(device, "light clusters", &ClusterMasks::default()),
             shadows: Shadows::new(device, &models.layout, &bones.layout),
             instance_buffer: None,
-            model_staging: std::sync::Mutex::new(Vec::new()),
             frame_layout,
             materials,
             models,

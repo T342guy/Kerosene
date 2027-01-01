@@ -118,11 +118,11 @@ impl GpuDecals {
     }
 
     /// Draw one section's decals, inside the scene pass after its world.
-    pub fn draw_section<'a>(
-        &'a self,
-        renderer: &'a Renderer,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
+    pub fn draw_section(
+        &self,
+        renderer: &Renderer,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
         section: usize,
     ) -> FrameStats {
         let mut stats = FrameStats::default();

@@ -9,6 +9,7 @@
 //! material, so the loop rebinds only when the material actually changes.
 
 use crate::ATLAS_FORMAT;
+use crate::Fog;
 use crate::FrameStats;
 use crate::camera::Camera;
 use crate::lightmap::{ATLAS_SIZE, LightmapAtlas};
@@ -29,6 +30,7 @@ use kerosene_vfs::Vfs;
 use std::collections::HashMap;
 
 mod bindings;
+mod bloom;
 mod decals;
 mod draw;
 mod frame;
@@ -45,6 +47,7 @@ mod tonemap;
 mod uniforms;
 
 use bindings::*;
+use bloom::{Bloom, BloomChain};
 pub use decals::*;
 pub use map::*;
 pub use model::*;
@@ -53,5 +56,6 @@ pub use probes::*;
 pub use renderer::*;
 use shadow::Shadows;
 use slots::Slots;
+pub use tonemap::Display;
 use tonemap::ToneMap;
 pub use uniforms::*;

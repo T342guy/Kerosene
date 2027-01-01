@@ -17,8 +17,8 @@ use kerosene_bsp::{
     Bsp, BspPlane, ColorRgbExp32, Edge, Face, Leaf, Model, TexData, TexInfo, encode_leaf,
 };
 use kerosene_bsp::{Cubemaps, Probe, encode_rgb9e5};
-use kerosene_math::{Angles, Plane, PlaneSet, Vec3};
-use kerosene_render::gpu::{CameraUniform, GpuProbes, MapResources, Renderer, ToneMapOperator};
+use kerosene_math::{Angles, Plane, PlaneSet, Pose, Vec3};
+use kerosene_render::gpu::{CameraUniform, Display, GpuProbes, MapResources, Renderer};
 use kerosene_render::lights::{DynamicLight, LightFrame};
 use kerosene_render::{Camera, LightmapAtlas, WorldMesh};
 
@@ -199,12 +199,40 @@ fn render(
     };
     renderer.update_camera(queue, &CameraUniform::from_camera(&camera, 0.0));
     let light_frame = LightFrame::build(lights, &camera, SIZE, SIZE);
-    renderer.update_lights(queue, &light_frame);
+    renderer.update_lights(device, queue, &light_frame);
     // Every model slot at the identity, the world's included; an unwritten
     // buffer is a zero matrix, which draws everything at one point.
-    renderer.update_models(queue, &[]);
-    renderer.update_tonemap(queue, 1.0, ToneMapOperator::Aces);
+    renderer.update_models(device, queue, &[]);
+    renderer.update_display(queue, &Display::default());
 
+    shoot(
+        device,
+        queue,
+        renderer,
+        |encoder| {
+            for (layer, (view, light)) in light_frame.shadow_views.iter().enumerate() {
+                let frustum = kerosene_render::Frustum::from_view_projection(*view);
+                let surfaces = mesh.visible_surfaces(bsp, lights[*light].origin, &frustum);
+                let mut pass = renderer.begin_shadow_pass(encoder, layer);
+                renderer.draw_world_shadow(&mut pass, layer, resources, mesh, &surfaces, 0);
+            }
+        },
+        |pass| {
+            let surfaces = mesh.world_surfaces();
+            renderer.draw_world(pass, frame_bind_group, resources, mesh, &surfaces);
+        },
+    )
+}
+
+/// One frame: what comes `before` the scene pass, the `scene` itself over
+/// black, and the tone-mapping, read back four bytes a pixel.
+fn shoot(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &Renderer,
+    before: impl FnOnce(&mut wgpu::CommandEncoder),
+    scene: impl FnOnce(&mut wgpu::RenderPass),
+) -> Vec<u8> {
     let output = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("output"),
         size: wgpu::Extent3d {
@@ -219,8 +247,6 @@ fn render(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
-
     // 256 bytes a row is wgpu's copy alignment; 64 texels of four bytes is
     // exactly that.
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -229,26 +255,10 @@ fn render(
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-
     let mut encoder = device.create_command_encoder(&Default::default());
-    for (layer, (view, _)) in light_frame.shadow_views.iter().enumerate() {
-        let frustum = kerosene_render::Frustum::from_view_projection(*view);
-        let origin = lights[light_frame.shadow_views[layer].1].origin;
-        let surfaces = mesh.visible_surfaces(bsp, origin, &frustum);
-        let mut pass = renderer.begin_shadow_pass(&mut encoder, layer);
-        renderer.draw_world_shadow(&mut pass, layer, resources, mesh, &surfaces, 0);
-    }
-    {
-        let mut pass = renderer.begin_scene_pass(&mut encoder, wgpu::Color::BLACK);
-        renderer.draw_world(
-            &mut pass,
-            frame_bind_group,
-            resources,
-            mesh,
-            &mesh.world_surfaces(),
-        );
-    }
-    renderer.tonemap(&mut encoder, &output_view);
+    before(&mut encoder);
+    scene(&mut renderer.begin_scene_pass(&mut encoder, wgpu::Color::BLACK));
+    renderer.tonemap(&mut encoder, &output.create_view(&Default::default()));
     encoder.copy_texture_to_buffer(
         output.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
@@ -269,6 +279,63 @@ fn render(
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("device finishes");
     slice.get_mapped_range().unwrap().to_vec()
+}
+
+/// Looking straight down from `height`. World +Y is screen left.
+fn camera_above(height: f32) -> Camera {
+    Camera {
+        position: Vec3::new(0.0, 0.0, height),
+        angles: Angles::new(89.0, 0.0, 0.0),
+        aspect: 1.0,
+        ..Default::default()
+    }
+}
+
+/// A content directory holding one model, [`cube_model`], as `test/cube`.
+/// Removed when it goes.
+struct CubeContent(std::path::PathBuf, kerosene_vfs::Vfs);
+
+impl CubeContent {
+    fn new(name: &str) -> CubeContent {
+        let dir = std::env::temp_dir().join(format!("kerosene-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("models/test")).unwrap();
+        std::fs::write(dir.join("models/test/cube.kmdl"), cube_model().to_bytes()).unwrap();
+        let mut vfs = kerosene_vfs::Vfs::new();
+        vfs.add_directory(&dir, "test");
+        CubeContent(dir, vfs)
+    }
+}
+
+impl Drop for CubeContent {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What the scene shaders bind for a map with nothing in it: a model is drawn
+/// with a world's bind group whether or not any of the world is.
+fn empty_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &Renderer,
+    vfs: &kerosene_vfs::Vfs,
+) -> wgpu::BindGroup {
+    let bsp = lit_quad(0, "missing/on/purpose");
+    let atlas = LightmapAtlas::build(&bsp, 1.0);
+    let mesh = WorldMesh::build(&bsp, &atlas);
+    let resources = MapResources::upload(device, queue, renderer, &mesh, &atlas, vfs);
+    let probes = GpuProbes::upload(device, queue, None);
+    renderer.create_frame_bind_group(device, &resources.lightmap_view, &probes)
+}
+
+/// Set up a frame seen by `camera`, with no lights and nothing posed.
+fn begin(device: &wgpu::Device, queue: &wgpu::Queue, renderer: &mut Renderer, camera: &Camera) {
+    renderer.ensure_targets(device, SIZE, SIZE);
+    renderer.update_camera(queue, &CameraUniform::from_camera(camera, 0.0));
+    renderer.update_models(device, queue, &[]);
+    let lights = LightFrame::build(&[], camera, SIZE, SIZE);
+    renderer.update_lights(device, queue, &lights);
+    renderer.update_display(queue, &Display::default());
 }
 
 #[test]
@@ -496,106 +563,33 @@ fn cube_model() -> kerosene_asset::Model {
 
 #[test]
 fn copies_of_a_model_draw_in_one_instanced_call() {
-    use kerosene_math::Pose;
     use kerosene_render::gpu::{ModelInstance, load_model};
 
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let dir = std::env::temp_dir().join(format!("kerosene-instances-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("models/test")).unwrap();
-    std::fs::write(dir.join("models/test/cube.kmdl"), cube_model().to_bytes()).unwrap();
-    let mut vfs = kerosene_vfs::Vfs::new();
-    vfs.add_directory(&dir, "test");
-
+    let content = CubeContent::new("instances");
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
-    // A world only for its frame bind group: nothing of it is drawn.
-    let bsp = lit_quad(0, "missing/on/purpose");
-    let atlas = LightmapAtlas::build(&bsp, 1.0);
-    let mesh = WorldMesh::build(&bsp, &atlas);
-    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &vfs);
-    let probes = GpuProbes::upload(&device, &queue, None);
-    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
-    let model = load_model(&device, &queue, &renderer, &vfs, "test/cube").expect("the cube loads");
+    let frame = empty_frame(&device, &queue, &renderer, &content.1);
+    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").expect("loads");
 
     // Two cubes either side of the view's centre, a gap between them.
-    renderer.update_instances(
+    let copies = [30.0, -30.0]
+        .map(|y| ModelInstance::new(Pose::at(Vec3::new(0.0, y, 40.0)), kerosene_render::NO_PROBE));
+    renderer.update_instances(&device, &queue, &copies);
+    begin(&device, &queue, &mut renderer, &camera_above(120.0));
+
+    let mut drawn = Default::default();
+    let image = shoot(
         &device,
         &queue,
-        &[
-            ModelInstance::new(
-                Pose::new(Vec3::new(0.0, 30.0, 40.0), Angles::ZERO),
-                u32::MAX,
-            ),
-            ModelInstance::new(
-                Pose::new(Vec3::new(0.0, -30.0, 40.0), Angles::ZERO),
-                u32::MAX,
-            ),
-        ],
+        &renderer,
+        |_| {},
+        |pass| drawn = renderer.draw_studio_instances(pass, &frame, &model, 0, 2),
     );
-    renderer.ensure_targets(&device, SIZE, SIZE);
-    let camera = Camera {
-        position: Vec3::new(0.0, 0.0, 120.0),
-        angles: Angles::new(89.0, 0.0, 0.0),
-        aspect: 1.0,
-        ..Default::default()
-    };
-    renderer.update_camera(&queue, &CameraUniform::from_camera(&camera, 0.0));
-    renderer.update_models(&queue, &[]);
-    renderer.update_lights(&queue, &LightFrame::build(&[], &camera, SIZE, SIZE));
-    renderer.update_tonemap(&queue, 1.0, ToneMapOperator::Aces);
-
-    let output = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("output"),
-        size: wgpu::Extent3d {
-            width: SIZE,
-            height: SIZE,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: OUTPUT_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size: (SIZE * SIZE * 4) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    let drawn = {
-        let mut pass = renderer.begin_scene_pass(&mut encoder, wgpu::Color::BLACK);
-        renderer.draw_studio_instances(&mut pass, &frame, &model, 0, 2)
-    };
-    renderer.tonemap(&mut encoder, &output.create_view(&Default::default()));
-    encoder.copy_texture_to_buffer(
-        output.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(SIZE * 4),
-                rows_per_image: Some(SIZE),
-            },
-        },
-        output.size(),
-    );
-    queue.submit([encoder.finish()]);
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |r| r.expect("readback maps"));
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("device finishes");
-    let image = slice.get_mapped_range().unwrap().to_vec();
-    let _ = std::fs::remove_dir_all(&dir);
-
     assert_eq!(drawn.draw_calls, 1, "one mesh, one draw, two copies");
     assert_eq!(drawn.triangles, 24);
-    // Looking straight down with yaw 0, world +Y is screen left.
     let left = brightness(pixel(&image, 12, SIZE / 2));
     let right = brightness(pixel(&image, 52, SIZE / 2));
     let gap = brightness(pixel(&image, SIZE / 2, SIZE / 2));
@@ -612,91 +606,33 @@ fn a_bone_palette_moves_the_vertices_bound_to_it() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let dir = std::env::temp_dir().join(format!("kerosene-skin-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("models/test")).unwrap();
-    std::fs::write(dir.join("models/test/cube.kmdl"), cube_model().to_bytes()).unwrap();
-    let mut vfs = kerosene_vfs::Vfs::new();
-    vfs.add_directory(&dir, "test");
-
+    let content = CubeContent::new("skin");
     let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
-    let bsp = lit_quad(0, "missing/on/purpose");
-    let atlas = LightmapAtlas::build(&bsp, 1.0);
-    let mesh = WorldMesh::build(&bsp, &atlas);
-    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &vfs);
-    let probes = GpuProbes::upload(&device, &queue, None);
-    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
-    let model = load_model(&device, &queue, &renderer, &vfs, "test/cube").unwrap();
-    // Palette slot 1: bone 0 -- every vertex of the cube -- moved 30 along +Y.
-    renderer.update_palettes(
-        &queue,
-        &[vec![Mat4::from_translation(Vec3::new(0.0, 30.0, 0.0))]],
-    );
+    let frame = empty_frame(&device, &queue, &renderer, &content.1);
+    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    // More animated models than there is room for to begin with. The last has
+    // bone 0 -- every vertex of the cube -- moved 30 along +Y.
+    let mut palettes = vec![vec![Mat4::IDENTITY]; 99];
+    palettes.push(vec![Mat4::from_translation(Vec3::new(0.0, 30.0, 0.0))]);
+    renderer.update_palettes(&device, &queue, &palettes);
+    begin(&device, &queue, &mut renderer, &camera_above(120.0));
 
-    let camera = Camera {
-        position: Vec3::new(0.0, 0.0, 120.0),
-        angles: Angles::new(89.0, 0.0, 0.0),
-        aspect: 1.0,
-        ..Default::default()
-    };
-    let shoot = |renderer: &mut Renderer, bones: usize| -> Vec<u8> {
-        renderer.ensure_targets(&device, SIZE, SIZE);
-        renderer.update_camera(&queue, &CameraUniform::from_camera(&camera, 0.0));
-        renderer.update_models(&queue, &[]);
-        renderer.update_lights(&queue, &LightFrame::build(&[], &camera, SIZE, SIZE));
-        renderer.update_tonemap(&queue, 1.0, ToneMapOperator::Aces);
-        let output = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: SIZE,
-                height: SIZE,
-                depth_or_array_layers: 1,
+    let draw = |bones: usize| {
+        shoot(
+            &device,
+            &queue,
+            &renderer,
+            |_| {},
+            |pass| {
+                renderer.draw_studio_model(pass, &frame, &model, 0, bones);
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: OUTPUT_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: (SIZE * SIZE * 4) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = renderer.begin_scene_pass(&mut encoder, wgpu::Color::BLACK);
-            renderer.draw_studio_model(&mut pass, &frame, &model, 1, bones);
-        }
-        renderer.tonemap(&mut encoder, &output.create_view(&Default::default()));
-        encoder.copy_texture_to_buffer(
-            output.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(SIZE * 4),
-                    rows_per_image: Some(SIZE),
-                },
-            },
-            output.size(),
-        );
-        queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |r| r.expect("maps"));
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("finishes");
-        slice.get_mapped_range().unwrap().to_vec()
+        )
     };
-
-    let rest = shoot(&mut renderer, 0);
-    let moved = shoot(&mut renderer, 1);
-    let _ = std::fs::remove_dir_all(&dir);
+    let rest = draw(0);
+    let moved = draw(100);
 
     let centre = (SIZE / 2, SIZE / 2);
-    // +Y is screen left, looking down with yaw 0: about 12 pixels over.
+    // About 12 pixels over.
     let left = (SIZE / 2 - 12, SIZE / 2);
     let at = |img: &[u8], (x, y): (u32, u32)| brightness(pixel(img, x, y));
     assert!(
@@ -711,8 +647,246 @@ fn a_bone_palette_moves_the_vertices_bound_to_it() {
     assert!(at(&moved, left) > 0, "and put it 30 units along +Y");
 }
 
-/// A 4x4 white texture that is fully transparent, as a compiled file.
-fn clear_texture() -> Vec<u8> {
+#[test]
+fn the_six_hundredth_model_is_drawn_where_it_is() {
+    use kerosene_render::gpu::load_model;
+
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let content = CubeContent::new("many-models");
+    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let frame = empty_frame(&device, &queue, &renderer, &content.1);
+    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    begin(&device, &queue, &mut renderer, &camera_above(120.0));
+
+    let mut draw = |poses: &[Pose], slot: usize| {
+        renderer.update_models(&device, &queue, poses);
+        let image = shoot(
+            &device,
+            &queue,
+            &renderer,
+            |_| {},
+            |pass| {
+                renderer.draw_studio_model(pass, &frame, &model, slot, 0);
+            },
+        );
+        let at = |x| brightness(pixel(&image, x, SIZE / 2));
+        (at(SIZE / 2), at(SIZE / 2 - 12))
+    };
+    let mut poses = vec![Pose::IDENTITY; 600];
+    poses[599] = Pose::at(Vec3::new(0.0, 30.0, 0.0));
+    let (centre, left) = draw(&poses, 599);
+    assert_eq!(centre, 0, "the last of 600 is not at the origin");
+    assert!(left > 0, "it is 30 units along +Y");
+
+    // A frame with fewer: nothing is posed there any more, and what is drawn
+    // there is unmoved rather than where the last frame had it.
+    let (centre, left) = draw(&poses[..1], 599);
+    assert!(centre > 0, "an unposed model is at the origin");
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn bloom_spreads_a_bright_floor_past_its_edge() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let vfs = kerosene_vfs::Vfs::new();
+    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let bsp = lit_quad(255, "missing/on/purpose");
+    let atlas = LightmapAtlas::build(&bsp, 1.0);
+    let mesh = WorldMesh::build(&bsp, &atlas);
+    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &vfs);
+    let probes = GpuProbes::upload(&device, &queue, None);
+    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+    begin(&device, &queue, &mut renderer, &camera_above(100.0));
+
+    let mut draw = |bloom: f32| {
+        let display = Display {
+            bloom,
+            ..Default::default()
+        };
+        renderer.update_display(&queue, &display);
+        let surfaces = mesh.world_surfaces();
+        shoot(
+            &device,
+            &queue,
+            &renderer,
+            |_| {},
+            |pass| {
+                renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
+            },
+        )
+    };
+    let without = draw(0.0);
+    let with = draw(0.3);
+    let after = draw(0.0);
+
+    let rim = (4, SIZE / 2);
+    let at = |image: &[u8], (x, y)| brightness(pixel(image, x, y));
+    assert_eq!(at(&without, rim), 0, "nothing is drawn beside the floor");
+    assert!(at(&with, rim) > 0, "until the floor glows over it");
+    // The glow on the left is the glow on the right, so nothing in the chain
+    // is off by a pixel or upside down.
+    for (a, b) in [
+        ((4, SIZE / 2), (SIZE - 5, SIZE / 2)),
+        ((SIZE / 2, 4), (SIZE / 2, SIZE - 5)),
+    ] {
+        let (a, b) = (at(&with, a) as i32, at(&with, b) as i32);
+        assert!((a - b).abs() <= 12, "lopsided: {a} and {b}");
+    }
+    // Spread, not added: what lights the surroundings left the floor.
+    let middle = (SIZE / 2, SIZE / 2);
+    assert!(
+        at(&with, middle) <= at(&without, middle) + 3,
+        "bloom brightened the floor itself: {} from {}",
+        at(&with, middle),
+        at(&without, middle)
+    );
+    assert!(after == without, "and off is off");
+}
+
+#[test]
+fn fog_hides_what_is_far_and_leaves_what_is_near() {
+    use kerosene_render::Fog;
+    use kerosene_render::gpu::load_model;
+    use kerosene_render::ui::{PanelQuad, UiRenderer};
+    use kerosene_scene::{DisplayList, DrawItem, Quad};
+
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let content = CubeContent::new("fog");
+    std::fs::create_dir_all(content.0.join("materials/test")).unwrap();
+    std::fs::write(
+        content.0.join("materials/test/white.ktex"),
+        white_texture(255),
+    )
+    .unwrap();
+    for shader in ["lit", "unlit", "sky"] {
+        std::fs::write(
+            content.0.join(format!("materials/test/{shader}.kmat")),
+            format!("{shader} {{ \"$basetexture\" \"test/white\" }}\n"),
+        )
+        .unwrap();
+    }
+
+    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut ui = UiRenderer::new(&device, &queue);
+    let probes = GpuProbes::upload(&device, &queue, None);
+    let camera = camera_above(100.0);
+    begin(&device, &queue, &mut renderer, &camera);
+    let middle = |image: &[u8]| pixel(image, SIZE / 2, SIZE / 2);
+
+    // Red, so fog is told from anything lit, which here is always grey.
+    let red = Vec3::new(255.0, 0.0, 0.0);
+    let clear = None;
+    let thick = Some(Fog::new(red, 10.0, 50.0, 1.0));
+    let half = Some(Fog::new(red, 10.0, 50.0, 0.5));
+    let beyond = Some(Fog::new(red, 500.0, 900.0, 1.0));
+    let is_fog = |p: [u8; 4]| p[0] > 150 && p[1] < 5 && p[2] < 5;
+
+    // `draw` shows one thing filling the middle of the view, 100 units off.
+    let check = |what: &str, draw: &mut dyn FnMut(&CameraUniform) -> [u8; 4]| {
+        let mut seen = |fog| {
+            let mut uniform = CameraUniform::from_camera(&camera, 0.0);
+            uniform.set_fog(fog);
+            draw(&uniform)
+        };
+        let plain = seen(clear);
+        assert!(
+            brightness(plain) > 60 && !is_fog(plain),
+            "{what}: {plain:?}"
+        );
+        let fogged = seen(thick);
+        assert!(is_fog(fogged), "{what} is hidden: {fogged:?}");
+        let hazy = seen(half);
+        assert!(
+            hazy[1] > 0 && hazy[1] < plain[1] && hazy[0] > hazy[1],
+            "{what} is half hidden: {hazy:?} from {plain:?}"
+        );
+        // The sky has no distance: the fog is always between it and the eye.
+        if what != "sky" {
+            assert_eq!(seen(beyond), plain, "{what} is nearer than the fog");
+        }
+    };
+
+    for material in ["lit", "unlit", "sky"] {
+        let bsp = lit_quad(255, &format!("test/{material}"));
+        let atlas = LightmapAtlas::build(&bsp, 1.0);
+        let mesh = WorldMesh::build(&bsp, &atlas);
+        let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
+        assert!(resources.missing_materials.is_empty());
+        let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+        let surfaces = mesh.world_surfaces();
+        check(material, &mut |uniform| {
+            renderer.update_camera(&queue, uniform);
+            middle(&shoot(
+                &device,
+                &queue,
+                &renderer,
+                |_| {},
+                |pass| {
+                    renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
+                },
+            ))
+        });
+    }
+
+    let frame = empty_frame(&device, &queue, &renderer, &content.1);
+    let model = load_model(&device, &queue, &renderer, &content.1, "test/cube").unwrap();
+    check("a model", &mut |uniform| {
+        renderer.update_camera(&queue, uniform);
+        middle(&shoot(
+            &device,
+            &queue,
+            &renderer,
+            |_| {},
+            |pass| {
+                renderer.draw_studio_model(pass, &frame, &model, 0, 0);
+            },
+        ))
+    });
+
+    // A white screen standing in the level.
+    let list = DisplayList {
+        size: (16, 16),
+        items: vec![DrawItem::Quad(Quad {
+            rect: [0.0, 0.0, 16.0, 16.0],
+            ..Default::default()
+        })],
+    };
+    let quad = PanelQuad {
+        name: "screen".into(),
+        corners: [
+            Vec3::new(40.0, 40.0, 0.0),
+            Vec3::new(40.0, -40.0, 0.0),
+            Vec3::new(-40.0, 40.0, 0.0),
+            Vec3::new(-40.0, -40.0, 0.0),
+        ],
+        brightness: 1.0,
+    };
+    check("a world panel", &mut |uniform| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        ui.render_panel(&device, &queue, &mut encoder, "screen", &list, 1);
+        queue.submit([encoder.finish()]);
+        ui.prepare_world_panels(&device, &queue, uniform, 1, std::slice::from_ref(&quad));
+        middle(&shoot(
+            &device,
+            &queue,
+            &renderer,
+            |_| {},
+            |pass| ui.draw_world_panels(pass),
+        ))
+    });
+}
+
+/// A 4x4 white texture with this much alpha, as a compiled file.
+fn white_texture(alpha: u8) -> Vec<u8> {
     use kerosene_asset::texture::{Mip, PixelFormat, Texture, TextureFlags};
     Texture {
         format: PixelFormat::Rgba8,
@@ -721,7 +895,7 @@ fn clear_texture() -> Vec<u8> {
         mips: vec![Mip {
             width: 4,
             height: 4,
-            pixels: [255, 255, 255, 0].repeat(16),
+            pixels: [255, 255, 255, alpha].repeat(16),
         }],
     }
     .to_bytes()
@@ -738,7 +912,7 @@ fn an_alpha_tested_surface_is_cut_out_and_an_opaque_one_is_not() {
     // which draws it solid whatever the texture's alpha.
     let dir = std::env::temp_dir().join(format!("kerosene-alpha-smoke-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("materials/test")).unwrap();
-    std::fs::write(dir.join("materials/test/clear.ktex"), clear_texture()).unwrap();
+    std::fs::write(dir.join("materials/test/clear.ktex"), white_texture(0)).unwrap();
     for (name, keys) in [("fence", r#""$alphatest" "1""#), ("wall", "")] {
         std::fs::write(
             dir.join(format!("materials/test/{name}.kmat")),

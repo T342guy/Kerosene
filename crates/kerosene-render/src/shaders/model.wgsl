@@ -15,6 +15,10 @@ struct Camera {
     sky_color: vec4<f32>,
     // x: normal-map scale (r_bumpmap), y: specular scale (r_specular)
     render: vec4<f32>,
+    // rgb: fog colour, w: how much of what is furthest it hides, 0 for none
+    fog_color: vec4<f32>,
+    // x: where the fog starts, y: 1 / (where it ends - where it starts)
+    fog_range: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -504,6 +508,13 @@ fn dynamic_lighting(
 const KEY_DIFFUSE: f32 = 0.6;
 const AMBIENT: f32 = 0.45;
 
+// Distance fog. The reference is `Fog::at` in `crates/kerosene-scene/src/fog.rs`.
+fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    let far = distance(world_position, camera.position.xyz);
+    let t = clamp((far - camera.fog_range.x) * camera.fog_range.y, 0.0, 1.0);
+    return mix(color, camera.fog_color.rgb, t * camera.fog_color.w);
+}
+
 @fragment
 fn fs_model(input: VertexOut) -> @location(0) vec4<f32> {
     let albedo = textureSample(base_texture, base_sampler, input.uv);
@@ -560,5 +571,5 @@ fn fs_model(input: VertexOut) -> @location(0) vec4<f32> {
     }
 
     // Linear HDR out; the tone-map pass does the rest.
-    return finish(color, albedo.a);
+    return finish(fogged(color, input.world_position), albedo.a);
 }

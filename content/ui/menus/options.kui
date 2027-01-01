@@ -37,6 +37,9 @@
         <Toggle cvar="r_fullscreen" text="Fullscreen"/>
     </Panel>
     <Panel class="setting">
+        <Toggle cvar="r_bloom" text="Bloom"/>
+    </Panel>
+    <Panel class="setting">
         <Toggle cvar="ui_debug" text="Outline UI panels"/>
     </Panel>
 </root>

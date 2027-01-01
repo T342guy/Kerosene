@@ -111,14 +111,48 @@ fn every_entry_point_the_pipelines_ask_for_exists() {
     }
 }
 
+/// The size a shader gives one of the structs it declares.
+fn size_in(source: &str, name: &str) -> usize {
+    let module = naga::front::wgsl::parse_str(source).expect("parses");
+    let found = module.types.iter().find_map(|(_, t)| match t.inner {
+        naga::TypeInner::Struct { span, .. } if t.name.as_deref() == Some(name) => Some(span),
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("no struct {name}")) as usize
+}
+
 #[test]
-fn the_camera_uniform_matches_what_the_shader_declares() {
+fn the_camera_uniform_matches_what_the_shaders_declare() {
     // A mismatch here writes the wrong bytes into the wrong fields and
     // produces a picture that is subtly, inexplicably wrong.
-    assert_eq!(
-        std::mem::size_of::<super::CameraUniform>(),
-        64 + 16 + 16 + 16 + 16
-    );
+    for (name, source) in [
+        ("world", WORLD_WGSL),
+        ("model", MODEL_WGSL),
+        ("line", LINE_WGSL),
+        ("panel", include_str!("../shaders/panel.wgsl")),
+    ] {
+        assert_eq!(
+            size_in(source, "Camera"),
+            std::mem::size_of::<super::CameraUniform>(),
+            "{name}.wgsl"
+        );
+    }
+}
+
+#[test]
+fn the_bloom_shader_compiles() {
+    validate("bloom.wgsl", include_str!("../shaders/bloom.wgsl"));
+}
+
+#[test]
+fn bloom_halves_a_target_until_there_is_nothing_left_to_blur() {
+    use super::bloom::levels_for;
+    assert_eq!(levels_for(1920, 1080), 6);
+    assert_eq!(levels_for(7680, 4320), 6);
+    assert_eq!(levels_for(64, 64), 4);
+    // Never none: a window dragged down to nothing still has a chain.
+    assert_eq!(levels_for(1, 1), 1);
+    assert_eq!(levels_for(1920, 1), 1);
 }
 
 #[test]
@@ -169,7 +203,10 @@ fn the_model_uniform_matches_what_the_shaders_declare() {
 
 #[test]
 fn the_tonemap_uniform_matches_what_the_shader_declares() {
-    assert_eq!(std::mem::size_of::<super::ToneMapUniform>(), 16);
+    assert_eq!(
+        std::mem::size_of::<super::ToneMapUniform>(),
+        size_in(TONEMAP_WGSL, "ToneMap")
+    );
     assert_eq!(std::mem::offset_of!(super::ToneMapUniform, exposure), 0);
     assert_eq!(std::mem::offset_of!(super::ToneMapUniform, curve), 4);
 }

@@ -108,7 +108,17 @@ fn the_keys_the_game_reads_are_all_offered() {
             &["_light", "_cone", "_inner_cone", "_exponent", "pitch"][..],
         ),
         ("light_environment", &["_light", "_ambient", "pitch"][..]),
-        ("worldspawn", &["skyname"][..]),
+        (
+            "worldspawn",
+            &[
+                "skyname",
+                "fogenable",
+                "fogcolor",
+                "fogstart",
+                "fogend",
+                "fogmaxdensity",
+            ][..],
+        ),
         ("prop_static", &["model"][..]),
         (
             "prop_physics",

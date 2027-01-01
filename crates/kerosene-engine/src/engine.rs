@@ -56,6 +56,8 @@ pub struct Level {
     /// map is loaded, and the entity that names it is inert at runtime, so
     /// this is the only moment anything asks.
     pub sky_color: Vec3,
+    /// The map's fog, from its `worldspawn`, or `None` for clear air.
+    pub fog: Option<kerosene_render::Fog>,
     /// Where characters may walk, from `maps/<name>.kwalk`. See
     /// [`Engine::nav`].
     pub nav: Option<crate::nav::Nav>,

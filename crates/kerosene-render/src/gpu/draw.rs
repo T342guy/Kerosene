@@ -18,20 +18,19 @@ impl Renderer {
     ///
     /// Index 0 is the world and is always the identity; a caller may pass it
     /// or not.
-    pub fn update_models(&self, queue: &wgpu::Queue, poses: &[Pose]) {
-        let entries: Vec<ModelUniform> = poses.iter().map(|p| ModelUniform::from(*p)).collect();
-        self.update_model_uniforms(queue, &entries);
+    pub fn update_models(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, poses: &[Pose]) {
+        let entries: Vec<ModelUniform> = poses.iter().map(|&p| p.into()).collect();
+        self.update_model_uniforms(device, queue, &entries);
     }
 
     /// [`Renderer::update_models`], with a probe for each slot as well.
-    pub fn update_model_uniforms(&self, queue: &wgpu::Queue, entries: &[ModelUniform]) {
-        // Every slot, so one nobody posed this frame is at the identity and
-        // not where last frame's model left it. The staging buffer is kept
-        // between frames: this is over a hundred kilobytes, every frame.
-        let mut staging = self.model_staging.lock().unwrap_or_else(|e| e.into_inner());
-        let unposed = std::iter::repeat(ModelUniform::default());
-        let slots = entries.iter().copied().chain(unposed).take(MAX_MODELS);
-        self.models.write(queue, 0, slots, &mut staging);
+    pub fn update_model_uniforms(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        entries: &[ModelUniform],
+    ) {
+        self.models.write(device, queue, 0, entries.iter().copied());
     }
 
     /// Draw one uploaded studio model, at the pose in model slot `slot`.
@@ -42,11 +41,11 @@ impl Renderer {
     ///
     /// `bones` is the palette slot from [`Renderer::update_palettes`] -- 0,
     /// the identity, for a model that is not animated.
-    pub fn draw_studio_model<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        gpu_model: &'a GpuModel,
+    pub fn draw_studio_model(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        gpu_model: &GpuModel,
         slot: usize,
         bones: usize,
     ) -> FrameStats {
@@ -86,11 +85,11 @@ impl Renderer {
     /// `vertex_buffer` holds [`LineVertex`] pairs (two vertices per segment)
     /// and `vertex_count` is how many to draw. The caller uploads the buffer
     /// once per frame; the debug overlay is small and changes every frame.
-    pub fn draw_lines<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        vertex_buffer: &'a wgpu::Buffer,
+    pub fn draw_lines(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        vertex_buffer: &wgpu::Buffer,
         vertex_count: u32,
     ) {
         if vertex_count == 0 {
@@ -159,11 +158,11 @@ impl Renderer {
     /// `visible` must be sorted by material, which is what
     /// [`WorldMesh::visible_surfaces`] returns. Runs of surfaces that are
     /// adjacent in the index buffer are merged into one draw call.
-    pub fn draw_world<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        resources: &'a MapResources,
+    pub fn draw_world(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        resources: &MapResources,
         mesh: &WorldMesh,
         visible: &[u32],
     ) -> FrameStats {
@@ -174,11 +173,11 @@ impl Renderer {
     /// The world's `$translucent` surfaces among `visible`, back to front
     /// from `eye`. Call after everything solid -- the world, the brush
     /// models, the props -- so glass blends over what is behind it.
-    pub fn draw_world_translucent<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        resources: &'a MapResources,
+    pub fn draw_world_translucent(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        resources: &MapResources,
         mesh: &WorldMesh,
         visible: &[u32],
         eye: Vec3,
@@ -196,11 +195,11 @@ impl Renderer {
 
     /// One brush model's `$translucent` surfaces, back to front from `eye`.
     /// See [`draw_world_translucent`](Renderer::draw_world_translucent).
-    pub fn draw_model_translucent<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        resources: &'a MapResources,
+    pub fn draw_model_translucent(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        resources: &MapResources,
         mesh: &WorldMesh,
         model: usize,
         eye: Vec3,
@@ -225,11 +224,11 @@ impl Renderer {
     /// world's PVS, so they cannot be found by the leaf walk that finds
     /// everything else -- they are drawn by asking each model whether it is in
     /// front of the camera.
-    pub fn draw_model<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        resources: &'a MapResources,
+    pub fn draw_model(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        resources: &MapResources,
         mesh: &WorldMesh,
         model: usize,
     ) -> FrameStats {
@@ -251,11 +250,11 @@ impl Renderer {
     /// solid phase, and translucent surfaces are skipped; with one, it is
     /// the translucent phase, and only they are drawn, farthest first.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_surfaces<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        resources: &'a MapResources,
+    pub(super) fn draw_surfaces(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        resources: &MapResources,
         mesh: &WorldMesh,
         visible: &[u32],
         model: usize,
@@ -305,7 +304,7 @@ impl Renderer {
         // Accumulate adjacent surfaces into one draw.
         let mut run: Option<(u32, u32)> = None;
 
-        let flush = |pass: &mut wgpu::RenderPass<'a>,
+        let flush = |pass: &mut wgpu::RenderPass<'_>,
                      run: &mut Option<(u32, u32)>,
                      stats: &mut FrameStats| {
             if let Some((first, count)) = run.take() {

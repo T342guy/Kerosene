@@ -6,9 +6,13 @@ use super::*;
 
 impl Renderer {
     /// Upload this frame's animated models' palettes into slots 1 onward:
-    /// `palettes[i]` is bone slot `i + 1`. Past [`MAX_SKINNED`] they are
-    /// dropped, and a draw asking for one gets the rest pose.
-    pub fn update_palettes(&self, queue: &wgpu::Queue, palettes: &[Vec<Mat4>]) {
+    /// `palettes[i]` is bone slot `i + 1`.
+    pub fn update_palettes(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        palettes: &[Vec<Mat4>],
+    ) {
         let slots = palettes.iter().map(|palette| {
             let mut matrices = [Mat4::IDENTITY.to_cols_array_2d(); kerosene_asset::MAX_BONES];
             for (slot, m) in matrices.iter_mut().zip(palette) {
@@ -16,7 +20,7 @@ impl Renderer {
             }
             matrices
         });
-        self.bones.write(queue, 1, slots, &mut Vec::new());
+        self.bones.write(device, queue, 1, slots);
     }
 
     /// Upload this frame's static-prop instances, growing the buffer when
@@ -53,11 +57,11 @@ impl Renderer {
 
     /// Draw instances `first..first + count` of the last upload, all copies
     /// of `gpu_model`, in one draw per mesh rather than one per copy.
-    pub fn draw_studio_instances<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        frame_bind_group: &'a wgpu::BindGroup,
-        gpu_model: &'a GpuModel,
+    pub fn draw_studio_instances(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame_bind_group: &wgpu::BindGroup,
+        gpu_model: &GpuModel,
         first: u32,
         count: u32,
     ) -> FrameStats {
@@ -179,13 +183,17 @@ impl Renderer {
             self.samples,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
-        let tonemap_bind_group = self.tone_map.bind(device, &resolved);
+        let bloom = self.bloom.chain(device, &resolved, width, height);
+        let tonemap_bind_group =
+            self.tone_map
+                .bind(device, &resolved, bloom.result(), &self.bloom.sampler);
         self.targets = Some(Targets {
             width,
             height,
             multisampled,
             resolved,
             depth,
+            bloom,
             tonemap_bind_group,
         });
     }

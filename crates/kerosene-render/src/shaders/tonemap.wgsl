@@ -18,11 +18,14 @@ struct ToneMap {
     curve: u32,
     // `mat_gamma`: 1 is as mastered, more lifts the mid-tones.
     gamma: f32,
-    _pad0: f32,
+    // How much of the picture is the bloom: 0 none, 1 all.
+    bloom: f32,
 };
 
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> tonemap: ToneMap;
+@group(0) @binding(2) var bloom_texture: texture_2d<f32>;
+@group(0) @binding(3) var bloom_sampler: sampler;
 
 struct VertexOut {
     @builtin(position) clip_position: vec4<f32>,
@@ -62,7 +65,14 @@ fn reinhard(x: vec3<f32>) -> vec3<f32> {
 fn fs_tonemap(input: VertexOut) -> @location(0) vec4<f32> {
     // Same size as the target, so a load rather than a filtered sample: there
     // is nothing between texels to filter.
-    let hdr = textureLoad(scene, vec2<i32>(input.clip_position.xy), 0).rgb;
+    var hdr = textureLoad(scene, vec2<i32>(input.clip_position.xy), 0).rgb;
+    if (tonemap.bloom > 0.0) {
+        // Mixed rather than added: what spreads from a pixel leaves it, so
+        // turning bloom on does not also turn the brightness up.
+        let uv = input.clip_position.xy / vec2<f32>(textureDimensions(scene));
+        let spread = textureSampleLevel(bloom_texture, bloom_sampler, uv, 0.0).rgb;
+        hdr = mix(hdr, spread, tonemap.bloom);
+    }
     let exposed = max(hdr, vec3<f32>(0.0)) * tonemap.exposure;
 
     var color: vec3<f32>;

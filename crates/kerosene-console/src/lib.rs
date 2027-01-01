@@ -289,6 +289,12 @@ pub struct Console {
     /// Set by the `wait` command; blocks the rest of the buffer until the
     /// next [`Console::run_buffered`].
     waiting: bool,
+    /// How many more runs of the buffer `wait` holds back.
+    wait_frames: u32,
+    /// How many commands `wait` has put back at the front of the buffer, which
+    /// is where the next of them goes: the rest of an alias comes before the
+    /// rest of the config that used it.
+    put_back: usize,
     /// Reads a config file by name. Wired to the VFS by the engine, left
     /// unset in tools that have no filesystem of their own.
     exec_handler: Option<ExecHandler>,
@@ -365,6 +371,8 @@ impl Console {
             log: VecDeque::new(),
             history: Vec::new(),
             waiting: false,
+            wait_frames: 0,
+            put_back: 0,
             exec_handler: None,
             exec_depth: 0,
             requests: VecDeque::new(),
@@ -768,19 +776,39 @@ impl Console {
 
     /// Run everything currently buffered, stopping early at a `wait`.
     pub fn run_buffered(&mut self) {
-        self.waiting = false;
+        if self.wait_frames > 0 {
+            self.wait_frames -= 1;
+            return;
+        }
         while !self.waiting {
             let Some(cmd) = self.buffer.pop_front() else {
                 break;
             };
             self.execute_single(&cmd);
         }
+        self.waiting = false;
     }
 
-    /// Execute text immediately, in full.
+    /// Execute text immediately, up to a `wait`: what follows one goes to the
+    /// front of the buffer.
     pub fn execute(&mut self, text: &str) {
-        for cmd in split_commands(text) {
+        self.execute_nested(text);
+        self.waiting = false;
+    }
+
+    /// [`Console::execute`] for a config or an alias, where a `wait` holds up
+    /// whatever ran it too.
+    fn execute_nested(&mut self, text: &str) {
+        let mut commands = split_commands(text).into_iter();
+        while !self.waiting {
+            let Some(cmd) = commands.next() else {
+                return;
+            };
             self.execute_single(&cmd);
+        }
+        for cmd in commands {
+            self.buffer.insert(self.put_back, cmd);
+            self.put_back += 1;
         }
     }
 
@@ -836,7 +864,7 @@ impl Console {
                 return;
             }
             self.exec_depth += 1;
-            self.execute(&expansion);
+            self.execute_nested(&expansion);
             self.exec_depth -= 1;
             return;
         }
@@ -918,9 +946,12 @@ impl Console {
         self.register_command(
             "wait",
             ConVarFlags::NONE,
-            "Defer the rest of the command buffer to the next frame.",
-            |con, _| {
-                con.waiting = true;
+            "Hold the commands after this one for a frame, or for several: wait [frames]",
+            |con, args| {
+                let frames = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
+                con.waiting = frames > 0;
+                con.wait_frames = u32::saturating_sub(frames, 1);
+                con.put_back = 0;
             },
         );
 
@@ -1051,7 +1082,7 @@ impl Console {
                 match handler(&name) {
                     Some(text) => {
                         con.exec_depth += 1;
-                        con.execute(&text);
+                        con.execute_nested(&text);
                         con.exec_depth -= 1;
                     }
                     None => con.warn(format!("exec: '{name}' not found")),
@@ -1294,6 +1325,50 @@ mod tests {
         c.register_cvar("map", "kerosene_room", ConVarFlags::NONE, "");
         c.execute("map kero_arena");
         assert_eq!(c.string("map"), "kero_arena");
+    }
+
+    #[test]
+    fn wait_holds_what_follows_it_for_as_many_frames_as_it_says() {
+        let mut c = con();
+        c.enqueue("sv_gravity 100; wait 3; sv_gravity 200; wait 0; sv_gravity 300");
+        for _ in 0..3 {
+            c.run_buffered();
+            assert_eq!(c.float("sv_gravity"), 100.0);
+        }
+        c.run_buffered();
+        assert_eq!(c.float("sv_gravity"), 300.0, "and no frames is no wait");
+    }
+
+    #[test]
+    fn wait_works_inside_a_config_and_an_alias() {
+        let mut c = con();
+        c.register_cvar("trail", "", ConVarFlags::NONE, "");
+        c.register_command("mark", ConVarFlags::NONE, "", |con, args| {
+            let trail = format!("{}{}", con.string("trail"), args.get(1).unwrap_or(""));
+            con.set("trail", &trail);
+        });
+        c.set_exec_handler(|name| {
+            (name == "demo.cfg").then(|| "mark b\nstep\nmark e\nwait\nmark f".to_string())
+        });
+        c.execute("alias step \"mark c; wait; mark d\"");
+        c.enqueue("mark a; exec demo.cfg; mark g");
+
+        // Each wait holds up everything that led to it, and it all goes on
+        // in the order it was written.
+        for so_far in ["abc", "abcde", "abcdefg"] {
+            c.run_buffered();
+            assert_eq!(c.string("trail"), so_far);
+        }
+    }
+
+    #[test]
+    fn a_wait_typed_by_hand_holds_up_only_its_own_line() {
+        let mut c = con();
+        c.execute("wait; sv_gravity 1");
+        c.execute("sv_gravity 2; sv_gravity 3");
+        assert_eq!(c.float("sv_gravity"), 3.0);
+        c.run_buffered();
+        assert_eq!(c.float("sv_gravity"), 1.0);
     }
 
     #[test]

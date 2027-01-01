@@ -29,8 +29,20 @@ with what to do about them.
   new` puts it in new games, and without it `mem` says tracking is off.
 - `kerror::EngineError::Thread`, a fatal error for a managed thread that
   panics.
+- Bloom: bright things glow. `r_bloom` turns it off, as does the new switch
+  in the options menu, and `r_bloom_intensity` says how much (0.1).
+- Fog, set on a map's `worldspawn`: `fogenable`, `fogcolor`, `fogstart`,
+  `fogend` and `fogmaxdensity`. Chisel lists them with the rest of its keys.
+  `r_fog 0` draws without it, and is a cheat.
+- `wait` takes a number of frames: `wait 60`.
+- `r_speeds` counts the props drawn, and the props there are.
 
 ### Changed
+- Bloom is on by default, so every map looks a little different. Set
+  `r_bloom 0` in `autoexec.cfg` for a game that should look as it did.
+- Props out of sight are not drawn, and a light's shadow map is drawn only
+  with the props that light can see. A map with 700 crates, seen side-on,
+  went from 415 to 880 frames a second on an RTX 3060.
 - A `trigger_teleport` turns the player to face the way its destination does,
   as `point_teleport` already did. Set the destination's `angles` if a map
   relied on the player keeping the facing they walked in with.
@@ -46,6 +58,10 @@ with what to do about them.
   0.2 to 0.5.
 
 ### Fixed
+- More than 512 props and brush models can be drawn at once, and more than 64
+  animated ones. The ones past the limit were left out.
+- `wait` works in a config file and in an alias. It held up only commands
+  queued one at a time, and did nothing in either.
 - A `detail` brush is solid to the player and to shots. It was solid only to
   props: the player walked through it.
 - Props fall through a `breakable` once it breaks, and pass a `wall_toggle`

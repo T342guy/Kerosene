@@ -189,22 +189,23 @@ impl Renderer {
     /// Upload this frame's dynamic lights, their clusters and their shadow
     /// views. Before the shadow passes and the scene pass, like every other
     /// per-frame write.
-    pub fn update_lights(&self, queue: &wgpu::Queue, frame: &LightFrame) {
+    pub fn update_lights(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &LightFrame,
+    ) {
         queue.write_buffer(&self.lights_buffer, 0, bytemuck::bytes_of(&frame.uniform));
         queue.write_buffer(
             &self.clusters_buffer,
             0,
             bytemuck::bytes_of(&frame.clusters),
         );
-        self.shadows.views.write(
-            queue,
-            0,
-            frame
-                .shadow_views
-                .iter()
-                .map(|(view, _)| view.to_cols_array_2d()),
-            &mut Vec::new(),
-        );
+        let views = frame
+            .shadow_views
+            .iter()
+            .map(|(view, _)| view.to_cols_array_2d());
+        self.shadows.views.write(device, queue, 0, views);
     }
 
     /// Begin rendering shadow layer `layer`: depth only, cleared to far.
@@ -233,11 +234,11 @@ impl Renderer {
     /// Draw world or brush-model surfaces into a shadow layer, at the pose in
     /// model slot `model` (0 for the world). Sky casts no shadow.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_world_shadow<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
+    pub fn draw_world_shadow(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
         layer: usize,
-        resources: &'a MapResources,
+        resources: &MapResources,
         mesh: &WorldMesh,
         surfaces: &[u32],
         model: usize,
@@ -289,11 +290,11 @@ impl Renderer {
 
     /// Draw a studio model into a shadow layer, at the pose in model slot
     /// `slot`.
-    pub fn draw_studio_shadow<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
+    pub fn draw_studio_shadow(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
         layer: usize,
-        gpu_model: &'a GpuModel,
+        gpu_model: &GpuModel,
         slot: usize,
         bones: usize,
     ) {
@@ -316,11 +317,11 @@ impl Renderer {
     }
 
     /// [`Renderer::draw_studio_instances`], into a shadow layer.
-    pub fn draw_studio_shadow_instances<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
+    pub fn draw_studio_shadow_instances(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
         layer: usize,
-        gpu_model: &'a GpuModel,
+        gpu_model: &GpuModel,
         first: u32,
         count: u32,
     ) {

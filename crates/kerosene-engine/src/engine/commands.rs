@@ -233,6 +233,27 @@ pub(super) fn register_cvars(console: &mut Console) {
         "Tone curve: 0 none (clip), 1 Reinhard, 2 ACES filmic.",
     );
     console.register_cvar(
+        "r_bloom",
+        "1",
+        ConVarFlags::ARCHIVE,
+        "Let bright light glow past the edges of what gives it off.",
+    );
+    console.register_cvar_ranged(
+        "r_bloom_intensity",
+        "0.1",
+        Some(0.0),
+        Some(1.0),
+        ConVarFlags::ARCHIVE,
+        "How much of a bright thing's light the bloom spreads around it.",
+    );
+    // A cheat because seeing through the fog is one.
+    console.register_cvar(
+        "r_fog",
+        "1",
+        ConVarFlags::CHEAT,
+        "Draw the map's fog, if its worldspawn asks for any.",
+    );
+    console.register_cvar(
         "r_dynamic",
         "1",
         ConVarFlags::NONE,

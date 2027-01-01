@@ -21,10 +21,6 @@ pub struct ModelVertex {
     pub bone_weights: [u8; 4],
 }
 
-/// How many animated models can be drawn in one frame, each with its own
-/// palette. Past it, a model is drawn in its rest pose.
-pub const MAX_SKINNED: usize = 64;
-
 /// One copy of a studio model, for instanced drawing: where it is and which
 /// probe it reflects.
 #[repr(C)]
@@ -107,6 +103,11 @@ pub struct CameraUniform {
     /// Scales rather than flags, so `r_bumpmap 2` exaggerates a normal map to
     /// see what it is doing -- the reason to reach for the convar at all.
     pub render: [f32; 4],
+    /// The fog's colour, and in `w` how much of what is furthest it hides.
+    /// 0 there is no fog.
+    pub fog_color: [f32; 4],
+    /// `[start, 1 / (end - start), 0, 0]`.
+    pub fog_range: [f32; 4],
 }
 
 impl CameraUniform {
@@ -117,6 +118,8 @@ impl CameraUniform {
             params: [0.0, time, 1.0, 0.0],
             sky_color: [1.0, 1.0, 1.0, 1.0],
             render: [1.0, 1.0, 0.0, 0.0],
+            fog_color: [0.0; 4],
+            fog_range: [0.0; 4],
         }
     }
 
@@ -128,6 +131,16 @@ impl CameraUniform {
     }
     pub fn set_sky_color(&mut self, c: Vec3) {
         self.sky_color = c.extend(1.0).to_array();
+    }
+    /// The map's fog, or `None` for clear air.
+    pub fn set_fog(&mut self, fog: Option<Fog>) {
+        (self.fog_color, self.fog_range) = match fog {
+            Some(f) => (
+                f.color.extend(f.max_density).to_array(),
+                [f.start, 1.0 / (f.end - f.start), 0.0, 0.0],
+            ),
+            None => ([0.0; 4], [0.0; 4]),
+        };
     }
     /// How far normal maps are allowed to tilt a surface. 0 flattens them.
     pub fn set_bumpmap(&mut self, scale: f32) {
@@ -196,7 +209,8 @@ pub struct ToneMapUniform {
     /// lifts the mid-tones -- a brightness slider that leaves black black
     /// and white white.
     pub gamma: f32,
-    pub _pad: f32,
+    /// How much of the picture is the bloom's spread light: 0 none, 1 all.
+    pub bloom: f32,
 }
 
 impl Default for ToneMapUniform {
@@ -205,7 +219,7 @@ impl Default for ToneMapUniform {
             exposure: 1.0,
             curve: ToneMapOperator::default() as u32,
             gamma: 1.0,
-            _pad: 0.0,
+            bloom: 0.0,
         }
     }
 }

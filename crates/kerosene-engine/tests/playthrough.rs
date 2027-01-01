@@ -2965,6 +2965,58 @@ fn a_map_with_no_sun_gets_an_untinted_sky() {
 }
 
 #[test]
+fn the_fog_is_what_the_maps_worldspawn_asks_for() {
+    let mut map = corridor_map(false, false);
+    for (key, value) in [
+        ("fogenable", "1"),
+        ("fogcolor", "255 0 0"),
+        ("fogstart", "100"),
+        ("fogend", "900"),
+        ("fogmaxdensity", "0.5"),
+    ] {
+        map.world.set(key, value);
+    }
+    let (engine, dir) = engine_with(&map, "fog");
+    let fog = engine.level().unwrap().fog.expect("the map has fog");
+    assert_eq!(fog.color, Vec3::X);
+    assert_eq!((fog.start, fog.end, fog.max_density), (100.0, 900.0, 0.5));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Switched off, the other keys are only what it would be.
+    map.world.set("fogenable", "0");
+    let (engine, dir) = engine_with(&map, "fog-off");
+    assert_eq!(engine.level().unwrap().fog, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fog_switched_on_and_left_alone_is_what_the_editor_shows() {
+    // Chisel writes only the keys a designer changes, so what the engine
+    // takes a missing one to mean has to be the schema's default.
+    let mut map = corridor_map(false, false);
+    map.world.set("fogenable", "1");
+    let (engine, dir) = engine_with(&map, "fog-defaults");
+    let fog = engine.level().unwrap().fog.expect("the map has fog");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let schema = kerosene_game::schema::schema();
+    let world = schema.get("worldspawn").unwrap();
+    let default = |key: &str| world.key(key).unwrap().default.clone();
+    let number = |key: &str| default(key).parse::<f32>().unwrap();
+    let color: Vec<f32> = default("fogcolor")
+        .split_whitespace()
+        .map(|n| n.parse().unwrap())
+        .collect();
+    let shown = kerosene_render::Fog::new(
+        Vec3::from_slice(&color),
+        number("fogstart"),
+        number("fogend"),
+        number("fogmaxdensity"),
+    );
+    assert_eq!(fog, shown);
+}
+
+#[test]
 fn the_suns_brightness_does_not_leak_into_the_sky_tint() {
     // `_light` is "r g b brightness", and the brightness belongs to the
     // lighting compile. Taking all four would blow the sky out to white.

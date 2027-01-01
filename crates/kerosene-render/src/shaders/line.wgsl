@@ -11,6 +11,10 @@ struct Camera {
     sky_color: vec4<f32>,
     // x: normal-map scale (r_bumpmap), y: specular scale (r_specular)
     render: vec4<f32>,
+    // rgb: fog colour, w: how much of what is furthest it hides, 0 for none
+    fog_color: vec4<f32>,
+    // x: where the fog starts, y: 1 / (where it ends - where it starts)
+    fog_range: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
