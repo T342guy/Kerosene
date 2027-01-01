@@ -22,6 +22,7 @@ pub use kerosene_material::{
     GpuMaterial, MAP_BINDING_BASE, MAP_COUNT, MAP_KINDS, MATERIAL_ALPHA_TEST, MATERIAL_TRANSLUCENT,
     MaterialMode, MaterialUniform, Materials,
 };
+use kerosene_math::light::Around;
 use kerosene_math::{Mat4, Pose, Vec3};
 use kerosene_rhi::wgpu::util::DeviceExt;
 use kerosene_vfs::Vfs;

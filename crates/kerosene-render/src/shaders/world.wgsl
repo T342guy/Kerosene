@@ -143,6 +143,11 @@ fn specular_strength() -> f32 {
 // it is as it opens. Bound with a dynamic offset, so it changes between draws inside one pass.
 struct Model {
     transform: mat4x4<f32>,
+    // x: the probe it reflects. A surface with a lightmap has its own.
+    probe: vec4<u32>,
+    // The light around it, for what has no light of its own: see
+    // `light_around`.
+    light: array<vec4<f32>, 3>,
 };
 @group(2) @binding(0) var<uniform> model: Model;
 
@@ -516,16 +521,37 @@ fn fs_world(input: VertexOut) -> @location(0) vec4<f32> {
     return shade(input, light, true);
 }
 
-// A surface of a prefab, which has no light of its own and could be anywhere.
-// It is lit the way model.wgsl lights a prop, and by the same numbers.
-const KEY_DIFFUSE: f32 = 0.6;
-const AMBIENT: f32 = 0.45;
+// ---- light from all around --------------------------------------------------
+//
+// What is not part of the level has no lightmap: it is lit by the light that
+// passes through where it is, which the engine reads out of the level's light
+// grid. A row for each of red, green and blue: which way most of it comes
+// from, as long as how much of it does, and then how much there is.
+// `Around` in `crates/kerosene-math/src/light.rs` is the reference.
 
+fn light_row(row: vec4<f32>, n: vec3<f32>) -> f32 {
+    let reach = length(row.xyz);
+    let pull = clamp(reach / max(row.w, 1e-9), 0.0, 1.0);
+    let facing = 0.5 + 0.5 * dot(row.xyz, n) / max(reach, 1e-9);
+    let power = 1.0 + 2.0 * pull;
+    let even = (1.0 - pull) / (1.0 + pull);
+    return row.w * (even + (1.0 - even) * (power + 1.0) * pow(max(facing, 0.0), power));
+}
+
+// The light on a surface facing `n`.
+fn light_around(light: array<vec4<f32>, 3>, n: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(light_row(light[0], n), light_row(light[1], n), light_row(light[2], n));
+}
+
+// A surface of a prefab, which has no light of its own and could be anywhere.
+// It is lit by what is around it there, and reflects what a prop there would,
+// the way model.wgsl has it.
 @fragment
 fn fs_loose(input: VertexOut) -> @location(0) vec4<f32> {
-    let key = normalize(vec3<f32>(0.35, 0.45, 0.85));
-    let facing = max(dot(shading_normal(input), key), 0.0);
-    return shade(input, vec3<f32>(facing * KEY_DIFFUSE + AMBIENT), false);
+    let light = light_around(model.light, shading_normal(input));
+    var here = input;
+    here.probe = model.probe.x;
+    return shade(here, max(light, vec3<f32>(MIN_AMBIENT)), false);
 }
 
 // A surface with this much light on it. `baked` is whether that says nothing of
@@ -566,10 +592,9 @@ fn shade(input: VertexOut, arriving: vec3<f32>, baked: bool) -> vec4<f32> {
     //
     // Until then, a fixed notional direction. It is a lie, but a consistent
     // one: every surface is lit as though the light were up and slightly to
-    // one side, which is where light usually is, and it is the same lie the
-    // model shader already tells for props. What it buys is that a normal map
-    // does something on a wall -- the alternative being that it does nothing
-    // at all and looks broken.
+    // one side, which is where light usually is. What it buys is that a normal
+    // map does something on a wall -- the alternative being that it does
+    // nothing at all and looks broken.
     if (baked && has_map(MAP_NORMAL) && normal_strength() > 0.0) {
         let key = normalize(vec3<f32>(0.3, 0.4, 0.9));
         // Half-Lambert: light wraps past the terminator rather than clamping

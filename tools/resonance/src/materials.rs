@@ -72,17 +72,7 @@ impl Absorption {
 /// Reads each `.kmat` through the VFS the way the engine will, so a material
 /// in a `.vault` counts as much as one on disk.
 fn reader(content: &Path) -> impl FnMut(&str) -> Option<AcousticProfile> + use<> {
-    let mut vfs = kerosene_vfs::Vfs::new();
-    vfs.add_directory(content, "GAME");
-    for archive in std::fs::read_dir(content)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| kerosene_vfs::ext::is(p, kerosene_vfs::ext::ARCHIVE))
-    {
-        let _ = vfs.mount_archive(&archive, "GAME");
-    }
+    let vfs = kerosene_vfs::Vfs::of_content(content);
     move |name| {
         let text = vfs.read_string(&material_source_path(name)).ok()?;
         Material::parse(&text).ok().map(|m| m.acoustics())

@@ -290,14 +290,20 @@ pub fn build(settings: &Settings) -> Result<Report> {
         if maps.is_empty() {
             println!("  no .kmap sources under maps/")
         }
-        // Cleave sizes every face by its texture and Resonance reads every
-        // material, so a map is only as current as the newest of those too.
-        let materials = newest(
+        // Cleave sizes every face by its texture, Resonance reads every
+        // material and Radiance bakes the shadows of models, so a map is only
+        // as current as the newest of those too.
+        let looks = newest(
             &settings.content,
-            &[ext::MATERIAL, ext::MATERIAL_COMPILED, ext::TEXTURE],
+            &[
+                ext::MATERIAL,
+                ext::MATERIAL_COMPILED,
+                ext::TEXTURE,
+                ext::MODEL,
+            ],
         );
         for map in &maps {
-            if !settings.force && map_is_current(&settings.content, map, settings.fast, materials) {
+            if !settings.force && map_is_current(&settings.content, map, settings.fast, looks) {
                 report.maps_skipped += 1;
                 continue;
             }
@@ -419,8 +425,9 @@ fn stamp_text(fast: bool) -> String {
 /// Whether a map's compiled form is newer than its source and was built at
 /// least as thoroughly as this build wants: a fast build is current for
 /// another fast build, never for a full one. The prefabs baked into it are
-/// part of its source.
-fn map_is_current(content: &Path, map: &Path, fast: bool, materials: Option<SystemTime>) -> bool {
+/// part of its source, and so is how what is in it looks, which was last
+/// changed at `looks`.
+fn map_is_current(content: &Path, map: &Path, fast: bool, looks: Option<SystemTime>) -> bool {
     let compiled = map.with_extension(ext::SCENE_COMPILED);
     let stamp = build_stamp(map);
     let sources = cleave::prefabs::sources(map, &content.join("maps"));
@@ -431,8 +438,8 @@ fn map_is_current(content: &Path, map: &Path, fast: bool, materials: Option<Syst
         return false;
     }
     let stamped = build_stamp(map).metadata().and_then(|m| m.modified()).ok();
-    if let (Some(stamped), Some(materials)) = (stamped, materials)
-        && materials > stamped
+    if let (Some(stamped), Some(looks)) = (stamped, looks)
+        && looks > stamped
     {
         return false;
     }

@@ -251,6 +251,18 @@ impl Material {
         kerosene_resource::decode(&bytes).map_err(|e| format!("{path}: {e}"))
     }
 
+    /// The texture this material, `name`, is drawn with: the one it says, or
+    /// the one of its own name, as the renderer has it.
+    pub fn drawn_texture(
+        &self,
+        source: &dyn kerosene_resource::Source,
+        name: &str,
+    ) -> Option<crate::Texture> {
+        let base = self.base_texture().unwrap_or(name);
+        let bytes = source.read(&crate::texture_path(base)).ok()?;
+        crate::Texture::from_bytes(&bytes).ok()
+    }
+
     // ---- parameters ------------------------------------------------------
 
     pub fn get(&self, key: &str) -> Option<&str> {

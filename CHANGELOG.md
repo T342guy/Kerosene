@@ -87,6 +87,16 @@ with what to do about them.
   `remove_scene` and an entity's `set_persistent`, and from the console, as
   `scene_add`, `prefab`, `scene_remove` and `scenes`.
 - `Pose::place`, `locate` and `direction_to_local`.
+- **Things are lit by where they are.** Radiance lights points all through a
+  level's open space as well as its surfaces, and props, what the player holds
+  and prefabs that are not baked in are each lit by the points around them: from
+  the side the lamp is on, in its colour, and in the dark when they are in the
+  dark. They all had one fixed light before, in every level. It fades as a thing
+  moves. Radiance takes 5 to 15 per cent longer over it.
+- Static props cast shadows, baked with the rest of the light, and light comes
+  back off them. One that is `$translucent` or `$alphatest`, or has a `parent`,
+  casts none. Radiance reads their models from the content tree, which
+  `--content` says the whereabouts of as it does for the other compilers.
 
 ### Changed
 - **The engine has scenes, not a map**, and its Rust API says so. Rename these:
@@ -134,6 +144,11 @@ with what to do about them.
 - Light bounces off a surface by how bright its own texture is, tinted by
   `$color`. Every surface bounced half before, so rooms are lighter or darker
   than they were; change their lamps if it shows.
+- A prop in a level with no lights, or out of them, is as dark as the walls. It
+  looked the same everywhere; give a level that relied on it a lamp.
+- In `kerosene::internals::render`, `ModelUniform::with_probe` and
+  `with_transform` are `ModelUniform::new`, which like `ModelInstance::new`
+  takes `Surroundings`: a probe, and the light around the thing.
 - Glass lets light and sight through: any material that is `$translucent` or
   `$alphatest`. So does a grate.
 - A cordon keeps every shape that reaches into it whole, where it cut them.

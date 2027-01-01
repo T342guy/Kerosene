@@ -26,7 +26,7 @@ impl Renderer {
         self.update_model_uniforms(device, queue, &entries);
     }
 
-    /// [`Renderer::update_models`], with a probe for each slot as well.
+    /// [`Renderer::update_models`], with what lights each slot as well.
     pub fn update_model_uniforms(
         &mut self,
         device: &wgpu::Device,

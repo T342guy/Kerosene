@@ -21,29 +21,54 @@ pub struct ModelVertex {
     pub bone_weights: [u8; 4],
 }
 
-/// One copy of a studio model, for instanced drawing: where it is and which
-/// probe it reflects.
+/// What lights something that is not part of the level.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surroundings {
+    /// The light around it.
+    pub light: Around,
+    /// The cubemap probe it reflects, or [`NO_PROBE`].
+    pub probe: u32,
+}
+
+impl Default for Surroundings {
+    /// Nowhere in particular: a soft light from above and to the left, for
+    /// looking at a model by itself or in a level that has not been lit.
+    fn default() -> Self {
+        let lamp = Vec3::new(0.35, 0.45, 0.85).normalize();
+        Surroundings {
+            light: Around::from_one(lamp, Vec3::splat(0.6)) + Around::even(Vec3::splat(0.45)),
+            probe: NO_PROBE,
+        }
+    }
+}
+
+/// One copy of a studio model, for instanced drawing: where it is and what
+/// lights it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct ModelInstance {
     pub transform: [[f32; 4]; 4],
+    /// [`Around::to_rows`].
+    pub light: [[f32; 4]; 3],
     pub probe: u32,
     pub _pad: [u32; 3],
 }
 
 impl ModelInstance {
-    pub fn new(pose: Pose, probe: u32) -> ModelInstance {
+    pub fn new(pose: Pose, surroundings: &Surroundings) -> ModelInstance {
         ModelInstance {
             transform: pose.to_mat4().to_cols_array_2d(),
-            probe,
+            light: surroundings.light.to_rows(),
+            probe: surroundings.probe,
             _pad: [0; 3],
         }
     }
 }
 
 /// The instance buffer's attributes: the transform's four columns at
-/// locations 3 to 6 and the probe at 7, after the model's own 0 to 2.
-pub(super) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
+/// locations 3 to 6, the probe at 7 and the light at 10 to 12, around the
+/// model's own 0 to 2 and its bones at 8 and 9.
+pub(super) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = [
     wgpu::VertexAttribute {
         offset: 0,
         shader_location: 3,
@@ -66,6 +91,21 @@ pub(super) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
     },
     wgpu::VertexAttribute {
         offset: 64,
+        shader_location: 10,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 80,
+        shader_location: 11,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 96,
+        shader_location: 12,
+        format: wgpu::VertexFormat::Float32x4,
+    },
+    wgpu::VertexAttribute {
+        offset: 112,
         shader_location: 7,
         format: wgpu::VertexFormat::Uint32,
     },
@@ -270,40 +310,37 @@ pub struct ModelUniform {
     /// `x`: the cubemap probe a studio model reflects, or [`NO_PROBE`]. What
     /// is part of the level ignores it: its vertices carry their own.
     pub probe: [u32; 4],
+    /// The light around it, [`Around::to_rows`]. What is part of the level
+    /// ignores this too, unless it is a prefab and has no lightmap.
+    pub light: [[f32; 4]; 3],
 }
 
 impl Default for ModelUniform {
     fn default() -> Self {
-        ModelUniform {
-            transform: Mat4::IDENTITY.to_cols_array_2d(),
-            probe: [NO_PROBE, 0, 0, 0],
-        }
+        Mat4::IDENTITY.into()
     }
 }
 
 impl From<Pose> for ModelUniform {
     fn from(pose: Pose) -> Self {
-        ModelUniform {
-            transform: pose.to_mat4().to_cols_array_2d(),
-            ..Default::default()
-        }
+        pose.to_mat4().into()
+    }
+}
+
+/// Any transform at all, for a model that is not simply somewhere.
+impl From<Mat4> for ModelUniform {
+    fn from(transform: Mat4) -> Self {
+        ModelUniform::new(transform, &Surroundings::default())
     }
 }
 
 impl ModelUniform {
-    /// A pose that reflects `probe`.
-    pub fn with_probe(pose: Pose, probe: u32) -> Self {
-        ModelUniform {
-            probe: [probe, 0, 0, 0],
-            ..ModelUniform::from(pose)
-        }
-    }
-
-    /// Any transform at all, for a model that is not simply somewhere.
-    pub fn with_transform(transform: Mat4, probe: u32) -> Self {
+    /// A model where `transform` puts it, lit by what is around it.
+    pub fn new(transform: Mat4, surroundings: &Surroundings) -> Self {
         ModelUniform {
             transform: transform.to_cols_array_2d(),
-            probe: [probe, 0, 0, 0],
+            probe: [surroundings.probe, 0, 0, 0],
+            light: surroundings.light.to_rows(),
         }
     }
 }

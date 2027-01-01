@@ -239,7 +239,8 @@ entity { "classname" "env_cubemap" "origin" "-4 5 64" }
         let mut world = cleave::compile(&map, &Default::default()).unwrap().world;
         let entities = world.entities_kv().unwrap();
         let lights = crate::lights::LightSet::from_kv(&entities);
-        crate::light::bake(&mut world, &lights, &Default::default());
+        let mut props = Default::default();
+        crate::light::bake(&mut world, &lights, &mut props, &Default::default());
         let (cubemaps, stats) = bake(&world, &probe_origins(&entities), 8, Vec3::splat(9.0));
         assert_eq!((stats.probes, stats.buried, stats.unresolved), (2, 0, 0));
         world.cubemaps = Some(cubemaps);

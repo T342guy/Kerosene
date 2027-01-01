@@ -34,6 +34,7 @@ mod block {
     pub const ROOMS: [u8; 4] = *b"ROOM";
     pub const CELL_ROOMS: [u8; 4] = *b"RMCL";
     pub const CUBEMAPS: [u8; 4] = *b"CUBE";
+    pub const LIGHT_GRID: [u8; 4] = *b"GRID";
     pub const WALK: [u8; 4] = *b"WALK";
 }
 
@@ -116,6 +117,9 @@ impl World {
         }
         if let Some(cubemaps) = &self.cubemaps {
             file.push(block::CUBEMAPS, cubemaps.encode());
+        }
+        if let Some(grid) = &self.lightgrid {
+            file.push(block::LIGHT_GRID, grid.encode());
         }
         file.push(block::WALK, self.walk.to_bytes());
         file.set_refs(
@@ -237,6 +241,8 @@ impl ResourceType for World {
             .map_err(|e| bad(block::ROOMS, e))?,
             cubemaps: Cubemaps::parse(file.block(block::CUBEMAPS).unwrap_or_default())
                 .map_err(|e| bad(block::CUBEMAPS, e))?,
+            lightgrid: LightGrid::parse(file.block(block::LIGHT_GRID).unwrap_or_default())
+                .map_err(|e| bad(block::LIGHT_GRID, e))?,
             walk: kerosene_walk::Walkmap::parse(file.require(block::WALK)?)
                 .map_err(|e| bad(block::WALK, e.to_string()))?,
         };
@@ -323,6 +329,10 @@ mod tests {
         vis.set_visible(1, 1);
         vis.derive_pas();
         w.visibility = vis.build();
+        w.lightgrid = Some(LightGrid::pack(Vec3::ZERO, 64.0, [1; 3], |[x, ..]| {
+            let light = kerosene_math::light::Around::even(Vec3::splat(x as f32));
+            LightPoint::new(light, Vec3::ZERO)
+        }));
         w
     }
 
@@ -340,6 +350,7 @@ mod tests {
         assert_eq!(back.lightmaps, w.lightmaps);
         assert_eq!(back.models, w.models);
         assert_eq!(back.cells, w.cells);
+        assert_eq!(back.lightgrid, w.lightgrid);
         assert!(back.acoustics.is_none() && back.cubemaps.is_none());
     }
 
@@ -358,7 +369,7 @@ mod tests {
                 let _ = w.trace_ray(p, p + Vec3::X * 300.0, SOLID);
                 let _ = w.trace_box(p, p + Vec3::X * 300.0, -Vec3::ONE, Vec3::ONE, SOLID);
                 let _ = (w.contents_at(p), w.visible_from(w.cluster_at(p)));
-                let _ = w.section_cells();
+                let _ = (w.section_cells(), w.light_at(p));
             }
         }
     }

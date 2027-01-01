@@ -21,6 +21,9 @@ path = "src/lib.rs"
 [dependencies]
 kerosene-math.workspace = true
 kerosene-world.workspace = true
+kerosene-asset.workspace = true
+kerosene-resource.workspace = true
+kerosene-vfs.workspace = true
 kerosene-kv.workspace = true
 anyhow.workspace = true
 clap.workspace = true

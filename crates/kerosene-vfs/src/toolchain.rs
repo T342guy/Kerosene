@@ -104,22 +104,23 @@ impl MapStages {
         let content = self.content.display().to_string();
         let fast = || self.fast.then(|| "--fast".to_string());
 
-        // Cleave sizes every face by the compiled texture it wears, and
-        // Resonance reads every material: both are told which tree.
+        // Cleave sizes every face by the compiled texture it wears, Resonance
+        // reads every material, and Radiance the models that cast shadows:
+        // all are told which tree.
         let cleave = vec![map, "--content".into(), content.clone()];
         let mut stages = vec![("cleave", cleave)];
         if self.vis {
             stages.push(("umbra", vec![compiled.clone()]));
         }
         if self.acoustics {
-            let args = [compiled.clone(), "--content".into(), content]
+            let args = [compiled.clone(), "--content".into(), content.clone()]
                 .into_iter()
                 .chain(fast())
                 .collect();
             stages.push(("resonance", args));
         }
         if self.lighting {
-            let mut args = vec![compiled];
+            let mut args = vec![compiled, "--content".into(), content];
             match (self.quality, self.fast) {
                 (Some((samples, bounces)), _) => args.extend([
                     "--samples".into(),
@@ -653,7 +654,15 @@ mod tests {
         assert_eq!(commands.len(), 2);
         assert_eq!(
             commands[1].1,
-            ["c/maps/a.kscene_c", "--samples", "4", "--bounces", "2"]
+            [
+                "c/maps/a.kscene_c",
+                "--content",
+                "c",
+                "--samples",
+                "4",
+                "--bounces",
+                "2"
+            ]
         );
     }
 }

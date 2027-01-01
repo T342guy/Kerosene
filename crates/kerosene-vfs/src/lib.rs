@@ -157,6 +157,18 @@ impl Vfs {
         Self::default()
     }
 
+    /// A content tree and the archives in it, for a tool that reads it as the
+    /// engine will. An archive that will not open is passed over: the tool has
+    /// its own work to do, and the engine says so.
+    pub fn of_content(dir: &Path) -> Self {
+        let mut vfs = Self::new();
+        vfs.add_directory(dir, "GAME");
+        for archive in archives_in(dir) {
+            let _ = vfs.mount_archive(&archive, "GAME");
+        }
+        vfs
+    }
+
     /// Add a directory to the end of the search order.
     pub fn add_directory(&mut self, dir: &Path, id: &str) -> &mut Self {
         self.paths.push(SearchPath {
@@ -211,18 +223,7 @@ impl Vfs {
     /// not stable across filesystems and a mod that works only on one
     /// developer's box is a miserable bug to chase.
     pub fn mount_archives_in(&mut self, dir: &Path, id: &str) -> Result<usize> {
-        let Ok(read_dir) = std::fs::read_dir(dir) else {
-            return Ok(0);
-        };
-        let mut files: Vec<PathBuf> = read_dir
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(ext::ARCHIVE))
-            })
-            .collect();
-        files.sort();
+        let files = archives_in(dir);
         let n = files.len();
         for f in files {
             self.mount_archive(&f, id)?;
@@ -438,6 +439,19 @@ impl Vfs {
         })?;
         Ok(full)
     }
+}
+
+/// The archives in a directory, in order.
+fn archives_in(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| ext::is(p, ext::ARCHIVE))
+        .collect();
+    files.sort();
+    files
 }
 
 fn collect_dir(disk: &Path, prefix: &str, ext: Option<&str>, out: &mut BTreeSet<String>) {

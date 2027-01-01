@@ -504,7 +504,7 @@ fn copies_of_a_model_draw_in_one_instanced_call() {
 
     // Two cubes either side of the view's centre, a gap between them.
     let copies = [30.0, -30.0]
-        .map(|y| ModelInstance::new(Pose::at(Vec3::new(0.0, y, 40.0)), kerosene_render::NO_PROBE));
+        .map(|y| ModelInstance::new(Pose::at(Vec3::new(0.0, y, 40.0)), &Default::default()));
     renderer.update_instances(&device, &queue, &copies);
     begin(&device, &queue, &mut renderer, &camera_above(120.0));
 
@@ -1041,12 +1041,9 @@ fn what_is_just_behind_something_far_away_stays_behind_it() {
     };
     begin(&device, &queue, &mut renderer, &camera);
     let behind = Pose::at(Vec3::new(0.0, 0.0, -1.0));
-    let stretched = ModelUniform::with_transform(
-        behind.to_mat4() * Mat4::from_scale(Vec3::new(40.0, 40.0, 1.0)),
-        NO_PROBE,
-    );
-    let near_one =
-        ModelUniform::with_transform(Mat4::from_scale(Vec3::new(40.0, 40.0, 1.0)), NO_PROBE);
+    let wide = Mat4::from_scale(Vec3::new(40.0, 40.0, 1.0));
+    let stretched = ModelUniform::from(behind.to_mat4() * wide);
+    let near_one = ModelUniform::from(wide);
     renderer.update_model_uniforms(&device, &queue, &[near_one, stretched]);
     // What is behind is drawn last, when only its depth can hide it.
     let image = shoot(
@@ -1062,5 +1059,85 @@ fn what_is_just_behind_something_far_away_stays_behind_it() {
     for (x, y) in [(8, 8), (20, 50), (32, 32), (55, 12)] {
         let seen = brightness(pixel(&image, x, y));
         assert!(seen > 100, "the far one shows through at {x}, {y}: {seen}");
+    }
+}
+
+#[test]
+fn what_is_not_part_of_the_level_is_lit_by_the_light_around_it() {
+    use kerosene_math::light::Around;
+    use kerosene_render::gpu::{ModelInstance, Surroundings, ToneMapOperator, load_model};
+
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // White, so that the picture is the light: what the cube wears is not
+    // missing here.
+    let content = CubeContent::new("around");
+    let materials = content.0.join("materials/missing/on");
+    std::fs::create_dir_all(&materials).unwrap();
+    std::fs::write(materials.join("purpose.kmat"), "lit { }").unwrap();
+    std::fs::write(materials.join("purpose.ktex"), white_texture(255)).unwrap();
+    let mut renderer = Renderer::new(&device, &queue, OUTPUT_FORMAT);
+    let frame = empty_frame(&device, &queue, &renderer, &content.1);
+    let model = load_model(&device, &renderer.materials, &content.1, "test/cube").unwrap();
+    let mut prefab = lit_quad(0, "missing/on/purpose");
+    prefab.chunks[0].page = NO_PAGE;
+    prefab.lightmaps.clear();
+    assert!(prefab.is_prefab());
+    let resources = upload(&device, &queue, &renderer, &prefab, &content.1);
+
+    let even = Around::even(Vec3::new(0.1, 0.1, 0.3));
+    let above = Around::from_one(Vec3::Z, Vec3::new(0.5, 0.1, 0.0));
+    let aside = Around::from_one(Vec3::new(0.8, 0.0, 0.6), Vec3::new(0.0, 0.6, 0.0));
+    let mut all = Vec::new();
+    for light in [even, even + above, above + aside, even + aside] {
+        let lit = Surroundings {
+            light,
+            probe: NO_PROBE,
+        };
+        begin(&device, &queue, &mut renderer, &camera_above(120.0));
+        renderer.update_display(
+            &queue,
+            &Display {
+                curve: ToneMapOperator::None,
+                ..Default::default()
+            },
+        );
+        let here = Pose::IDENTITY.to_mat4();
+        renderer.update_model_uniforms(&device, &queue, &[ModelUniform::new(here, &lit)]);
+        let instances = [ModelInstance::new(Pose::IDENTITY, &lit)];
+        renderer.update_instances(&device, &queue, &instances);
+        let centre = |draw: &dyn Fn(&mut wgpu::RenderPass)| {
+            let image = shoot(&device, &queue, &renderer, |_| {}, |pass| draw(pass));
+            // Out of sRGB, which the picture is in.
+            let [r, g, b, _] = pixel(&image, SIZE / 2, SIZE / 2);
+            Vec3::from([r, g, b].map(|c| match f32::from(c) / 255.0 {
+                c if c <= 0.04045 => c / 12.92,
+                c => ((c + 0.055) / 1.055).powf(2.4),
+            }))
+        };
+        let pictures = [
+            centre(&|pass| _ = renderer.draw_studio_model(pass, &frame, &model, 0, 0)),
+            centre(&|pass| _ = renderer.draw_studio_instances(pass, &frame, &model, 0, 1)),
+            centre(&|pass| {
+                _ = renderer.draw_world(pass, &prefab, &resources, &resources.chunks, 0)
+            }),
+        ];
+        all.push((light.on(Vec3::Z), pictures));
+    }
+    // Whatever colour a surface with no texture is, the picture is that much
+    // of the light the reference says there is.
+    for surface in 0..3 {
+        let colour = all[0].1[surface] / all[0].0;
+        assert!(colour.min_element() > 0.9, "{colour}");
+        for (light, pictures) in &all {
+            let want = light.max(Vec3::splat(0.06)) * colour;
+            let got = pictures[surface];
+            assert!(
+                (got - want).abs().max_element() < 0.02,
+                "surface {surface} is {got}, not {want}"
+            );
+        }
     }
 }

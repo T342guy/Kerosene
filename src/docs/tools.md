@@ -775,12 +775,13 @@ after a rebuild does so because the map changed.
 ## Radiance — the lighting compiler
 
 ```sh
-kerosene-tools radiance map.kbsp [--samples 1-8] [--bounces 0-8] [--scale N]
-                  [--ambient-scale N] [--cubemap-size 4-256] [--fast] [--dry-run]
+kerosene-tools radiance map.kscene_c [--content DIR] [--samples 1-8] [--bounces 0-8]
+                  [--scale N] [--ambient-scale N] [--cubemap-size 4-256] [--fast]
+                  [--dry-run]
 ```
 
-Bakes static lighting from the map's own light entities, then the reflection
-probes.
+Bakes static lighting from the map's own light entities: onto its surfaces,
+into its open space, and then into the reflection probes.
 
 | Entity | |
 |---|---|
@@ -802,6 +803,17 @@ as an interior.
 
 A map with no lights compiles fine and is then pitch black, which looks like a
 broken renderer — so Radiance says so.
+
+**Static props.** Every `prop_static` casts a shadow, and light comes back off
+it. Radiance reads the models from the content tree, `--content` or the
+project's own. One whose material is `$translucent` or `$alphatest` lets light
+through, and one with a `parent` casts nothing, since it goes where that goes.
+A lamp inside the model of a lamp shines out of it.
+
+**The open space.** What moves has no lightmap, so Radiance also lights points
+in the air, 64 units apart wherever there is room for one, and a prop, a gun or
+a prefab made in play is lit by those around it that it can see. There is
+nothing to place. A very large level has them further apart.
 
 **Reflection probes.** After the lightmaps, Radiance stands at each
 `env_cubemap` and records what it sees in every direction -- one ray a texel,

@@ -20,7 +20,7 @@ use kerosene_math::Pose;
 use kerosene_render::decals::{Cut, DecalSpec};
 use kerosene_render::gpu::{
     CameraUniform, DecalDraw, Display, GpuDecals, GpuModel, GpuProbes, LineVertex, MapResources,
-    Materials, ModelInstance, ModelUniform, Renderer, ToneMapOperator, load_model,
+    Materials, ModelInstance, ModelUniform, Renderer, Surroundings, ToneMapOperator, load_model,
 };
 use kerosene_render::lights::{DynamicLight, LightFrame};
 use kerosene_render::mesh::model_chunks;
@@ -37,11 +37,13 @@ mod draw;
 mod gfx;
 mod keys;
 mod props;
+mod surroundings;
 mod worlds;
 
 use gfx::*;
 use keys::*;
 use props::*;
+use surroundings::*;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -62,7 +64,7 @@ struct App {
     since_report: f32,
     console_ui: ConsoleUi,
     models: ModelCache,
-    probes: ProbeCache,
+    surroundings: SurroundingsCache,
     /// How many static props the map has, for `r_speeds`.
     static_props: usize,
     decal_cache: DecalCache,
@@ -104,7 +106,7 @@ pub fn run_with(config: EngineConfig, game: Box<dyn Game>) -> anyhow::Result<()>
         since_report: 0.0,
         console_ui: ConsoleUi::new(),
         models: ModelCache::default(),
-        probes: ProbeCache::default(),
+        surroundings: SurroundingsCache::default(),
         static_props: 0,
         decal_cache: DecalCache::default(),
         menu_open: false,

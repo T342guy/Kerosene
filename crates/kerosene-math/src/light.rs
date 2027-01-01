@@ -7,6 +7,8 @@
 //! -- and two copies of a falloff curve drift the first time someone tunes
 //! one. The shaders carry the same arithmetic in WGSL; this is its reference.
 
+use crate::Vec3;
+
 /// The distance, in units, at which a light's brightness reads as written.
 ///
 /// Brightness is "how bright at a normal room distance", as Source's is: a
@@ -77,6 +79,119 @@ impl Attenuation {
     }
 }
 
+/// The light that reaches a point from all around it: how much, of what
+/// colour, and mostly from where.
+///
+/// What a lamp and a room do to something that is not part of the level. Four
+/// numbers to a colour, which is enough to say that it is bright to the left
+/// and bluer from above, and not enough to say there are two lamps on the
+/// left. Any number of these can be added up or mixed, and the result is what
+/// adding up or mixing the light would have given.
+///
+/// On the lightmaps' scale: 1 is a surface lit to full.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Around {
+    /// The light a surface here would receive, averaged over every way it
+    /// could face.
+    pub mean: Vec3,
+    /// For each of red, green and blue, the way most of it comes from, and as
+    /// long as how much of the mean comes that way rather than evenly.
+    pub toward: [Vec3; 3],
+}
+
+impl Around {
+    /// The same from every side.
+    pub fn even(light: Vec3) -> Around {
+        Around {
+            mean: light,
+            toward: [Vec3::ZERO; 3],
+        }
+    }
+
+    /// Light all from one way, the unit vector `from`, that a surface turned
+    /// square to it receives `light` of.
+    pub fn from_one(from: Vec3, light: Vec3) -> Around {
+        // Averaged over every facing a lamp gives a quarter of what it gives
+        // straight on: half the facings are turned away, and the rest are
+        // turned aside by half on average.
+        let mean = light / 4.0;
+        Around {
+            mean,
+            toward: [from * mean.x, from * mean.y, from * mean.z],
+        }
+    }
+
+    /// Light on a surface facing `normal`.
+    ///
+    /// Right for an even glow and for a single lamp, and close between, where
+    /// the simpler sum would put light on the far side of something lit from
+    /// one side, or take it away from there. `model.wgsl` has the same.
+    pub fn on(&self, normal: Vec3) -> Vec3 {
+        let one = |mean: f32, toward: Vec3| {
+            let length = toward.length();
+            if mean <= 0.0 {
+                return 0.0;
+            }
+            let pull = (length / mean).min(1.0);
+            let facing = 0.5 + 0.5 * toward.dot(normal) / length.max(1e-9);
+            let power = 1.0 + 2.0 * pull;
+            let even = (1.0 - pull) / (1.0 + pull);
+            mean * (even + (1.0 - even) * (power + 1.0) * facing.max(0.0).powf(power))
+        };
+        let [r, g, b] = self.toward;
+        Vec3::new(
+            one(self.mean.x, r),
+            one(self.mean.y, g),
+            one(self.mean.z, b),
+        )
+    }
+
+    /// The same light where everything has been turned.
+    pub fn turned(self, turn: impl Fn(Vec3) -> Vec3) -> Around {
+        Around {
+            mean: self.mean,
+            toward: self.toward.map(turn),
+        }
+    }
+
+    /// Part of the way from this to another.
+    pub fn lerp(self, to: Around, by: f32) -> Around {
+        self * (1.0 - by) + to * by
+    }
+
+    /// As the shaders read it: for each colour, which way and then the mean.
+    pub fn to_rows(self) -> [[f32; 4]; 3] {
+        let mean = self.mean.to_array();
+        std::array::from_fn(|i| self.toward[i].extend(mean[i]).to_array())
+    }
+}
+
+impl std::ops::Add for Around {
+    type Output = Around;
+    fn add(self, other: Around) -> Around {
+        Around {
+            mean: self.mean + other.mean,
+            toward: std::array::from_fn(|i| self.toward[i] + other.toward[i]),
+        }
+    }
+}
+
+impl std::ops::AddAssign for Around {
+    fn add_assign(&mut self, other: Around) {
+        *self = *self + other;
+    }
+}
+
+impl std::ops::Mul<f32> for Around {
+    type Output = Around;
+    fn mul(self, by: f32) -> Around {
+        Around {
+            mean: self.mean * by,
+            toward: self.toward.map(|t| t * by),
+        }
+    }
+}
+
 /// How much of a spot light reaches a direction `cos_angle` off its axis.
 ///
 /// Full inside the inner cone, nothing outside the outer, and between them a
@@ -135,5 +250,59 @@ mod tests {
         assert_eq!(full, 1.0);
         assert!(edge > 0.0 && edge < 1.0, "{edge}");
         assert_eq!(out, 0.0);
+    }
+
+    /// Directions spread evenly over a ball.
+    fn ways(n: usize) -> impl Iterator<Item = Vec3> {
+        (0..n).map(move |i| {
+            let z = 1.0 - (i as f32 + 0.5) * 2.0 / n as f32;
+            let (sin, cos) = (i as f32 * 2.399_963).sin_cos();
+            let out = (1.0 - z * z).sqrt();
+            Vec3::new(out * cos, out * sin, z)
+        })
+    }
+
+    #[test]
+    fn an_even_glow_is_the_same_whichever_way_a_surface_faces() {
+        let glow = Around::even(Vec3::new(0.5, 1.0, 2.0));
+        for way in ways(50) {
+            assert!((glow.on(way) - glow.mean).length() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn a_lamp_lights_what_faces_it_as_it_would_light_a_wall() {
+        let from = Vec3::new(1.0, -2.0, 0.5).normalize();
+        let lamp = Around::from_one(from, Vec3::new(1.0, 0.5, 0.25));
+        assert!((lamp.on(from) - Vec3::new(1.0, 0.5, 0.25)).length() < 1e-5);
+        assert!(lamp.on(-from).length() < 1e-5);
+        for way in ways(500) {
+            let want = way.dot(from).max(0.0);
+            let got = lamp.on(way).x;
+            assert!((got - want).abs() < 0.14, "{got}, not {want}");
+        }
+    }
+
+    #[test]
+    fn light_from_everywhere_adds_up_to_an_even_glow() {
+        let n = 1000;
+        let mut all = Around::default();
+        for way in ways(n) {
+            all += Around::from_one(way, Vec3::splat(4.0 / n as f32));
+        }
+        for way in ways(20) {
+            assert!((all.on(way) - 1.0).length() < 0.01, "{}", all.on(way));
+        }
+    }
+
+    #[test]
+    fn no_light_is_made_or_lost_by_coming_from_one_side() {
+        for even in [0.0, 0.3, 2.0] {
+            let light = Around::from_one(Vec3::Z, Vec3::ONE) + Around::even(Vec3::splat(even));
+            let n = 20_000;
+            let mean: f32 = ways(n).map(|w| light.on(w).x).sum::<f32>() / n as f32;
+            assert!((mean - light.mean.x).abs() < 1e-3, "{mean}");
+            assert!(ways(100).all(|w| light.on(w).min_element() >= 0.0));
+        }
     }
 }

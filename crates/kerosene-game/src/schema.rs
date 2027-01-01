@@ -180,7 +180,7 @@ class
 {
     "name" "prop_static"
     "base" "Entity" "base" "Point" "base" "Angles"
-    "help" "A model placed in the world that never moves. Drawn instanced -- a hundred copies of one model cost about what one does -- and solid to the player and to physics."
+    "help" "A model placed in the world that never moves. Drawn instanced -- a hundred copies of one model cost about what one does -- and solid to the player and to physics. Its shadow is baked with the light."
     key { "name" "model" "label" "Model" "type" "model" "default" "props/cube" }
     helper { "type" "model" }
 }

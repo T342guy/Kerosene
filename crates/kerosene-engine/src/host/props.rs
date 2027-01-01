@@ -2,7 +2,6 @@
 //! Which props a frame draws, and which of them each view can see.
 
 use super::*;
-use kerosene_entity::EntityId;
 use kerosene_math::{Aabb, Angles, Mat4, Vec3};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -107,7 +106,7 @@ pub(super) struct StaticGroup {
     pub(super) model: String,
     /// The box around the model itself.
     pub(super) bounds: Aabb,
-    pub(super) copies: Vec<(Pose, u32)>,
+    pub(super) copies: Vec<(Pose, Surroundings)>,
 }
 
 /// A run of the instance buffer, all one model.
@@ -152,7 +151,7 @@ pub(super) fn cull_statics(
                     .zip(boxes)
                     .filter(|(_, bounds)| in_view(view.as_ref(), bounds));
                 instances.extend(
-                    seen.map(|((pose, probe), _)| ModelInstance::new(from_eye(pose, eye), *probe)),
+                    seen.map(|((pose, lit), _)| ModelInstance::new(from_eye(pose, eye), lit)),
                 );
                 let count = instances.len() as u32 - first;
                 if count > 0 {
@@ -198,44 +197,9 @@ pub(super) fn posed_bounds(model: Aabb, palette: &[Mat4]) -> Aabb {
     bounds
 }
 
-/// How far a prop goes before the probe it reflects is chosen again. Probes
-/// are metres apart, so a foot late is not seen.
-const PROBE_STEP: f32 = 16.0;
-
-/// The probe each prop reflects, and where it was when that was chosen.
-///
-/// Choosing means tracing a line to probe after probe until one is in sight.
-/// Most props are where they were last frame, and the rest have hardly moved.
-#[derive(Default)]
-pub(super) struct ProbeCache(HashMap<EntityId, (Vec3, u32)>);
-
-impl ProbeCache {
-    /// The probe for `id`, now at `origin`; asks `choose` if it has to.
-    pub(super) fn get(
-        &mut self,
-        id: EntityId,
-        origin: Vec3,
-        choose: impl FnOnce(Vec3) -> u32,
-    ) -> u32 {
-        match self.0.get(&id) {
-            Some((at, probe)) if at.distance(origin) < PROBE_STEP => *probe,
-            _ => {
-                let probe = choose(origin);
-                self.0.insert(id, (origin, probe));
-                probe
-            }
-        }
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.0.clear();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kerosene_render::NO_PROBE;
 
     /// A view from the origin down one of the horizontal axes.
     fn looking(yaw: f32) -> Option<Frustum> {
@@ -277,7 +241,7 @@ mod tests {
             bounds: Aabb::new(Vec3::splat(-16.0), Vec3::splat(16.0)),
             copies: places
                 .iter()
-                .map(|&at| (Pose::new(at, Angles::ZERO), NO_PROBE))
+                .map(|&at| (Pose::new(at, Angles::ZERO), Surroundings::default()))
                 .collect(),
         }
     }
@@ -325,7 +289,7 @@ mod tests {
         let seen = |x: f32, yaw: f32| {
             let mut group = crates_at(&[]);
             let pose = Pose::new(Vec3::new(x, 0.0, 0.0), Angles::new(0.0, yaw, 0.0));
-            group.copies.push((pose, NO_PROBE));
+            group.copies.push((pose, Surroundings::default()));
             let (_, views) = cull_statics(&[group], &[looking(0.0)], Vec3::ZERO);
             count(&views[0]) == 1
         };
@@ -349,29 +313,5 @@ mod tests {
         let bounds = posed_bounds(model, &[Mat4::IDENTITY, reach]);
         assert_eq!(bounds.min, model.min);
         assert_eq!(bounds.max, Vec3::new(116.0, 16.0, 16.0));
-    }
-
-    #[test]
-    fn a_probe_is_chosen_again_only_once_the_prop_has_gone_somewhere() {
-        let mut cache = ProbeCache::default();
-        let id = EntityId {
-            index: 3,
-            generation: 1,
-        };
-        let mut chosen = 0;
-        let mut at = |x: f32| {
-            let mut new = false;
-            let probe = cache.get(id, Vec3::new(x, 0.0, 0.0), |_| {
-                new = true;
-                chosen += 1;
-                chosen
-            });
-            (probe, new)
-        };
-        assert_eq!(at(0.0), (1, true));
-        assert_eq!(at(0.0), (1, false));
-        assert_eq!(at(10.0), (1, false));
-        assert_eq!(at(20.0), (2, true));
-        assert_eq!(at(25.0), (2, false));
     }
 }

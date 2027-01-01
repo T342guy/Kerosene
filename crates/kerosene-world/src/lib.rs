@@ -9,6 +9,8 @@
 //! * *Did I hit anything?* Convex solids and triangles in a tree of boxes
 //!   ([`collide`]).
 //! * *Where am I?* Open space, divided into cells ([`cells`]).
+//! * *How is something standing here lit?* The light in open space
+//!   ([`lightgrid`]).
 //! * *What can I see and hear from here?* A bit for each pair of cells
 //!   ([`vis`]).
 //! * *What does it sound like here?* Rooms, each of cells that sound alike
@@ -27,11 +29,12 @@ pub mod cubemaps;
 pub mod flags;
 mod format;
 pub mod geometry;
+pub mod lightgrid;
 pub mod vis;
 
 /// What version of the format this reads and writes. A scene compiled by an
 /// engine with another has to be compiled again.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 pub use acoustics::{AcousticPath, AcousticRoom, Acoustics, NO_ROOM, room_flags};
 pub use cells::{Cells, Cluster, Link};
@@ -42,6 +45,7 @@ pub use format::WorldError;
 pub use geometry::{
     Chart, Chunk, LightPage, Material, Model, NO_PAGE, NO_PROBE, Section, Vertex, WORLD_SECTION,
 };
+pub use lightgrid::{LightGrid, LightPoint};
 pub use vis::{VisBuilder, VisData, VisKind};
 
 use kerosene_kv::KeyValues;
@@ -75,6 +79,8 @@ pub struct World {
     pub acoustics: Option<Acoustics>,
     /// Reflection probes; `None` until Radiance finds an `env_cubemap`.
     pub cubemaps: Option<Cubemaps>,
+    /// The light in open space; `None` until Radiance runs.
+    pub lightgrid: Option<LightGrid>,
     pub walk: kerosene_walk::Walkmap,
 }
 
@@ -332,6 +338,10 @@ impl World {
             ),
             ("acoustic rooms", rooms),
             ("cubemaps", probes),
+            (
+                "light points",
+                self.lightgrid.as_ref().map_or(0, LightGrid::len),
+            ),
             ("sections", self.section_count()),
             ("walkable faces", self.walk.len()),
         ]

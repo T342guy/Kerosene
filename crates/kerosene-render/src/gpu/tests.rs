@@ -196,8 +196,12 @@ fn the_material_uniform_matches_what_the_shader_declares() {
 
 #[test]
 fn the_model_uniform_matches_what_the_shaders_declare() {
-    assert_eq!(std::mem::size_of::<super::ModelUniform>(), 80);
+    let size = std::mem::size_of::<super::ModelUniform>();
+    for shader in [WORLD_WGSL, MODEL_WGSL] {
+        assert_eq!(size, size_in(shader, "Model"));
+    }
     assert_eq!(std::mem::offset_of!(super::ModelUniform, probe), 64);
+    assert_eq!(std::mem::offset_of!(super::ModelUniform, light), 80);
     assert_eq!(super::ModelUniform::default().probe[0], crate::NO_PROBE);
 }
 

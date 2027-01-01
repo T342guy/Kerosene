@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Kerosene-Exception-1.0
 // Model shading.
 //
-// The level carries baked lightmaps; models do not. A prop has to look
-// lit on its own, so it gets a fixed key light plus a little ambient -- enough
-// to read as a solid object sitting in the lit world, without pretending to
-// be a lightmapped surface. Output is linear HDR, like the world's.
+// The level carries baked lightmaps; models do not, being wherever they have
+// got to. One is lit by the light around it there, which comes with its
+// transform: see `light_around`. Output is linear HDR, like the world's.
 
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -134,6 +133,8 @@ struct Model {
     transform: mat4x4<f32>,
     // x: the probe this model reflects, or NO_PROBE.
     probe: vec4<u32>,
+    // The light around it: see `light_around`.
+    light: array<vec4<f32>, 3>,
 };
 @group(2) @binding(0) var<uniform> model: Model;
 
@@ -167,6 +168,9 @@ struct VertexOut {
     @location(1) normal: vec3<f32>,
     @location(2) world_position: vec3<f32>,
     @location(3) @interpolate(flat) probe: u32,
+    @location(4) @interpolate(flat) light_0: vec4<f32>,
+    @location(5) @interpolate(flat) light_1: vec4<f32>,
+    @location(6) @interpolate(flat) light_2: vec4<f32>,
 };
 
 @vertex
@@ -179,20 +183,27 @@ fn vs_model(input: VertexIn) -> VertexOut {
     // Rotated, not carried through: w = 0 drops the translation.
     out.normal = normalize((placed * vec4<f32>(input.normal, 0.0)).xyz);
     out.world_position = world;
-    // Read here, where the model uniform is visible, and handed on.
+    // Handed on, because an instanced prop has its own.
     out.probe = model.probe.x;
+    out.light_0 = model.light[0];
+    out.light_1 = model.light[1];
+    out.light_2 = model.light[2];
     return out;
 }
 
 // A static prop drawn instanced: every copy of one model in a single draw,
-// each with its own transform and probe from the instance buffer instead of
-// the per-draw model uniform. Everything after the vertex stage is shared.
+// each with its own transform, probe and light from the instance buffer
+// instead of the per-draw model uniform. Everything after the vertex stage is shared.
 struct InstanceIn {
     @location(3) transform_0: vec4<f32>,
     @location(4) transform_1: vec4<f32>,
     @location(5) transform_2: vec4<f32>,
     @location(6) transform_3: vec4<f32>,
     @location(7) probe: u32,
+    // 8 and 9 are the vertex's bones.
+    @location(10) light_0: vec4<f32>,
+    @location(11) light_1: vec4<f32>,
+    @location(12) light_2: vec4<f32>,
 };
 
 @vertex
@@ -210,6 +221,9 @@ fn vs_model_instanced(input: VertexIn, instance: InstanceIn) -> VertexOut {
     out.normal = normalize((transform * vec4<f32>(input.normal, 0.0)).xyz);
     out.world_position = world;
     out.probe = instance.probe;
+    out.light_0 = instance.light_0;
+    out.light_1 = instance.light_1;
+    out.light_2 = instance.light_2;
     return out;
 }
 
@@ -264,8 +278,9 @@ fn shading_normal(input: VertexOut) -> vec3<f32> {
 // ---- reflectance ------------------------------------------------------------
 //
 // The same model as world.wgsl, and `crates/kerosene-render/src/brdf.rs` is
-// the CPU reference for both. A prop has a real light direction -- its key
-// light -- so it gets the full GGX lobe as well as the even-environment term.
+// the CPU reference for both. A prop's light has a direction -- where most of
+// it comes from -- so it gets the full GGX lobe as well as the
+// even-environment term.
 
 const PI: f32 = 3.14159265;
 const DIELECTRIC_F0: f32 = 0.04;
@@ -500,12 +515,30 @@ fn dynamic_lighting(
     return total;
 }
 
-// The fixed lighting a prop gets: a key light high and to the player's left,
-// and an even ambient. The key's irradiance is written so a white Lambert
-// surface facing it reads KEY_DIFFUSE -- the numbers this shader used before
-// it had a BRDF, so props did not change brightness when it got one.
-const KEY_DIFFUSE: f32 = 0.6;
-const AMBIENT: f32 = 0.45;
+// ---- light from all around --------------------------------------------------
+//
+// What is not part of the level has no lightmap: it is lit by the light that
+// passes through where it is, which the engine reads out of the level's light
+// grid. A row for each of red, green and blue: which way most of it comes
+// from, as long as how much of it does, and then how much there is.
+// `Around` in `crates/kerosene-math/src/light.rs` is the reference.
+
+fn light_row(row: vec4<f32>, n: vec3<f32>) -> f32 {
+    let reach = length(row.xyz);
+    let pull = clamp(reach / max(row.w, 1e-9), 0.0, 1.0);
+    let facing = 0.5 + 0.5 * dot(row.xyz, n) / max(reach, 1e-9);
+    let power = 1.0 + 2.0 * pull;
+    let even = (1.0 - pull) / (1.0 + pull);
+    return row.w * (even + (1.0 - even) * (power + 1.0) * pow(max(facing, 0.0), power));
+}
+
+// The light on a surface facing `n`.
+fn light_around(light: array<vec4<f32>, 3>, n: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(light_row(light[0], n), light_row(light[1], n), light_row(light[2], n));
+}
+
+// As `world.wgsl` has it: what is unlit should look unlit, not broken.
+const MIN_AMBIENT: f32 = 0.06;
 
 // Distance fog. The reference is `Fog::at` in `crates/kerosene-scene/src/fog.rs`.
 fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
@@ -524,12 +557,12 @@ fn fs_model(input: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let n = shading_normal(input);
-    let key = normalize(vec3<f32>(0.35, 0.45, 0.85));
+    let around = array<vec4<f32>, 3>(input.light_0, input.light_1, input.light_2);
     var occlusion = 1.0;
     if (has_map(MAP_AO)) {
         occlusion = textureSample(ao_texture, base_sampler, input.uv).r;
     }
-    let light = vec3<f32>((max(dot(n, key), 0.0) * KEY_DIFFUSE + AMBIENT) * occlusion);
+    let light = max(light_around(around, n), vec3<f32>(MIN_AMBIENT)) * occlusion;
 
     let metal = clamp(material.metalness * textureSample(metalness_texture, base_sampler, input.uv).r, 0.0, 1.0);
     var color = albedo.rgb * (1.0 - metal) * light;
@@ -541,11 +574,20 @@ fn fs_model(input: VertexOut) -> @location(0) vec4<f32> {
     // As on the world, a dielectric with nothing said about roughness stays
     // matte and a metal always reflects.
     if ((has_map(MAP_ROUGHNESS) || metal > 0.0 || material.roughness_factor < 1.0) && specular_strength() > 0.0) {
-        // Lambert is albedo / pi times irradiance, so a key that reads as
-        // KEY_DIFFUSE on white has irradiance KEY_DIFFUSE * pi.
-        let direct = specular_ggx(n, view, key, roughness, f0) * (KEY_DIFFUSE * PI);
-        // The even ambient, or what the nearest probe actually sees.
-        var environment = vec3<f32>(AMBIENT);
+        // Of the light around, that which comes from one way is as good as a
+        // lamp there, and four times as much on what faces it as on average.
+        // The less of it does the less there is of a highlight, and the
+        // further it spreads: many lamps, or a window.
+        let whole = vec3<f32>(around[0].w, around[1].w, around[2].w);
+        let most = around[0].xyz + around[1].xyz + around[2].xyz;
+        let key = most / max(length(most), 1e-9);
+        let lamp = max(vec3<f32>(dot(around[0].xyz, key), dot(around[1].xyz, key), dot(around[2].xyz, key)), vec3<f32>(0.0));
+        let pull = clamp(length(most) / max(whole.x + whole.y + whole.z, 1e-9), 0.0, 1.0);
+        // Lambert is albedo / pi times irradiance, so a lamp that reads as 1
+        // on white has an irradiance of pi.
+        let direct = specular_ggx(n, view, key, mix(1.0, roughness, pull), f0) * lamp * (4.0 * PI);
+        // The rest of it is even, or is what the nearest probe actually sees.
+        var environment = max(whole - lamp, vec3<f32>(0.0));
         if (input.probe != NO_PROBE) {
             environment = probe_radiance(input.probe, reflect(-view, n), roughness);
         }

@@ -129,7 +129,7 @@ impl App {
             // gets its retry on the next load rather than on restart.
             gfx.renderer.materials.clear();
             self.models.clear();
-            self.probes.clear();
+            self.surroundings.clear();
             self.decal_cache = DecalCache::default();
             // The view is the host's -- it comes from the mouse -- so a new
             // map's spawn facing, a saved game's, or the one a level change

@@ -11,10 +11,12 @@
 //! The directions are the same ones everywhere. Random ones would be as right
 //! on average, and would leave every wall a little blotchy.
 
-use crate::lights::LightSet;
+use crate::lights::{Light, LightSet};
+use crate::props::Props;
+use crate::space;
 use crate::surfaces::{Drawn, Place, Surface};
 use kerosene_math::{Vec2, Vec3};
-use kerosene_world::{VisKind, World, contents, encode_rgb9e5, surf};
+use kerosene_world::{LightGrid, VisKind, World, contents, encode_rgb9e5, surf};
 use rayon::prelude::*;
 
 /// Directions looked in for bounced light.
@@ -22,7 +24,7 @@ const DIRECTIONS: usize = 384;
 /// About how far apart, in world units, bounced light is gathered.
 const GATHER_EVERY: f32 = 32.0;
 /// Further than this there is nothing.
-const FAR: f32 = 65536.0;
+pub const FAR: f32 = 65536.0;
 
 #[derive(Clone, Debug)]
 pub struct BakeOptions {
@@ -60,13 +62,20 @@ pub struct BakeStats {
     pub luxels_rescued: usize,
     /// Places bounced light was gathered at.
     pub gathered: usize,
+    /// Points in the open space that were lit.
+    pub points: usize,
 }
 
 /// The light on each luxel of a surface; `None` where the surface is not.
 type Luxels = Vec<Option<Vec3>>;
 
-/// Light every chart of a world.
-pub fn bake(world: &mut World, lights: &LightSet, options: &BakeOptions) -> BakeStats {
+/// Light every chart of a world, and its open space.
+pub fn bake(
+    world: &mut World,
+    lights: &LightSet,
+    props: &mut Props,
+    options: &BakeOptions,
+) -> BakeStats {
     let surfaces = Surface::all(world);
     let mut stats = BakeStats {
         surfaces: surfaces.len(),
@@ -81,29 +90,50 @@ pub fn bake(world: &mut World, lights: &LightSet, options: &BakeOptions) -> Bake
 
     let progress = Progress::new("direct", surfaces.len());
     let near = Near::new(world, lights);
+    let ambient = lights.ambient * options.ambient_scale;
+    let nothing = Props::default();
+    let lit = Lit {
+        world,
+        props: &nothing,
+        ambient,
+        lights,
+        near: &near,
+        surfaces: None,
+    };
+    if options.bounces > 0 {
+        props.light(|props, at, normal| {
+            let place = Place { at, normal };
+            ambient + Lit { props, ..lit }.arriving(&place, near.of(world, at))
+        });
+    }
+    let lit = Lit { props, ..lit };
     let direct: Vec<Luxels> = surfaces
         .par_iter()
         .map(|s| {
-            let lit = direct(world, s, &near, lights, options);
+            let luxels = direct(&lit, s, options);
             progress.tick();
-            lit
+            luxels
         })
         .collect();
 
     let mut total = direct.clone();
-    if options.bounces > 0 {
-        let drawn = Drawn::new(world);
+    let drawn = (options.bounces > 0).then(|| Drawn::new(world));
+    if let Some(drawn) = &drawn {
         let ways = directions();
         for bounce in 0..options.bounces {
             let label = format!("bounce {}/{}", bounce + 1, options.bounces);
             let progress = Progress::new(&label, surfaces.len());
-            let out = Glow::new(world, &surfaces, &total);
+            let glow = Glow::new(world, &surfaces, &total);
+            let lit = Lit {
+                surfaces: Some((drawn, &glow)),
+                ..lit
+            };
             let bounced: Vec<(Luxels, usize)> = surfaces
                 .par_iter()
                 .map(|s| {
-                    let lit = bounced(world, s, &drawn, &out, &ways);
+                    let luxels = bounced(&lit, s, &ways);
                     progress.tick();
-                    lit
+                    luxels
                 })
                 .collect();
             stats.gathered = bounced.iter().map(|(_, n)| n).sum();
@@ -116,6 +146,16 @@ pub fn bake(world: &mut World, lights: &LightSet, options: &BakeOptions) -> Bake
             }
         }
     }
+
+    // Last, so that what is seen from there has all of its light.
+    let glow = Glow::new(world, &surfaces, &total);
+    let lit = Lit {
+        surfaces: drawn.as_ref().map(|drawn| (drawn, &glow)),
+        ..lit
+    };
+    let grid = space::bake(&lit, options.scale / 255.0);
+    stats.points = grid.as_ref().map_or(0, LightGrid::len);
+    world.lightgrid = grid;
 
     for page in &mut world.lightmaps {
         page.texels = vec![0; (page.width * page.height) as usize];
@@ -180,21 +220,91 @@ impl Near {
         Near { lights: near }
     }
 
-    fn of(&self, world: &World, place: &Place) -> &[u32] {
+    fn of(&self, world: &World, at: Vec3) -> &[u32] {
         let last = self.lights.len() - 1;
-        let cluster = world.cluster_at(place.at).map_or(last, usize::from);
+        let cluster = world.cluster_at(at).map_or(last, usize::from);
         &self.lights[cluster]
     }
 }
 
+/// A scene with its lamps on, to ask how much light there is of.
+#[derive(Clone, Copy)]
+pub struct Lit<'a> {
+    pub world: &'a World,
+    pub props: &'a Props,
+    /// Light that is everywhere.
+    pub ambient: Vec3,
+    lights: &'a LightSet,
+    near: &'a Near,
+    /// How brightly lit every surface is, once that is known.
+    surfaces: Option<(&'a Drawn, &'a Glow<'a>)>,
+}
+
+impl Lit<'_> {
+    /// The lamps that can be seen from a place, each with the way to it and
+    /// the light straight from it.
+    pub fn reaching(&self, at: Vec3) -> impl Iterator<Item = (&Light, Vec3, Vec3)> {
+        self.reaching_from(at, self.near.of(self.world, at), None)
+    }
+
+    /// Those out of `which`, and in front of a surface that faces some way if
+    /// there is one.
+    fn reaching_from<'s>(
+        &'s self,
+        at: Vec3,
+        which: &'s [u32],
+        facing: Option<Vec3>,
+    ) -> impl Iterator<Item = (&'s Light, Vec3, Vec3)> {
+        which.iter().filter_map(move |&light| {
+            let light = &self.lights.lights[light as usize];
+            let (intensity, direction) = light.sample(at)?;
+            // A surface edge-on to a light receives none of it.
+            if facing.is_some_and(|normal| normal.dot(direction) <= 0.0) {
+                return None;
+            }
+            let lamp = light.shadow_target(at);
+            let trace = self.world.trace_ray(at, lamp, contents::MASK_OPAQUE);
+            // The sun is behind the sky: a ray that got that far is lit.
+            let reached = !trace.hit() || (light.is_sun() && trace.surface_flags & surf::SKY != 0);
+            (reached && !self.props.hide(lamp, at)).then_some((light, direction, intensity))
+        })
+    }
+
+    /// Light arriving at a place on a surface from those lights that can be
+    /// seen from it.
+    fn arriving(&self, place: &Place, which: &[u32]) -> Vec3 {
+        self.reaching_from(place.at, which, Some(place.normal))
+            .map(|(_, direction, intensity)| intensity * place.normal.dot(direction))
+            .sum()
+    }
+
+    /// Light coming back off whatever is first along a line. None from the
+    /// sky, which is a lamp of its own, and none until the surfaces are lit.
+    pub fn looking(&self, from: Vec3, to: Vec3) -> Vec3 {
+        let Some((drawn, glow)) = self.surfaces else {
+            return Vec3::ZERO;
+        };
+        let trace = self.world.trace_ray(from, to, contents::MASK_OPAQUE);
+        if let Some((light, _)) = self.props.seen(from, trace.endpos) {
+            return light;
+        }
+        if let Some(plane) = trace.plane
+            && trace.surface_flags & surf::SKY == 0
+            && let Some((chart, page)) = drawn.luxel(trace.endpos, plane.normal)
+        {
+            return glow.at(chart, page);
+        }
+        Vec3::ZERO
+    }
+
+    /// Whether anything has come off the surfaces yet.
+    pub fn bounces(&self) -> bool {
+        self.surfaces.is_some()
+    }
+}
+
 /// Light straight from the lights.
-fn direct(
-    world: &World,
-    s: &Surface,
-    near: &Near,
-    lights: &LightSet,
-    options: &BakeOptions,
-) -> Luxels {
+fn direct(lit: &Lit<'_>, s: &Surface, options: &BakeOptions) -> Luxels {
     let n = options.supersample.max(1);
     let w = s.chart.width;
     (0..s.luxels() as u32)
@@ -206,43 +316,15 @@ fn direct(
                 // Spread over the luxel, so that the edge of a shadow comes
                 // out as how much of the luxel is in it.
                 let aside = Vec2::new((k % n) as f32 + 0.5, (k / n) as f32 + 0.5) / n as f32;
-                if let Some(place) = s.place(world, middle + aside - 0.5) {
-                    let which = *which.get_or_insert_with(|| near.of(world, &place));
-                    let ambient = lights.ambient * options.ambient_scale;
-                    sum += ambient + arriving(world, &place, lights, which);
+                if let Some(place) = s.place(lit.world, middle + aside - 0.5) {
+                    let which = *which.get_or_insert_with(|| lit.near.of(lit.world, place.at));
+                    sum += lit.ambient + lit.arriving(&place, which);
                     taken += 1;
                 }
             }
             (taken > 0).then(|| sum / taken as f32)
         })
         .collect()
-}
-
-/// Light arriving at a place from those lights that can be seen from it.
-fn arriving(world: &World, place: &Place, lights: &LightSet, which: &[u32]) -> Vec3 {
-    let mut total = Vec3::ZERO;
-    for &light in which {
-        let light = &lights.lights[light as usize];
-        let Some((intensity, direction)) = light.sample(place.at) else {
-            continue;
-        };
-        // A surface edge-on to a light receives none of it.
-        let square_on = place.normal.dot(direction);
-        if square_on <= 0.0 {
-            continue;
-        }
-        let trace = world.trace_ray(
-            place.at,
-            light.shadow_target(place.at),
-            contents::MASK_OPAQUE,
-        );
-        // The sun is behind the sky: a ray that got that far is lit.
-        let reached = !trace.hit() || (light.is_sun() && trace.surface_flags & surf::SKY != 0);
-        if reached {
-            total += intensity * square_on;
-        }
-    }
-    total
 }
 
 /// How much light each luxel sends back out.
@@ -291,13 +373,7 @@ fn directions() -> Vec<Vec3> {
 
 /// Light that has come off other surfaces, and how many places it was
 /// gathered at.
-fn bounced(
-    world: &World,
-    s: &Surface,
-    drawn: &Drawn,
-    glow: &Glow<'_>,
-    ways: &[Vec3],
-) -> (Luxels, usize) {
+fn bounced(lit: &Lit<'_>, s: &Surface, ways: &[Vec3]) -> (Luxels, usize) {
     let (w, h) = (s.chart.width as usize, s.chart.height as usize);
     let step = ((GATHER_EVERY / s.luxel_size()).round() as usize).clamp(1, 8);
     // The last is always one of them, or the far edge would be a guess.
@@ -308,9 +384,9 @@ fn bounced(
     let coarse: Vec<Option<Vec3>> = (0..cols * rows)
         .map(|i| {
             let p = Vec2::new(at(i % cols, w) as f32, at(i / cols, h) as f32);
-            let place = s.place(world, p)?;
+            let place = s.place(lit.world, p)?;
             places += 1;
-            Some(gather(world, &place, drawn, glow, ways))
+            Some(gather(lit, &place, ways))
         })
         .collect();
 
@@ -339,19 +415,13 @@ fn bounced(
     (fine, places)
 }
 
-fn gather(world: &World, place: &Place, drawn: &Drawn, glow: &Glow<'_>, ways: &[Vec3]) -> Vec3 {
+fn gather(lit: &Lit<'_>, place: &Place, ways: &[Vec3]) -> Vec3 {
     let (t, b) = place.normal.any_orthonormal_pair();
-    let mut sum = Vec3::ZERO;
-    for way in ways {
-        let way = t * way.x + b * way.y + place.normal * way.z;
-        let trace = world.trace_ray(place.at, place.at + way * FAR, contents::MASK_OPAQUE);
-        if let Some(plane) = trace.plane
-            && trace.surface_flags & surf::SKY == 0
-            && let Some((chart, page)) = drawn.luxel(trace.endpos, plane.normal)
-        {
-            sum += glow.at(chart, page);
-        }
-    }
+    let sum: Vec3 = ways
+        .iter()
+        .map(|way| t * way.x + b * way.y + place.normal * way.z)
+        .map(|way| lit.looking(place.at, place.at + way * FAR))
+        .sum();
     // The directions are already spread as the light is, so what arrives is
     // simply the average of what was seen.
     sum / ways.len() as f32
@@ -435,7 +505,7 @@ mod tests {
     fn lit(map: &Map, options: &BakeOptions) -> World {
         let mut world = cleave::compile(map, &Default::default()).unwrap().world;
         let lights = LightSet::from_kv(&world.entities_kv().unwrap());
-        bake(&mut world, &lights, options);
+        bake(&mut world, &lights, &mut Props::default(), options);
         world.validate().unwrap();
         world
     }

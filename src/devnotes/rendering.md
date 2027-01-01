@@ -201,8 +201,28 @@ A lightmapped surface has no light direction -- the bake says how much light
 arrived, not from where -- so the world does not evaluate a GGX lobe at all.
 It uses the split-sum environment term (`env_brdf`, Karis's fit) against what
 surrounds the surface: its cubemap probe, or, without one, an even glow the
-brightness of its own lightmap. Props do have a direction, their fixed key
-light, so they get the full lobe as well as the environment term.
+brightness of its own lightmap. Props do have a direction, where most of the
+light around them comes from, so they get the full lobe as well as the
+environment term.
+
+## What is not part of the level
+
+A prop has no lightmap. Radiance lights points through the open space
+(`LightGrid` in `kerosene-world`), and each holds an `Around`
+(`kerosene-math/src/light.rs`): for each colour, how much light there is and
+which way most of it comes from, as long as how much does. Those four numbers
+are the first two bands of spherical harmonics. They add up and mix as light
+does, which is why they are what is stored; `Around::on` turns them into the
+light on a surface facing some way, with the curve that is exact for an even
+glow and for a single lamp. `light_around` in both shaders is a copy of it, and
+`gpu_smoke.rs` holds the two to each other.
+
+`host/surroundings.rs` chooses. The eight points around a thing's middle are
+mixed by how near they are, leaving out those it has a wall between it and.
+Which those are is asked again once it has moved 8 units. The answer changes all
+at once at the end of a wall, so what is drawn catches up with it over a tenth
+of a second. One `Around` lights the whole of a thing, however big, so a long
+live prefab is lit as its middle is.
 
 Materials carry `$metalness` and `$roughnessfactor` as scalars beside the
 maps (`MaterialUniform`); a dielectric with neither a roughness map nor a

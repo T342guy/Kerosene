@@ -243,6 +243,7 @@ impl App {
         alpha: f32,
     ) -> (Vec<Placed>, Vec<Prop>, Option<(String, usize)>) {
         let eye = camera.position;
+        self.surroundings.begin(self.engine.render_time(alpha));
         // Less the scenes that are not on the GPU yet.
         let placed = self.engine.drawn_geometry(alpha).into_iter();
         let placed = placed.filter_map(|(scene, model, pose)| {
@@ -255,10 +256,22 @@ impl App {
             })
         });
         let placed: Vec<Placed> = placed.collect();
-        let mut poses: Vec<ModelUniform> = placed
-            .iter()
-            .map(|p| from_eye(&p.pose, eye).into())
-            .collect();
+        let mut poses = Vec::with_capacity(placed.len());
+        for p in &placed {
+            let transform = from_eye(&p.pose, eye);
+            let world = &self.worlds.list[p.world].world;
+            // Only a prefab has no light of its own.
+            let model = world.models.get(p.model).filter(|_| world.is_prefab());
+            poses.push(match model {
+                Some(model) => {
+                    let middle = p.pose.to_world(model.bounds().center());
+                    let thing = Thing::Piece(p.scene, p.model);
+                    let lit = self.surroundings.of(thing, middle, &self.engine);
+                    ModelUniform::new(transform.to_mat4(), &lit)
+                }
+                None => transform.into(),
+            });
+        }
 
         let now = self.engine.render_time(alpha);
         let mut palettes = Vec::new();
@@ -291,21 +304,18 @@ impl App {
                 palettes.push(palette);
                 bones = palettes.len();
             }
-            // The probe it reflects is the nearest one its centre can see,
-            // chosen the way a world face chooses: by line of sight first.
-            let probe = match engine.scenes.main() {
-                Some(level) => self
-                    .probes
-                    .get(entity.id, pose.origin, |at| level.world.probe_for(at)),
-                None => kerosene_render::NO_PROBE,
-            };
+            // By its middle as it was made, which an animation does not move.
+            let middle = pose.to_world(model.bounds.center());
+            let lit = self
+                .surroundings
+                .of(Thing::Entity(entity.id), middle, engine);
             props.push(Prop {
                 slot: poses.len(),
                 model: name.into_owned(),
                 bones,
                 bounds: pose.bounds_of(bounds),
             });
-            poses.push(ModelUniform::with_probe(from_eye(&pose, eye), probe));
+            poses.push(ModelUniform::new(from_eye(&pose, eye).to_mat4(), &lit));
         }
         let held = engine.view_model_drawn(alpha).map(|held| {
             let fov = engine.console.float("cl_viewmodel_fov");
@@ -314,14 +324,12 @@ impl App {
                 ..*camera
             };
             let transform = held_transform(&here, held.offset, held.angles, fov);
-            // It reflects what the player is standing in.
-            let probe = match (engine.scenes.main(), engine.player.entity) {
-                (Some(level), Some(player)) => {
-                    self.probes.get(player, eye, |at| level.world.probe_for(at))
-                }
-                _ => kerosene_render::NO_PROBE,
+            // It is lit by what the player is standing in.
+            let lit = match engine.player.entity {
+                Some(player) => self.surroundings.of(Thing::Entity(player), eye, engine),
+                None => Surroundings::default(),
             };
-            poses.push(ModelUniform::with_transform(transform, probe));
+            poses.push(ModelUniform::new(transform, &lit));
             (held.model, poses.len() - 1)
         });
         gfx.renderer
@@ -344,7 +352,7 @@ impl App {
         alpha: f32,
     ) -> Vec<Vec<StaticRange>> {
         let mut groups: Vec<StaticGroup> = Vec::new();
-        if let Some(level) = self.engine.scenes.main() {
+        if self.engine.has_scene() {
             let entities = &self.engine.entities;
             for entity in entities.iter() {
                 if entities.registry.model_role(&entity.classname) != Some(ModelRole::Static) {
@@ -358,10 +366,9 @@ impl App {
                 };
                 // One that hangs from something goes where that does.
                 let pose = self.engine.drawn_pose(entity, alpha);
-                let probe = self
-                    .probes
-                    .get(entity.id, pose.origin, |at| level.world.probe_for(at));
-                let copy = (pose, probe);
+                let middle = pose.to_world(model.bounds.center());
+                let thing = Thing::Entity(entity.id);
+                let copy = (pose, self.surroundings.of(thing, middle, &self.engine));
                 match groups.iter_mut().find(|g| g.model == name) {
                     Some(group) => group.copies.push(copy),
                     None => groups.push(StaticGroup {

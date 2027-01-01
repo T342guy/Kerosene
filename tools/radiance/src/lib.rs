@@ -13,7 +13,8 @@
 //!
 //! Lighting is authored as entities in the map -- `light`, `light_spot`,
 //! `light_environment` -- so a designer changes it in the editor rather than
-//! in a separate file. Reflection probes (`env_cubemap`) are baked here too,
+//! in a separate file. The open space is lit as well as the surfaces around
+//! it, for whatever moves through it. Reflection probes (`env_cubemap`) are baked here too,
 //! after the lightmaps, since what a probe records is the lit world.
 //!
 //! This is a library that the unified toolset invokes as the `radiance`
@@ -22,13 +23,17 @@
 pub mod light;
 pub mod lights;
 pub mod probes;
+pub mod props;
+pub mod space;
 pub mod surfaces;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use kerosene_vfs::Vfs;
 use kerosene_world::{World, cubemaps::MAX_PROBES};
 use light::BakeOptions;
 use lights::LightSet;
+use props::Props;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -41,6 +46,11 @@ use std::time::Instant;
 struct Args {
     /// The .kscene_c to light, modified in place.
     map: PathBuf,
+
+    /// The content tree holding the models that cast shadows. Found from the
+    /// map's project when not given.
+    #[arg(long)]
+    content: Option<PathBuf>,
 
     /// Samples per luxel per axis. Higher softens shadow edges at a
     /// quadratic cost.
@@ -111,6 +121,17 @@ pub fn run(args: Vec<String>) -> Result<()> {
         println!("  note: no light_environment, so sky surfaces emit nothing");
     }
 
+    let mut props = match kerosene_vfs::root::find(args.content.as_deref(), Some(&args.map)) {
+        Some(found) => Props::read(&entities, &Vfs::of_content(&found.root)),
+        None => Props::default(),
+    };
+    if props.count > 0 {
+        println!("  {} static props cast shadows", props.count);
+    }
+    for name in &props.missing {
+        println!("  warning: no model {name}, so it casts no shadow");
+    }
+
     let options = if args.fast {
         BakeOptions {
             supersample: 1,
@@ -127,7 +148,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
     };
 
-    let stats = light::bake(&mut world, &lights, &options);
+    let stats = light::bake(&mut world, &lights, &mut props, &options);
     println!(
         "  {} surfaces lit; {} chunks are never lit (sky and water)",
         stats.surfaces, stats.chunks_unlit
@@ -144,6 +165,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
             stats.gathered, options.bounces
         );
     }
+
+    println!("  {} points lit in the open space", stats.points);
 
     // Probes last: they photograph the lighting just baked. A map with none
     // has any stale ones from an earlier compile cleared, so deleting the
