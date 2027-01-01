@@ -182,3 +182,18 @@ fn a_toolset_from_a_cache_never_points_a_game_into_the_cache() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_checkout_is_found_from_its_root_or_from_the_crate_in_it() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let inner = root.join("crates/kerosene");
+    let want = Source::Path(inner.canonicalize().unwrap());
+    // The root is a workspace, which Cargo will not take as a dependency.
+    assert_eq!(Source::checkout(&root).unwrap(), want);
+    assert_eq!(Source::checkout(&inner).unwrap(), want);
+
+    for elsewhere in [root.join("tools"), root.join("no/such/place")] {
+        let said = Source::checkout(&elsewhere).unwrap_err().to_string();
+        assert!(said.contains("not a Kerosene checkout"), "{said}");
+    }
+}

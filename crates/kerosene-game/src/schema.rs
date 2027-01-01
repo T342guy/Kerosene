@@ -133,7 +133,7 @@ class
     "help" "The world itself. One per map, holding settings that apply to all of it."
     key {
         "name" "skyname" "label" "Sky material" "type" "material" "default" "dev/sky_kero"
-        "help" "Material drawn on faces textured with a sky material, and used by Radiance as the sky light source."
+        "help" "The sky: the material drawn wherever a face has tools/skybox. It is tinted by the sun's colour, and how much light comes from it is light_environment's to say."
     }
     key { "name" "message" "label" "Level title" "type" "string" }
     key {

@@ -38,7 +38,7 @@ all use.
 world
 {
     "classname" "worldspawn"
-    "skyname"   "sky_kero"
+    "skyname"   "dev/sky_kero"
     solid
     {
         "id" "1"
@@ -378,11 +378,13 @@ rather than a variant per combination.
 | `$metalnessmap` | Red channel, 0 dielectric to 1 bare metal. Metal has no diffuse colour; its base colour tints its reflection instead. |
 
 Two scalars go with the maps, the way glTF's factors do: each multiplies its
-map, and with no map it is the whole answer.
+map, and with no map it is the whole answer. A third says how bright a glow
+is, which a texture cannot, because it stops at white.
 
 | Parameter | Default | What it does |
 |---|---|---|
 | `$metalness` | 0, or 1 with a `$metalnessmap` | How metallic. `"$metalness" "1"` is a plain metal with no texture. |
+| `$selfillumscale` | 1 | How many times brighter than its texture `$selfillummask` glows. `4` is a strip light, which bloom spreads; `0` is off. |
 | `$roughnessfactor` | 1 | Scales roughness. `$metalness 1` with `$roughnessfactor 0.1` is polished chrome. |
 
 Shading is GGX with height-correlated Smith and Schlick Fresnel -- the model

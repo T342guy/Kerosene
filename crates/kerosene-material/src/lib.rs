@@ -58,7 +58,7 @@ pub const MAP_BINDING_BASE: u32 = 2;
 pub struct MaterialUniform {
     /// Bit `n` set means [`MAP_KINDS`]`[n]` is a real texture.
     pub present: u32,
-    /// How much the emissive map adds. 1.0 unless a material says otherwise.
+    /// `$selfillumscale`: how much the emissive map adds.
     pub emissive_strength: f32,
     /// How far the normal map is allowed to tilt the surface. 1.0 is as
     /// authored; 0 flattens it, which is what `r_bumpmap 0` sets.

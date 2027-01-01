@@ -690,7 +690,7 @@ Source. Everything under `tools/` is a tool material.
 | `tools/clip` | Blocks players; invisible; bullets and sight pass through |
 | `tools/npcclip` | Blocks AI only |
 | `tools/trigger` | Not solid, but traces find it |
-| `tools/skybox` | Draws as sky; where sunlight enters the world |
+| `tools/skybox` | Draws the sky the map's `skyname` names, tinted by its sun; where sunlight enters the world |
 | `tools/hint` | Forces a BSP split along its plane, then vanishes |
 | `tools/skip` | Does nothing — what a hint brush's other faces wear |
 | `tools/blocklight` | Casts a shadow without being solid |

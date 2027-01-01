@@ -144,13 +144,17 @@ impl Demo {
         let mut last = DemoTick::default();
         for tick in &self.ticks {
             let (now, then) = (&tick.input, &last.input);
+            // By their bits: the two zeros are equal, and are not the same.
+            let bits_of = |v: [f32; 3]| v.map(f32::to_bits);
             let axes = [now.forward, now.side, now.up];
-            let moved = axes != [then.forward, then.side, then.up];
-            let (a, b) = (now.view_angles, then.view_angles);
+            let moved = bits_of(axes) != bits_of([then.forward, then.side, then.up]);
+            let a = now.view_angles;
+            let looks = |a: Angles| bits_of([a.pitch, a.yaw, a.roll]);
+            let looked = looks(a) != looks(then.view_angles);
             let mut bits = buttons(now);
             for (set, bit) in [
                 (moved, MOVED),
-                (a != b, LOOKED),
+                (looked, LOOKED),
                 (tick.actions != last.actions, ACTED),
                 (!tick.commands.is_empty(), SPOKE),
             ] {
@@ -770,6 +774,23 @@ mod tests {
         assert_eq!(Demo::from_bytes(&bytes).unwrap(), demo);
         // What stays the same is not written again.
         assert!(bytes.len() < demo.len() * 24, "{} bytes", bytes.len());
+    }
+
+    /// The two zeros are equal and are not the same: a player pushed by one
+    /// has a velocity that is the other's in all but its sign, and the
+    /// fingerprint sees the sign.
+    #[test]
+    fn a_zero_keeps_its_sign() {
+        let mut demo = sample();
+        demo.ticks = vec![DemoTick::default(); 2];
+        demo.ticks[1].input.side = -0.0;
+        demo.ticks[1].input.view_angles.pitch = -0.0;
+        let back = Demo::from_bytes(&demo.to_bytes()).unwrap();
+        let bits = |demo: &Demo| {
+            let input = &demo.ticks[1].input;
+            [input.side, input.view_angles.pitch].map(f32::to_bits)
+        };
+        assert_eq!(bits(&back), bits(&demo));
     }
 
     #[test]

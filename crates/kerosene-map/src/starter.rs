@@ -22,7 +22,7 @@ pub fn room(with_pickup: bool) -> Map {
     const D: f32 = 512.0;
     const H: f32 = 256.0;
     let mut map = Map::new();
-    map.world.set("skyname", "sky_kero");
+    map.world.set("skyname", "dev/sky_kero");
     let shell = [
         (
             Aabb::new(Vec3::new(-T, -T, -T), Vec3::new(W + T, D + T, 0.0)),

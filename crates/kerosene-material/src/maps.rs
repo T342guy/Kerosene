@@ -73,6 +73,8 @@ pub struct LoadedMaps {
     metalness: f32,
     /// The material's `$roughnessfactor`.
     roughness_factor: f32,
+    /// The material's `$selfillumscale`.
+    emissive_scale: f32,
     /// How it is drawn.
     pub mode: MaterialMode,
     /// `$alphatestreference`.
@@ -89,6 +91,7 @@ impl Default for LoadedMaps {
             has_base: false,
             metalness: 0.0,
             roughness_factor: 1.0,
+            emissive_scale: 1.0,
             mode: MaterialMode::default(),
             alpha_cutoff: 0.5,
         }
@@ -129,6 +132,7 @@ impl LoadedMaps {
 
         let uniform = MaterialUniform {
             present,
+            emissive_strength: self.emissive_scale,
             metalness: self.metalness,
             roughness_factor: self.roughness_factor,
             flags: (self.mode.alpha_test as u32 * MATERIAL_ALPHA_TEST)
@@ -188,6 +192,7 @@ pub fn load_material_maps(
     let mut loaded = LoadedMaps {
         metalness: material.metalness(),
         roughness_factor: material.roughness_factor(),
+        emissive_scale: material.emissive_scale(),
         mode: MaterialMode {
             alpha_test: material.is_alpha_tested(),
             translucent: material.is_blended(),

@@ -620,7 +620,19 @@ fn fs_sky(input: VertexOut) -> @location(0) vec4<f32> {
     let u = atan2(dir.y, dir.x) / (2.0 * 3.14159265) + 0.5;
     let v = clamp(0.5 - asin(clamp(dir.z, -1.0, 1.0)) / 3.14159265, 0.0, 1.0);
 
-    let sky = textureSample(base_texture, base_sampler, vec2<f32>(u, v)).rgb;
+    // `u` runs from one end of the picture to the other between two pixels
+    // where the ends meet. Left to work it out, the GPU takes that for a
+    // picture shrunk to nothing, and draws a line of its average colour.
+    let uv = vec2<f32>(u, v);
+    let across = dpdx(uv);
+    let down = dpdy(uv);
+    let sky = textureSampleGrad(
+        base_texture,
+        base_sampler,
+        uv,
+        across - vec2<f32>(round(across.x), 0.0),
+        down - vec2<f32>(round(down.x), 0.0),
+    ).rgb;
     // The sky is as far away as anything gets, so at the horizon it is as
     // fogged as anything gets, and the far end of a level meets it without an
     // edge. Overhead there is less air to look through.

@@ -328,6 +328,15 @@ impl Material {
         self.get_f32("$roughnessfactor", 1.0).clamp(0.0, 1.0)
     }
 
+    /// How bright the `$selfillummask` glows, as a multiple of its texture,
+    /// defaulting to 1.
+    ///
+    /// A texture stops at white, and a light does not: 4 is a strip light
+    /// that bloom spreads and that still reads as lit in the sun. 0 is off.
+    pub fn emissive_scale(&self) -> f32 {
+        self.get_f32("$selfillumscale", 1.0).clamp(0.0, 100.0)
+    }
+
     /// Every texture this material references, for content packing.
     ///
     /// Vault uses this to work out what a map actually needs: walking the
@@ -847,6 +856,14 @@ lit
         assert_eq!(m.roughness_factor(), 0.1);
         let m = Material::parse(r#"lit { "$roughnessfactor" "-3" }"#).unwrap();
         assert_eq!(m.roughness_factor(), 0.0);
+    }
+
+    #[test]
+    fn a_glow_has_a_brightness_past_white_and_never_below_nothing() {
+        let scale = |text: &str| Material::parse(text).unwrap().emissive_scale();
+        assert_eq!(scale(SAMPLE), 1.0);
+        assert_eq!(scale(r#"lit { "$selfillumscale" "4.5" }"#), 4.5);
+        assert_eq!(scale(r#"lit { "$selfillumscale" "-2" }"#), 0.0);
     }
 
     #[test]

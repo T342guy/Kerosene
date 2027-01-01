@@ -736,6 +736,118 @@ fn what_is_held_is_drawn_over_a_wall_it_is_behind() {
 }
 
 #[test]
+fn a_glow_is_as_bright_as_its_material_says() {
+    use kerosene_asset::texture::{PixelFormat, Texture, TextureFlags};
+
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let content = CubeContent::new("glow");
+    let dir = content.0.join("materials/test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let grey = Texture::build(
+        4,
+        4,
+        PixelFormat::Rgba8,
+        TextureFlags::default(),
+        vec![60; 64],
+    );
+    std::fs::write(dir.join("grey.ktex"), grey.unwrap().to_bytes()).unwrap();
+    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    // In the dark, so that all there is to see is the glow.
+    let mut glowing = |scale: &str| {
+        let text =
+            format!(r#"lit {{ "$basetexture" "test/grey" "$selfillummask" "test/grey" {scale} }}"#);
+        std::fs::write(dir.join("glow.kmat"), text).unwrap();
+        let bsp = lit_quad(0, "test/glow");
+        let atlas = LightmapAtlas::build(&bsp, 1.0);
+        let mesh = WorldMesh::build(&bsp, &atlas);
+        let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
+        let probes = GpuProbes::upload(&device, &queue, None);
+        let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+        begin(&device, &queue, &mut renderer, &camera_above(100.0));
+        let surfaces = mesh.world_surfaces();
+        let image = shoot(
+            &device,
+            &queue,
+            &renderer,
+            |_| {},
+            |pass| {
+                renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
+            },
+        );
+        brightness(pixel(&image, SIZE / 2, SIZE / 2))
+    };
+    let (off, plain) = (glowing(r#""$selfillumscale" "0""#), glowing(""));
+    let bright = glowing(r#""$selfillumscale" "4""#);
+    assert!(off < 10 && plain > off + 20, "{off}, {plain}");
+    assert!(bright > plain + 40, "{plain}, {bright}");
+}
+
+#[test]
+fn the_sky_has_no_line_where_its_picture_wraps() {
+    use kerosene_asset::texture::{PixelFormat, Texture, TextureFlags};
+
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Black all around the bearing the picture's ends meet at, and white on
+    // the other side: a line there is the small mips, which are grey.
+    let content = CubeContent::new("sky");
+    let dir = content.0.join("materials/test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let pixels = (0..64 * 64).flat_map(|i| [[0, 0, 0, 255], [255; 4]][(i % 64 / 16 % 3).min(1)]);
+    let sky = Texture::build(
+        64,
+        64,
+        PixelFormat::Rgba8,
+        TextureFlags::default(),
+        pixels.collect(),
+    );
+    std::fs::write(dir.join("sky.ktex"), sky.unwrap().to_bytes()).unwrap();
+    std::fs::write(dir.join("sky.kmat"), r#"sky { "$basetexture" "test/sky" }"#).unwrap();
+
+    let mut renderer = Renderer::new(&device, OUTPUT_FORMAT);
+    let mut bsp = lit_quad(0, "test/sky");
+    bsp.texinfo[0].flags |= kerosene_bsp::surf::SKY;
+    let atlas = LightmapAtlas::build(&bsp, 1.0);
+    let mesh = WorldMesh::build(&bsp, &atlas);
+    let resources = MapResources::upload(&device, &queue, &renderer, &mesh, &atlas, &content.1);
+    let probes = GpuProbes::upload(&device, &queue, None);
+    let frame = renderer.create_frame_bind_group(&device, &resources.lightmap_view, &probes);
+    // Turned a little, or the line would fall between two of the pairs of
+    // pixels a GPU measures with, and not be drawn.
+    let mut camera = camera_above(100.0);
+    camera.angles.yaw += 8.0;
+    begin(&device, &queue, &mut renderer, &camera);
+    let surfaces = mesh.world_surfaces();
+    let image = shoot(
+        &device,
+        &queue,
+        &renderer,
+        |_| {},
+        |pass| {
+            renderer.draw_world(pass, &frame, &resources, &mesh, &surfaces);
+        },
+    );
+    // Walk round the middle, near the floor's edge. Half of it is white, and
+    // in from black to white and out again is all there is to cross.
+    let ring: Vec<bool> = (0..720)
+        .map(|i| {
+            let (sin, cos) = (i as f32 / 2.0).to_radians().sin_cos();
+            let at = |v: f32| (SIZE as f32 / 2.0 + v * 12.0) as u32;
+            brightness(pixel(&image, at(cos), at(sin))) > 8
+        })
+        .collect();
+    let white = ring.iter().filter(|w| **w).count();
+    assert!((240..480).contains(&white), "{white} of 720");
+    let edges = (0..720).filter(|i| ring[*i] != ring[(i + 1) % 720]).count();
+    assert_eq!(edges, 2, "{ring:?}");
+}
+
+#[test]
 fn bloom_spreads_a_bright_floor_past_its_edge() {
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");

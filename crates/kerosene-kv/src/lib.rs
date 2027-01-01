@@ -9,7 +9,7 @@
 //! world
 //! {
 //!     "classname" "worldspawn"
-//!     "skyname"   "sky_kero"
+//!     "skyname"   "dev/sky_kero"
 //!     solid
 //!     {
 //!         "id" "1"

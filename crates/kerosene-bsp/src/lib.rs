@@ -328,6 +328,23 @@ impl Bsp {
         Aabb::from_points(&self.face_vertices(face_index))
     }
 
+    /// Have every face wearing one of these materials wear another.
+    pub fn replace_material(&mut self, from: &[&str], to: &str) {
+        let worn: Vec<usize> = (0..self.texdata.len())
+            .filter(|i| {
+                from.iter()
+                    .any(|f| self.texdata_name(*i).eq_ignore_ascii_case(f))
+            })
+            .collect();
+        if worn.is_empty() {
+            return;
+        }
+        let name = self.intern_texdata_string(to);
+        for i in worn {
+            self.texdata[i].name_offset = name;
+        }
+    }
+
     /// Material name for a texdata index.
     pub fn texdata_name(&self, index: usize) -> &str {
         let Some(td) = self.texdata.get(index) else {

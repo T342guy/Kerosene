@@ -111,7 +111,7 @@ impl Engine {
             Ok(bytes) => bytes,
             Err(e) => anyhow::bail!("{}", explain_missing_map(&self.vfs, name, &e)),
         };
-        let bsp = Bsp::from_bytes(&bytes, &path)?;
+        let mut bsp = Bsp::from_bytes(&bytes, &path)?;
 
         self.console.print(format!("loading {path}"));
         for (name, count) in bsp.stats() {
@@ -159,6 +159,7 @@ impl Engine {
         }
         self.entities = world;
         self.console.print(loaded);
+        self.hang_sky(&mut bsp);
 
         // Static world geometry, so rigid-body props have something to land
         // on. Built before `bsp` moves into `level`.
@@ -240,6 +241,25 @@ impl Engine {
         self.restore_from(save);
         self.demo_level_loaded(false);
         Ok(())
+    }
+
+    /// Put the sky the map names, `worldspawn`'s `skyname`, on the faces that
+    /// have `tools/skybox` to say where it shows.
+    fn hang_sky(&mut self, bsp: &mut Bsp) {
+        const SKY: u32 = kerosene_bsp::surf::SKY;
+        if !bsp.texinfo.iter().any(|t| t.flags & SKY != 0) {
+            return;
+        }
+        let world = self.entities.first_of_class("worldspawn");
+        let name = world.and_then(|id| self.entities.keyvalue_text(id, "skyname"));
+        let name = name.filter(|name| !name.is_empty());
+        let name = name.as_deref().unwrap_or("dev/sky_kero");
+        match kerosene_asset::Material::load(self.vfs.as_ref(), name) {
+            Ok(_) => bsp.replace_material(&["tools/skybox", "tools/sky"], name),
+            Err(e) => self
+                .console
+                .warn(format!("the map's sky, `{name}`, would not load: {e}")),
+        }
     }
 
     /// The sun's colour, which is also what the sky is tinted.

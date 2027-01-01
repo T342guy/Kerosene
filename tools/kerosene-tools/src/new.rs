@@ -100,6 +100,27 @@ impl Source {
         format!("{{ {from}, default-features = false }}")
     }
 
+    /// The `kerosene` crate at `path`: in the repository, which is a workspace
+    /// with the crate inside it, or the crate itself.
+    fn checkout(path: &Path) -> Result<Source> {
+        let is_the_crate = |dir: &Path| {
+            std::fs::read_to_string(dir.join("Cargo.toml")).is_ok_and(|manifest| {
+                let mut lines = manifest.lines().map(|line| line.replace(' ', ""));
+                lines.any(|line| line == "name=\"kerosene\"")
+            })
+        };
+        let found = [path.join("crates/kerosene"), path.to_path_buf()]
+            .into_iter()
+            .find(|dir| is_the_crate(dir))
+            .with_context(|| {
+                format!(
+                    "{} is not a Kerosene checkout: no kerosene crate in it",
+                    path.display()
+                )
+            })?;
+        Ok(Source::Path(found.canonicalize()?))
+    }
+
     /// The Kerosene this toolset was built from: a checkout of it when it
     /// was built from one that is still there, its repository when it was
     /// installed from git, and otherwise the published crate at the
@@ -241,10 +262,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     let source = if let Some(path) = &args.kerosene_path {
-        Source::Path(
-            path.canonicalize()
-                .with_context(|| format!("{}", path.display()))?,
-        )
+        Source::checkout(path)?
     } else if let Some(url) = &args.kerosene_git {
         Source::Git(url.clone())
     } else if let Some(version) = &args.kerosene_version {

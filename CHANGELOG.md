@@ -50,11 +50,13 @@ with what to do about them.
   every wall, with a field of view of its own (`cl_viewmodel_fov`).
 - `ModelRole::Drawn`, for a class whose model is seen and not collided with.
 - `wait` takes a number of frames: `wait 60`.
+- `$selfillumscale`, how many times brighter than its texture a
+  `$selfillummask` glows, for bloom to spread.
 - `r_speeds` counts the props drawn, and the props there are.
 
 ### Changed
 - Bloom is on by default, so every map looks a little different. Set
-  `r_bloom 0` in `autoexec.cfg` for a game that should look as it did.
+  `r_bloom 0` in `Game::setup` for a game that should look as it did.
 - Props out of sight are not drawn, and a light's shadow map is drawn only
   with the props that light can see. A map with 700 crates, seen side-on,
   went from 415 to 880 frames a second on an RTX 3060.
@@ -82,6 +84,11 @@ with what to do about them.
   0.2 to 0.5.
 
 ### Fixed
+- The sky is the one a map's `skyname` names. Nothing read it: every map had
+  the engine's own. It is a material's path, so a map that still says
+  `sky_kero`, as every new one did, should say `dev/sky_kero`; the console says
+  so when it will not load.
+- A sky has no thin line down it where its picture's two ends meet.
 - More than 512 props and brush models can be drawn at once, and more than 64
   animated ones. The ones past the limit were left out.
 - The same input gives the same game. Props were simulated in whatever order a
@@ -117,6 +124,9 @@ with what to do about them.
 - In Chisel, `ctrl-V` pastes what `ctrl-C` copied. Only the Edit menu did.
 - A text field in Chisel gets the keys pressed in it: `ctrl-A` selects its
   text, where the editor's shortcuts used to swallow it.
+- `kerosene-tools new --kerosene-path` takes the repository, as it says it
+  does. The game it made would not build: it depended on the workspace and not
+  on the crate inside it.
 - The Models tab's rescan button is on the panel; the filter field pushed it
   off the edge.
 

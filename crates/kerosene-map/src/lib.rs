@@ -126,7 +126,7 @@ impl Map {
     /// An empty map with a bare `worldspawn`.
     pub fn new() -> Self {
         let mut world = Entity::new(1, "worldspawn");
-        world.set("skyname", "sky_kero");
+        world.set("skyname", "dev/sky_kero");
         Map {
             format_version: FORMAT_VERSION,
             editor_version: 100,
@@ -663,7 +663,7 @@ world
 {
     "id" "1"
     "classname" "worldspawn"
-    "skyname" "sky_kero"
+    "skyname" "dev/sky_kero"
     solid
     {
         "id" "2"
@@ -694,7 +694,7 @@ entity
     fn parses_world_and_entities() {
         let map = Map::parse(SAMPLE).unwrap();
         assert_eq!(map.world.classname(), "worldspawn");
-        assert_eq!(map.world.get("skyname"), Some("sky_kero"));
+        assert_eq!(map.world.get("skyname"), Some("dev/sky_kero"));
         assert_eq!(map.world.solids.len(), 1);
         assert_eq!(map.entities.len(), 2);
         assert_eq!(map.by_classname("info_player_start").count(), 1);

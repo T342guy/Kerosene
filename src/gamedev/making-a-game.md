@@ -340,13 +340,16 @@ says how: `ClassDef::new("npc_guard").model(ModelRole::Animated)`.
 with it, and it is drawn moving smoothly to wherever `tick` puts it.
 
 Wallruns, double jumps and slides are in the engine and switched off. A game
-that wants them says so in its `cfg/autoexec.cfg`:
+that wants them says so in `setup`:
 
+```rust
+fn setup(&mut self, engine: &mut Engine) {
+    engine.console.execute("sv_wallrun 1; sv_airjumps 1; sv_slide 1");
+}
 ```
-sv_wallrun 1
-sv_airjumps 1
-sv_slide 1
-```
+
+Not in `cfg/autoexec.cfg`: that file is the player's, runs after `setup`, and
+is not shipped.
 
 The numbers behind each are convars as well, listed in
 [the tools' page](../docs/tools.md#moving-like-something-other-than-source).
@@ -362,7 +365,9 @@ what they shoot, which is how `breakable` glass breaks.
 Input reaches a game the way it reaches the engine: as console commands,
 bound to keys. A game's own held action needs no command of its own: bind a
 key to `+zoom` and read `engine.input.action_held("zoom")` in `tick`. For a
-one-shot, register a command in `setup` and bind it in `cfg/autoexec.cfg`.
+one-shot, register a command in `setup` and bind it there too, with
+`engine.console.enqueue("bind r restart")`. The player's saved settings run
+after that, so a key they have changed stays changed.
 `engine.input` is also what a rebinding screen changes: `bind`, `unbind`
 and `keys_for("+jump")`.
 
@@ -399,7 +404,7 @@ use kerosene::prelude::*;
 fn the_schema_describes_the_game() {
     let mut registry = ClassRegistry::new();
     game::MyGame::default().classes(&mut registry);
-    let mut schema = kerosene::entity::Schema::parse(kerosene::game::schema::BUILTIN).unwrap();
+    let mut schema = kerosene::game::schema::schema(); // the stock classes
     schema.merge(kerosene::entity::Schema::parse_after(game::SCHEMA, Some(&schema)).unwrap());
     let problems = kerosene::entity::schema::check(&registry, &schema);
     assert!(problems.is_empty(), "{problems:#?}");

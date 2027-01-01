@@ -2956,6 +2956,36 @@ fn the_sky_takes_its_tint_from_the_maps_sun() {
 }
 
 #[test]
+fn the_sky_is_the_one_the_map_names() {
+    // `skyname` was in the editor, in every new map and in the manual, and
+    // nothing read it: the sky was the placeholder `tools/skybox` is drawn
+    // with in the editor.
+    let sky_of = |skyname: Option<&str>| {
+        let mut map = corridor_map(false, false);
+        let panel = Aabb::new(Vec3::new(32.0, 32.0, 120.0), Vec3::new(96.0, 96.0, 128.0));
+        map.add_world_solid(Solid::cube(panel, "tools/skybox"));
+        match skyname {
+            Some(name) => map.world.set("skyname", name),
+            None => map.world.set("skyname", ""),
+        };
+        let (engine, dir) = engine_with(&map, "skyname");
+        let bsp = engine.level().unwrap().bsp.clone();
+        let skies = bsp.texinfo.iter().enumerate();
+        let skies = skies.filter(|(_, t)| t.flags & kerosene_bsp::surf::SKY != 0);
+        let mut names: Vec<_> = skies
+            .map(|(i, _)| bsp.texinfo_name(i).to_string())
+            .collect();
+        names.dedup();
+        let _ = std::fs::remove_dir_all(&dir);
+        names
+    };
+    assert_eq!(sky_of(Some("dev/wall")), ["dev/wall"]);
+    assert_eq!(sky_of(None), ["dev/sky_kero"]);
+    // One that is not there leaves the face as it was, and says so.
+    assert_eq!(sky_of(Some("no/such/sky")), ["tools/skybox"]);
+}
+
+#[test]
 fn a_map_with_no_sun_gets_an_untinted_sky() {
     // White, not black: a tint of nothing has to mean no tint, or a map
     // without a light_environment would render its sky as a silhouette.

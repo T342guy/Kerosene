@@ -7,7 +7,7 @@ world
 {
 	"id" "1"
 	"classname" "worldspawn"
-	"skyname" "sky_kero"
+	"skyname" "dev/sky_kero"
 	solid
 	{
 		"id" "2"
