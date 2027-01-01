@@ -332,3 +332,20 @@ fn the_allocator_counts_what_passes_through_it_under_the_current_tag() {
     assert!(after.frees > during.frees);
     assert!(mine(&after).unwrap_or(0) < mine(&during).unwrap_or(0));
 }
+
+#[test]
+fn a_stopped_manager_starts_again_with_threads_that_run() {
+    let log = log();
+    let mut p = Probe::new("again", &log);
+    p.threads = 1;
+    let mut m = Manager::new();
+    m.register(Phase::Engine, p);
+    m.start().unwrap();
+    m.stop();
+    m.start().unwrap();
+    // A thread handed last time's token is told to stop before it begins.
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(m.thread_names(), ["kerosene-again-t0"]);
+    m.stop();
+    assert!(m.thread_names().is_empty());
+}

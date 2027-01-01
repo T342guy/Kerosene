@@ -7,8 +7,8 @@
 //! and files are closed whether the cause was a menu, Ctrl+C or a fatal error.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 use crate::{KError, Severity, health};
 
@@ -37,7 +37,6 @@ impl ShutdownReason {
 type Hook = Box<dyn FnOnce() + Send>;
 
 /// A shutdown request and the hooks to run for it.
-#[derive(Default)]
 pub struct Shutdown {
     requested: AtomicBool,
     reason: Mutex<Option<ShutdownReason>>,
@@ -45,8 +44,12 @@ pub struct Shutdown {
 }
 
 impl Shutdown {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self {
+            requested: AtomicBool::new(false),
+            reason: Mutex::new(None),
+            hooks: Mutex::new(Vec::new()),
+        }
     }
 
     /// Ask for a shutdown. The first reason wins: a Ctrl+C that arrives
@@ -94,10 +97,19 @@ impl Shutdown {
     }
 }
 
+impl Default for Shutdown {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The process-wide shutdown. Built at compile time rather than on first use:
+/// the signal handler touches it, and must not be what allocates it.
+static SHUTDOWN: Shutdown = Shutdown::new();
+
 /// The process-wide shutdown.
 pub fn shutdown() -> &'static Shutdown {
-    static SHUTDOWN: OnceLock<Shutdown> = OnceLock::new();
-    SHUTDOWN.get_or_init(Shutdown::new)
+    &SHUTDOWN
 }
 
 pub fn request_shutdown(reason: ShutdownReason) {

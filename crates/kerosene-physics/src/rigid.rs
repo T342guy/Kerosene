@@ -338,6 +338,22 @@ impl PhysicsWorld {
         );
     }
 
+    /// Take a body out of the simulation, or put it back where it is.
+    ///
+    /// A disabled body keeps its handle and its place but touches nothing,
+    /// which is what a brush switched off by entity I/O is. Anything asleep
+    /// against it wakes, so a crate on a floor that vanishes falls.
+    pub fn set_enabled(&mut self, body: Body, enabled: bool) {
+        if enabled == b3::body::body_is_enabled(&self.world, body.0) {
+            return;
+        }
+        if enabled {
+            b3::body::body_enable(&mut self.world, body.0);
+        } else {
+            b3::body::body_disable(&mut self.world, body.0);
+        }
+    }
+
     /// A body's linear velocity, in Kerosene units per second.
     pub fn linear_velocity(&self, body: Body) -> Vec3 {
         from_b3(b3::body::body_get_linear_velocity(&self.world, body.0))

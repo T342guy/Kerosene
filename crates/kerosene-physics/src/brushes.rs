@@ -3,8 +3,14 @@
 //!
 //! Props need something to land on. The world's solid brushes become static
 //! convex hulls, one section at a time so a streamed map only pays for what
-//! is resident, and each moving brush entity (a door, a shutter) becomes a
-//! set of static bodies the caller re-places as the entity moves.
+//! is resident, and each solid brush entity (a door, a pane of glass) becomes
+//! a set of static bodies the caller re-places as the entity moves and takes
+//! away when it goes.
+//!
+//! Which of the two a brush is comes from who owns it, not from its contents:
+//! a brush in an entity's model is that entity's, whatever its class. The
+//! compiler marks only the classes it has heard of as
+//! [`contents::MOVEABLE`], and a game's own are not among them.
 
 use crate::rigid::{Body, PhysicsWorld};
 use kerosene_bsp::{Bsp, contents};
@@ -12,21 +18,22 @@ use kerosene_math::{Angles, ON_EPSILON, Quat, Vec3, Winding};
 
 impl PhysicsWorld {
     /// Add the static hulls of one section of the map: every solid brush that
-    /// does not move and is not a player or monster clip volume. Returns the
-    /// bodies, for [`PhysicsWorld::destroy_body`] when the section unloads.
+    /// belongs to no entity and is not a player or monster clip volume.
+    /// Returns the bodies, for [`PhysicsWorld::destroy_body`] when the section
+    /// unloads.
     pub fn add_world_section(&mut self, bsp: &Bsp, section: usize) -> Vec<Body> {
+        let mut owned = vec![false; bsp.brushes.len()];
+        for model in 1..bsp.models.len() {
+            for brush in model_brush_indices(bsp, model) {
+                if let Some(slot) = owned.get_mut(brush) {
+                    *slot = true;
+                }
+            }
+        }
+
         let mut bodies = Vec::new();
         for (i, brush) in bsp.brushes.iter().enumerate() {
-            if bsp.brush_section(i) as usize != section {
-                continue;
-            }
-            if brush.contents & contents::SOLID == 0 {
-                continue;
-            }
-            if brush.contents & contents::MOVEABLE != 0 {
-                continue;
-            }
-            if brush.contents & (contents::PLAYER_CLIP | contents::MONSTER_CLIP) != 0 {
+            if owned[i] || bsp.brush_section(i) as usize != section || !blocks_props(brush) {
                 continue;
             }
 
@@ -42,9 +49,9 @@ impl PhysicsWorld {
         bodies
     }
 
-    /// Add the bodies of one moving brush entity, placed at `origin` and
-    /// `angles`. Returns them with the pivot the entity's angles turn about,
-    /// in its own space, or `None` if the model has no solid moving brush.
+    /// Add the bodies of one brush entity, placed at `origin` and `angles`.
+    /// Returns them with the pivot the entity's angles turn about, in its own
+    /// space, or `None` if the model has no solid brush: a trigger, a ladder.
     ///
     /// Brushes are compiled in world coordinates; each body's local space is
     /// centred on the pivot so the entity's angles turn the body about the
@@ -67,7 +74,7 @@ impl PhysicsWorld {
             let Some(brush) = bsp.brushes.get(brush_index) else {
                 continue;
             };
-            if brush.contents & contents::MOVEABLE == 0 || brush.contents & contents::SOLID == 0 {
+            if !blocks_props(brush) {
                 continue;
             }
             let Some(points) = brush_vertices(bsp, brush) else {
@@ -80,6 +87,13 @@ impl PhysicsWorld {
         }
         (!bodies.is_empty()).then_some((bodies, pivot))
     }
+}
+
+/// Whether a brush is solid to a prop, rather than to nothing or only to a
+/// particular kind of actor.
+fn blocks_props(brush: &kerosene_bsp::Brush) -> bool {
+    brush.contents & contents::SOLID != 0
+        && brush.contents & (contents::PLAYER_CLIP | contents::MONSTER_CLIP) == 0
 }
 
 /// The unique vertices of one BSP brush, computed by clipping each face's base

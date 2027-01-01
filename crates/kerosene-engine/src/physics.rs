@@ -30,12 +30,16 @@ struct PropBody {
     half_extent: Vec3,
 }
 
-/// One moving brush entity (a door, a shutter, a rotating brush) as a set of
-/// static bodies that are teleported to the entity's pose every tick.
+/// One solid brush entity (a door, a pane of glass, a rotating brush) as a set
+/// of static bodies that follow the entity's pose.
 struct Mover {
+    /// Whose bodies these are: they go when it does.
+    entity: EntityId,
     bodies: Vec<Body>,
     /// The point the entity's angles turn about, in its own space.
     pivot: Vec3,
+    /// Where the bodies were last put, so one standing still is left alone.
+    placed: (Vec3, Angles),
 }
 
 /// The rigid-body simulation and the entities it drives.
@@ -45,7 +49,7 @@ pub struct PhysicsProps {
     /// `prop_static`s: a static box each, from its model's bounds, and that
     /// box in world space for the player's hull to sweep against.
     statics: HashMap<EntityId, (Body, Aabb)>,
-    /// Moving brush entities, by BSP model index.
+    /// Solid brush entities, by BSP model index.
     movers: HashMap<usize, Mover>,
     /// Static world body count, for reporting.
     static_bodies: usize,
@@ -101,21 +105,19 @@ impl PhysicsProps {
 
     /// Add the static world's solid brushes as convex hulls.
     ///
-    /// Brush entities are handled in two groups. Detail brushes (`detail`)
-    /// are static geometry already in `bsp.brushes`, so they become static
-    /// hulls like the world's own brushes. Moving brushes (doors, shutters,
-    /// rotating brushes -- anything with [`kerosene_bsp::contents::MOVEABLE`]) become static
-    /// bodies too, but are re-placed to their entity's pose every tick, so a
-    /// closed door blocks a thrown prop and an open one lets it through.
-    /// Triggers, water, ladders and the player/monster clip volumes are solid
-    /// only to specific actors and are skipped entirely.
+    /// Every solid brush entity (a door, a `breakable`, a `detail`, a game's
+    /// own class) gets static bodies of its own, kept at its pose and gone
+    /// when it is: a closed door blocks a thrown prop and an open one lets it
+    /// through, and so does a window once it is broken. Triggers, water,
+    /// ladders and the player/monster clip volumes are solid only to specific
+    /// actors and are skipped entirely.
     pub fn build_static_world(&mut self, bsp: &Bsp, entities: &EntityWorld) {
         self.static_bodies = 0;
         self.section_bodies = vec![Vec::new(); bsp.section_count()];
         self.add_section_hulls(bsp, 0);
 
-        // Moving brush entities. Each gets a static hull (or several, for a
-        // door built from multiple brushes) placed at its current pose, and
+        // Brush entities. Each gets a static hull (or several, for a door
+        // built from multiple brushes) placed at its current pose, and
         // `sync_and_step` moves the bodies when the entity moves.
         for entity in entities.iter() {
             let Some(model) = entity.brush_model else {
@@ -129,7 +131,13 @@ impl PhysicsProps {
                 self.rigid
                     .add_mover(bsp, model, entity.origin, entity.angles)
             {
-                self.movers.insert(model, Mover { bodies, pivot });
+                let mover = Mover {
+                    entity: entity.id,
+                    bodies,
+                    pivot,
+                    placed: (entity.origin, entity.angles),
+                };
+                self.movers.insert(model, mover);
             }
         }
     }
@@ -220,6 +228,19 @@ impl PhysicsProps {
             }
         }
 
+        // A broken window, a killed door: its brushes stop blocking props the
+        // moment it stops being drawn and stops blocking the player.
+        let rigid = &mut self.rigid;
+        self.movers.retain(|_, mover| {
+            let exists = entities.exists(mover.entity);
+            if !exists {
+                for &body in &mover.bodies {
+                    rigid.destroy_body(body);
+                }
+            }
+            exists
+        });
+
         // Static props: a box that never moves, where the model is. Solid to
         // the player, to thrown props and to anything else in the simulation,
         // the way Source's static props are, without being part of the
@@ -278,13 +299,20 @@ impl PhysicsProps {
 
         // Moving brush entities follow their entity's pose, so a door that
         // opened or closed this tick blocks (or stops blocking) immediately.
-        for entity in entities.iter() {
-            let Some(model) = entity.brush_model else {
+        // One that is switched off is not there, the same as for the player.
+        for mover in self.movers.values_mut() {
+            let Some(entity) = entities.get(mover.entity) else {
                 continue;
             };
-            let Some(mover) = self.movers.get(&model) else {
+            let enabled = !entities.is_disabled(mover.entity);
+            for &body in &mover.bodies {
+                self.rigid.set_enabled(body, enabled);
+            }
+            let pose = (entity.origin, entity.angles);
+            if pose == mover.placed {
                 continue;
-            };
+            }
+            mover.placed = pose;
             let rotation = Quat::from_mat3(&entity.angles.to_mat3());
             let position = entity.origin + mover.pivot;
             for &body in &mover.bodies {
@@ -410,7 +438,7 @@ impl PhysicsProps {
         self.static_bodies
     }
 
-    /// Number of moving brush entities (doors, shutters) with bodies.
+    /// Number of brush entities (doors, windows) with bodies.
     pub fn mover_count(&self) -> usize {
         self.movers.len()
     }

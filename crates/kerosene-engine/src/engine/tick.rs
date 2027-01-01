@@ -465,19 +465,12 @@ impl Engine {
                 .find_by_name(&target)
                 .first()
                 .copied()
-                .and_then(|to| self.entities.get(to).map(|e| e.origin));
+                .and_then(|to| self.entities.get(to).map(|e| (e.origin, e.angles)));
             match destination {
-                Some(origin) => {
-                    // The view is left alone. Turning the player's head is a
-                    // thing the client owns -- angles come from input every
-                    // tick, so setting them here would be overwritten before
-                    // anyone saw it, and pretending otherwise would be worse
-                    // than not doing it.
-                    self.player.movement.origin = origin;
-                    self.player.previous_origin = origin;
-                    self.player.movement.velocity = Vec3::ZERO;
-                    self.player.movement.on_ground = false;
-                }
+                // Facing the way the destination does, as `point_teleport`
+                // leaves them: arriving with your back to the room is a
+                // designer's choice, not an accident of how you walked in.
+                Some((origin, angles)) => self.teleport_player(origin, Some(angles)),
                 None => self.console.warn(format!(
                     "trigger_teleport points at `{target}`, which is not in this map"
                 )),

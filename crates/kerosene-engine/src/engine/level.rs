@@ -103,35 +103,34 @@ impl Engine {
                 .warn("this map has no acoustics; run Resonance on it");
         }
 
+        // A fresh entity world per map: nothing from the last one should
+        // survive, and a stale handle must not resolve. Built beside the old
+        // one, because a map or a save whose entities will not load must
+        // leave the level that is running untouched.
+        // t3; this part appears to carefully reset and load map data.
+        let mut world = EntityWorld::new(self.registry.clone());
+        world.set_trace(self.console.int("developer") >= 2);
+        let loaded = match save {
+            None => {
+                let lump = bsp.entities_kv().map_err(SpawnError::from)?;
+                let count = world.load_from_lump(&lump, &bsp.model_bounds())?;
+                format!("{count} entities")
+            }
+            Some(save) => {
+                let count = world
+                    .restore(&save.world)
+                    .map_err(|e| anyhow::anyhow!("the save's entities would not restore: {e}"))?;
+                format!("{count} entities restored")
+            }
+        };
+
         // The game's last look at the old map, now that the new one is known
         // to load.
         if self.level.is_some() {
             self.with_game_mut(|game, engine| game.map_unloading(engine));
         }
-
-        // A fresh entity world per map: nothing from the last one should
-        // survive, and a stale handle must not resolve.
-        // t3; this part appears to carefully reset and load map data.
-        match save {
-            None => {
-                self.entities = EntityWorld::new(self.registry.clone());
-                self.entities.set_trace(self.console.int("developer") >= 2);
-                let lump = bsp.entities_kv().map_err(SpawnError::from)?;
-                let count = self.entities.load_from_lump(&lump, &bsp.model_bounds())?;
-                self.console.print(format!("{count} entities"));
-            }
-            Some(save) => {
-                // Into a world of its own first: a save that will not go
-                // back must leave the level that is running untouched.
-                let mut world = EntityWorld::new(self.registry.clone());
-                world.set_trace(self.console.int("developer") >= 2);
-                let count = world
-                    .restore(&save.world)
-                    .map_err(|e| anyhow::anyhow!("the save's entities would not restore: {e}"))?;
-                self.entities = world;
-                self.console.print(format!("{count} entities restored"));
-            }
-        }
+        self.entities = world;
+        self.console.print(loaded);
 
         // Static world geometry, so rigid-body props have something to land
         // on. Built before `bsp` moves into `level`.

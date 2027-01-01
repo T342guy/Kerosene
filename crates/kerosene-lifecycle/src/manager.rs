@@ -214,7 +214,8 @@ impl Manager {
 
     /// Preload every module not yet started, then start each. A module that
     /// fails either step stops everything this call started, in reverse,
-    /// and its error is returned.
+    /// and its error is returned. A manager that was stopped can be started
+    /// again.
     pub fn start(&mut self) -> kerror::Result<()> {
         // Stable, so registration order holds within a phase.
         self.entries.sort_by_key(|e| e.phase);
@@ -225,6 +226,9 @@ impl Manager {
 
         for &i in &pending {
             let entry = &mut self.entries[i];
+            // A module started before was stopped through its old token,
+            // which would tell this run's threads to stop at once.
+            entry.token = StopToken::new();
             let name = entry.module.name();
             log::debug!("lifecycle: preloading {name}");
             let _scope = mem::scope(mem::tag(name));

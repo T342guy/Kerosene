@@ -23,6 +23,9 @@ pub struct Mover {
     pub model: usize,
     /// Where the model has got to, relative to where it was compiled.
     pub pose: Pose,
+    /// The box around it in its own space, so a trace that comes nowhere
+    /// near is not run against its brushes.
+    pub bounds: Aabb,
 }
 
 /// The world model plus every solid brush entity currently in it.
@@ -35,9 +38,9 @@ impl<'a> LevelCollision<'a> {
     /// Gather the solid brush entities from an entity world.
     ///
     /// Triggers are excluded: they are brush models, but a player walks
-    /// through them by definition. Detail brushes are excluded too -- they are
-    /// already part of the world model, and tracing them again would make the
-    /// player collide with the same geometry twice.
+    /// through them by definition. A `detail` is not: it stays out of the
+    /// tree so it does not cut visibility, which leaves tracing it here as
+    /// the only thing that makes it solid.
     pub fn new(bsp: &'a Bsp, entities: &EntityWorld) -> LevelCollision<'a> {
         let mut movers = Vec::new();
         for entity in entities.iter() {
@@ -53,7 +56,7 @@ impl<'a> LevelCollision<'a> {
             if crate::engine::is_trigger_class(class) {
                 continue;
             }
-            if class.eq_ignore_ascii_case("detail") || class.eq_ignore_ascii_case("illusionary") {
+            if class.eq_ignore_ascii_case("illusionary") {
                 continue;
             }
             // A disabled brush is not there.
@@ -61,11 +64,13 @@ impl<'a> LevelCollision<'a> {
                 continue;
             }
 
+            // The same function the renderer's poses come from, so a turned
+            // door blocks exactly where it is drawn.
+            let pose = crate::engine::brush_pose(Some(bsp), model, entity.origin, entity.angles);
             movers.push(Mover {
                 model,
-                // The same function the renderer's poses come from, so a
-                // turned door blocks exactly where it is drawn.
-                pose: crate::engine::brush_pose(Some(bsp), model, entity.origin, entity.angles),
+                pose,
+                bounds: bsp.models.get(model).map_or(Aabb::EMPTY, |m| m.bounds()),
             });
         }
         LevelCollision { bsp, movers }
@@ -91,14 +96,16 @@ impl<'a> LevelCollision<'a> {
         let mut best = self.bsp.trace_box(start, end, mins, maxs, mask);
 
         for mover in &self.movers {
-            let hit = self.bsp.trace_model(
-                mover.model,
-                mover.pose.to_local(start),
-                mover.pose.to_local(end),
-                mins,
-                maxs,
-                mask,
-            );
+            let (from, to) = (mover.pose.to_local(start), mover.pose.to_local(end));
+            // Everywhere the box goes, and a unit over: a trace stops a
+            // little short of what it hits, and is not to be ruled out for it.
+            let swept = Aabb::new(from.min(to) + mins, from.max(to) + maxs).expanded(1.0);
+            if !swept.intersects(&mover.bounds) {
+                continue;
+            }
+            let hit = self
+                .bsp
+                .trace_model(mover.model, from, to, mins, maxs, mask);
             if hit.start_solid {
                 best.start_solid = true;
             }

@@ -49,9 +49,12 @@ pub(super) fn start(modules: Vec<Box<dyn Module>>) -> (Manager, Option<Pool>) {
         manager.register(Phase::Modules, module);
     }
     if let Err(e) = manager.start() {
-        // Whatever did start has been stopped. The engine runs without
-        // background workers: slower on a level change, not broken.
+        // Whatever did start has been stopped, the streaming workers with
+        // it, so the pool they left in the slot is closed and would drop
+        // every job handed to it. The engine runs without background
+        // workers: slower on a level change, not broken.
         log::error!("could not start the engine's modules: {e}");
+        return (manager, None);
     }
     let pool = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
     (manager, pool)

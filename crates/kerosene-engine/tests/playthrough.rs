@@ -2853,6 +2853,7 @@ fn a_trigger_teleport_moves_the_player_to_what_it_targets() {
     let mut destination = Entity::new(id, "info_target");
     destination.set_origin(Vec3::new(448.0, 64.0, 8.0));
     destination.set("targetname", "arrival");
+    destination.set("angles", "0 90 0");
     map.entities.push(destination);
 
     let (mut engine, dir) = engine_with(&map, "teleport");
@@ -2863,12 +2864,24 @@ fn a_trigger_teleport_moves_the_player_to_what_it_targets() {
     };
     for _ in 0..(1.0 / TICK) as usize {
         engine.tick(TICK, &walking);
+        if engine.player.movement.origin.x > 400.0 {
+            break;
+        }
     }
 
     assert!(
         engine.player.movement.origin.x > 400.0,
         "should have been teleported past the wall, at {:?}",
         engine.player.movement.origin
+    );
+    assert_eq!(
+        engine.player.view_angles.yaw, 90.0,
+        "and faces the way the destination does"
+    );
+    assert_eq!(
+        engine.input.state().view_angles.yaw,
+        90.0,
+        "and the mouse carries on from there rather than turning back"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

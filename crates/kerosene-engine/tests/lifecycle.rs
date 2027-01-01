@@ -98,3 +98,37 @@ fn work_sent_to_the_workers_gets_done() {
     let name = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
     assert!(name.unwrap().starts_with("kerosene-streaming-"));
 }
+
+/// A module that will not come up.
+struct Broken;
+
+impl Module for Broken {
+    fn name(&self) -> &'static str {
+        "broken"
+    }
+
+    fn start(&mut self, _: &mut Ctx) -> kerror::Result<()> {
+        Err(kerror::EngineError::Other("no".into()))
+    }
+}
+
+struct HostsBroken;
+
+impl Game for HostsBroken {
+    fn modules(&self) -> Vec<Box<dyn Module>> {
+        vec![Box::new(Broken)]
+    }
+}
+
+#[test]
+fn a_module_that_fails_to_start_does_not_lose_the_engines_work() {
+    // The streaming workers had started, and were stopped again with
+    // everything else. Work has to run without them rather than vanish into
+    // a pool that is closed.
+    let engine = Engine::with_game(&EngineConfig::default(), Box::new(HostsBroken));
+    assert!(engine.thread_names().is_empty());
+    let ran = Arc::new(Mutex::new(false));
+    let flag = Arc::clone(&ran);
+    engine.spawn_job(move || *flag.lock().unwrap() = true);
+    assert!(*ran.lock().unwrap(), "done by the time the call returns");
+}

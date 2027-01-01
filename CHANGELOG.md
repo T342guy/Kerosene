@@ -30,6 +30,28 @@ with what to do about them.
 - `kerror::EngineError::Thread`, a fatal error for a managed thread that
   panics.
 
+### Changed
+- A `trigger_teleport` turns the player to face the way its destination does,
+  as `point_teleport` already did. Set the destination's `angles` if a map
+  relied on the player keeping the facing they walked in with.
+
+### Fixed
+- A `detail` brush is solid to the player and to shots. It was solid only to
+  props: the player walked through it.
+- Props fall through a `breakable` once it breaks, and pass a `wall_toggle`
+  while it is hidden. Every brush class the map compiler does not know by
+  name -- those two, and any a game defines -- was fixed in place as far as
+  props were concerned, so one that moved did not move for them either. Maps
+  do not need compiling again.
+- A game module that fails to start no longer stops streamed sections from
+  ever loading. The workers that build them had been stopped with it, and
+  work sent to them was dropped.
+- A map whose entities do not parse leaves the running level as it was. It
+  used to leave the old level on screen with nothing in it.
+- A `kerosene::lifecycle::Manager` that was stopped can be started again; its
+  threads used to be told to stop as they began.
+- Ctrl+C cannot allocate from inside the signal handler.
+
 ## [1.0.0-a4] - 2026-09-28
 
 ### Added

@@ -328,3 +328,138 @@ fn a_trigger_for_physics_objects_notices_a_falling_crate() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Where a prop is.
+fn origin(engine: &Engine, id: EntityId) -> Vec3 {
+    engine.entities.get(id).expect("the prop exists").origin
+}
+
+#[test]
+fn a_crate_resting_on_glass_falls_when_it_breaks() {
+    let mut map = room();
+    brush(
+        &mut map,
+        "breakable",
+        Aabb::new(Vec3::new(200.0, 0.0, 56.0), Vec3::new(456.0, 256.0, 64.0)),
+        "dev/grid",
+    )
+    .set("targetname", "shelf");
+    let (mut engine, dir) = play("glassshelf", &map);
+    run(&mut engine, TICK, &still());
+    let bodies = engine.physics().body_count();
+    let cube = engine.spawn_prop("props/cube", Vec3::new(328.0, 128.0, 90.0));
+
+    // Long enough to settle and go to sleep: a sleeping crate has to notice
+    // its shelf has gone as much as a waking one.
+    run(&mut engine, 4.0, &still());
+    assert!(origin(&engine, cube).z > 60.0, "it rests on the shelf");
+
+    let shelf = named(&engine, "shelf");
+    engine.damage_entity(shelf, 1000.0, None);
+    run(&mut engine, 2.0, &still());
+    assert!(!engine.entities.exists(shelf), "broken");
+    assert!(
+        origin(&engine, cube).z < 40.0,
+        "the crate is held up by glass that is not there, at {:?}",
+        origin(&engine, cube)
+    );
+    assert_eq!(
+        engine.physics().body_count(),
+        bodies,
+        "the shelf's body went and the crate's came"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_hidden_wall_lets_a_thrown_crate_through_and_stops_it_once_back() {
+    let mut map = room();
+    brush(
+        &mut map,
+        "wall_toggle",
+        Aabb::new(Vec3::new(256.0, 0.0, 0.0), Vec3::new(272.0, 256.0, 128.0)),
+        "dev/grid",
+    )
+    .set("targetname", "wall");
+    let (mut engine, dir) = play("propwall", &map);
+
+    let throw = |engine: &mut Engine| {
+        let cube = engine.spawn_prop("props/cube", Vec3::new(160.0, 128.0, 64.0));
+        run(engine, TICK, &still());
+        assert!(
+            engine
+                .physics_mut()
+                .launch_prop(cube, Vec3::new(600.0, 0.0, 100.0))
+        );
+        run(engine, 2.0, &still());
+        let x = origin(engine, cube).x;
+        engine.entities.remove(cube);
+        run(engine, TICK, &still());
+        x
+    };
+
+    assert!(throw(&mut engine) < 256.0, "the wall is there");
+    fire(&mut engine, "wall", "Hide", "");
+    run(&mut engine, TICK, &still());
+    let x = throw(&mut engine);
+    assert!(x > 272.0, "stopped at {x} by a wall that is hidden");
+    fire(&mut engine, "wall", "Show", "");
+    run(&mut engine, TICK, &still());
+    assert!(throw(&mut engine) < 256.0, "and it is back");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_map_whose_entities_do_not_parse_leaves_the_running_level_alone() {
+    let (mut engine, dir) = play("good", &room());
+    let player = engine.player.entity.expect("a player");
+    let count = engine.entities.iter().count();
+
+    let mut bad = compile(&room(), &CompileOptions::default())
+        .expect("the room compiles")
+        .bsp;
+    bad.entities = "entity { \"classname\" ".into();
+    std::fs::write(dir.join("maps/bad.kbsp"), bad.to_bytes()).unwrap();
+
+    assert!(engine.load_map("bad").is_err());
+    assert_eq!(
+        engine.level().map(|l| l.name.as_str()),
+        Some("good"),
+        "the old level is still the level"
+    );
+    assert_eq!(
+        engine.entities.iter().count(),
+        count,
+        "and still has its entities"
+    );
+    assert!(engine.entities.exists(player));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_detail_wall_stops_the_player_a_shot_and_a_crate() {
+    let mut map = room();
+    brush(
+        &mut map,
+        "detail",
+        Aabb::new(Vec3::new(256.0, 0.0, 0.0), Vec3::new(272.0, 256.0, 128.0)),
+        "dev/grid",
+    );
+    let (mut engine, dir) = play("detailwall", &map);
+
+    let hit = engine.trace_view((0.0, 0.0), 1024.0).expect("a wall");
+    assert!(hit.pos.x < 257.0, "the shot hit {:?}", hit.pos);
+
+    let cube = engine.spawn_prop("props/cube", Vec3::new(160.0, 60.0, 64.0));
+    run(&mut engine, TICK, &still());
+    assert!(
+        engine
+            .physics_mut()
+            .launch_prop(cube, Vec3::new(600.0, 0.0, 100.0))
+    );
+    run(&mut engine, 3.0, &walk());
+    assert!(origin(&engine, cube).x < 256.0, "the crate went through");
+    let x = engine.player.movement.origin.x;
+    assert!(x < 256.0, "the player went through, to {x}");
+    let _ = std::fs::remove_dir_all(dir);
+}
