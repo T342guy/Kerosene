@@ -42,6 +42,29 @@ impl SelectMode {
         }
     }
 
+    pub fn plural(self) -> &'static str {
+        match self {
+            SelectMode::Object => "objects",
+            SelectMode::Vertex => "corners",
+            SelectMode::Edge => "edges",
+            SelectMode::Face => "faces",
+        }
+    }
+
+    /// How to use it, for the strip under the toolbar.
+    pub fn hint(self) -> &'static str {
+        match self {
+            SelectMode::Object => "Click to select; drag to move. Shift adds to the selection.",
+            SelectMode::Vertex => "Click a corner, or drag a box around some; drag one to move it.",
+            SelectMode::Edge => {
+                "Click an edge; drag to move it. Shift-drag grows a face from an open one."
+            }
+            SelectMode::Face => {
+                "Drag a face to push or pull it. Shift-drag grows new faces behind it."
+            }
+        }
+    }
+
     pub fn describe(self) -> &'static str {
         match self {
             SelectMode::Object => "Pick whole meshes and entities.  shift-1",
@@ -85,6 +108,19 @@ impl Selection {
             Part::Edge(mesh, edge) => self.edges.remove(&(mesh, edge)),
             Part::Face(mesh, face) => self.faces.remove(&(mesh, face)),
         };
+    }
+
+    /// Let go of every part that is not of one kind.
+    pub fn keep_only(&mut self, mode: SelectMode) {
+        if mode != SelectMode::Vertex {
+            self.vertices.clear();
+        }
+        if mode != SelectMode::Edge {
+            self.edges.clear();
+        }
+        if mode != SelectMode::Face {
+            self.faces.clear();
+        }
     }
 
     fn pick(&mut self, mesh: &Mesh, picked: &Picked) {
@@ -260,6 +296,27 @@ impl Document {
             converted.pick(mesh, &parts);
         }
         self.selection = converted;
+    }
+
+    /// Pick every part of one kind there is of the selected meshes. Returns
+    /// how many.
+    pub fn pick_all(&mut self, mode: SelectMode) -> usize {
+        self.selection.clear_parts();
+        let mut count = 0;
+        for id in self.selected_mesh_ids() {
+            let Some(mesh) = self.map.find_mesh(id) else {
+                continue;
+            };
+            let all = match mode {
+                SelectMode::Object => Picked::default(),
+                SelectMode::Vertex => Picked::vertices(0..mesh.vertices.len() as u32),
+                SelectMode::Edge => Picked::edges(mesh.edges()),
+                SelectMode::Face => Picked::faces(0..mesh.faces.len()),
+            };
+            count += all.vertices.len() + all.edges.len() + all.faces.len();
+            self.selection.pick(mesh, &all);
+        }
+        count
     }
 
     /// Take out what is picked. A mesh all of whose faces are goes with them.

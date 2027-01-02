@@ -4,6 +4,7 @@
 //! Every shortcut is written beside its item, right-aligned, so the menu is
 //! the reference card: open it once and the keys are there to be read.
 
+use super::shortcuts::Action;
 use super::*;
 use kerosene_toolui::theme::{self, colors, icons};
 use kerosene_toolui::widgets::{menu_item, menu_item_enabled};
@@ -21,6 +22,7 @@ impl ChiselApp {
                     ui.menu_button("File", |ui| self.file_menu(ui));
                     ui.menu_button("Edit", |ui| self.edit_menu(ui));
                     ui.menu_button("Map", |ui| self.map_menu(ui));
+                    ui.menu_button("Mesh", |ui| self.mesh_menu(ui));
                     ui.menu_button("Tools", |ui| self.tools_menu(ui));
                     ui.menu_button("View", |ui| self.view_menu(ui));
                     ui.menu_button("Help", |ui| self.help_menu(ui));
@@ -119,8 +121,7 @@ impl ChiselApp {
         }
         ui.separator();
         if menu_item(ui, "Select all", Some("ctrl-A")).clicked() {
-            let n = self.document.select_all();
-            self.status = format!("selected {n}");
+            self.act(&ui.ctx().clone(), Action::SelectAll);
             ui.close();
         }
         let has_selection = !self.document.selection.is_empty();
@@ -156,10 +157,7 @@ impl ChiselApp {
             ui.close();
         }
         if menu_item_enabled(ui, has_selection, "Delete", Some("del")).clicked() {
-            let n = self.document.delete_selection();
-            if n > 0 {
-                self.status = format!("deleted {n}")
-            }
+            self.act(&ui.ctx().clone(), Action::Delete);
             ui.close();
         }
         ui.separator();
@@ -264,35 +262,6 @@ impl ChiselApp {
         .clicked()
         {
             self.new_visgroup_from_selection();
-            ui.close();
-        }
-        ui.separator();
-        if menu_item_enabled(ui, has_selection, "Clip tool", Some("6"))
-            .on_hover_text("Drag a line in a 2D pane, then Enter. 6 again cycles what is kept.")
-            .clicked()
-        {
-            self.tool.set_kind(ToolKind::Clip);
-            ui.close();
-        }
-        if menu_item_enabled(ui, has_selection, "Carve", Some("ctrl-shift-C"))
-            .on_hover_text(
-                "Take the selected meshes out of everything they reach into, and delete them.",
-            )
-            .clicked()
-        {
-            self.carve();
-            ui.close();
-        }
-        if menu_item_enabled(ui, has_selection, "Hollow...", Some("ctrl-shift-H")).clicked() {
-            self.show_hollow = true;
-            ui.close();
-        }
-        let several = self.document.selected_mesh_ids().len() > 1;
-        if menu_item_enabled(ui, several, "Join meshes", None)
-            .on_hover_text("Make one mesh of the selected ones, without the faces between them.")
-            .clicked()
-        {
-            self.join_meshes();
             ui.close();
         }
         ui.separator();

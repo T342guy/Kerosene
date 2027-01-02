@@ -103,6 +103,12 @@ with what to do about them.
   it looks, and with `shift` held it grows new faces behind it. Dragging from
   empty space picks what is in the box. The gizmo moves and turns what is
   picked.
+- Tools for what is picked: extrude, inset, bevel, loop cut, split, connect,
+  bridge, merge and flip. They are in the strip under the toolbar, in the new
+  *Mesh* menu and on `alt` and a letter, and pointing at one draws what it would
+  do. `ctrl-A` picks every corner, edge or face of what is selected.
+- The smoothing angle is beside them while whole meshes are being picked, and the
+  3D view shades a mesh by it, as the game does.
 - Ten shapes to draw, each one mesh: box, wedge, cylinder, cone, sphere, torus,
   pipe, arch, curved ramp and stairs. What is round is shaded as round.
 - Chisel says whether a mesh collides as one solid piece or face by face.

@@ -48,6 +48,7 @@ pub(super) enum Action {
     Frame,
     Shortcuts,
     SelectMode(SelectMode),
+    Mesh(MeshTool),
 }
 
 impl Action {
@@ -120,6 +121,9 @@ pub(super) static CHORDS: LazyLock<Vec<(Modifiers, Key, Action)>> = LazyLock::ne
         (SHIFT, Key::Num3, Action::SelectMode(SelectMode::Edge)),
         (SHIFT, Key::Num4, Action::SelectMode(SelectMode::Face)),
     ];
+    for tool in MeshTool::ALL {
+        chords.push((ALT, tool.key(), Action::Mesh(tool)));
+    }
     // Camera bookmarks: one per digit.
     for (slot, key) in DIGITS.into_iter().enumerate() {
         chords.push((CTRL_ALT, key, Action::SetBookmark(slot)));
@@ -212,6 +216,11 @@ impl ChiselApp {
             }
             Action::SaveAs => self.begin_prompt(PromptKind::SaveAs),
             Action::New => self.discard_or_ask(Discarding::New),
+            Action::SelectAll if self.picks_parts() => {
+                let mode = self.tool.select_mode;
+                let n = self.document.pick_all(mode);
+                self.status = format!("picked {n} {}", mode.plural());
+            }
             Action::SelectAll => {
                 let n = self.document.select_all();
                 self.status = format!("selected {n}");
@@ -300,7 +309,10 @@ impl ChiselApp {
             Action::Shortcuts => self.show_shortcuts = !self.show_shortcuts,
             Action::SelectMode(mode) => {
                 self.set_select_mode(mode);
-                self.status = format!("select: {}", mode.label());
+                self.status = format!("picking {}", mode.plural());
+            }
+            Action::Mesh(tool) => {
+                self.use_mesh_tool(tool);
             }
             Action::CycleTextureMode => {
                 self.tool.texture_mode = self.tool.texture_mode.next();

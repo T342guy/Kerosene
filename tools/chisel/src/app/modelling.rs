@@ -330,7 +330,7 @@ impl ChiselApp {
     }
 
     /// What the drag in progress, of the parts or of the gizmo on them, would
-    /// make of the meshes.
+    /// make of the meshes; or the tool whose button is being pointed at.
     fn pending_edit(&self) -> Option<Result<Vec<(Mesh, Picked)>, EditError>> {
         use crate::gizmo::GizmoUpdate;
         let document = &self.document;
@@ -339,6 +339,10 @@ impl ChiselApp {
         }
         if !document.selection.has_parts() {
             return None;
+        }
+        if let Some(tool) = self.trying {
+            let numbers = &self.mesh_numbers;
+            return Some(document.try_parts(|m, p| tool.work(m, p, numbers)));
         }
         Some(match self.gizmo_preview? {
             GizmoUpdate::Move(delta) => {
@@ -367,15 +371,6 @@ impl ChiselApp {
         let done = format!("moved the {}", self.tool.select_mode.label());
         let result = self.document.move_parts(delta);
         self.report_edit(&done, result)
-    }
-
-    /// Push the picked faces out by a distance, or grow faces off the picked
-    /// edges.
-    pub fn extrude(&mut self, distance: f32) -> bool {
-        let result = self.document.edit_parts("extrude", |mesh, picked| {
-            mesh.extrude(&picked.faces, Push::Out(distance))
-        });
-        self.report_edit("extruded", result)
     }
 
     /// Make one mesh of the selected ones.
@@ -631,7 +626,7 @@ fn drag_parts(
 ) -> Result<Picked, EditError> {
     match extrude {
         true if !picked.faces.is_empty() => mesh.extrude(&picked.faces, Push::By(delta)),
-        true if !picked.edges.is_empty() => mesh.extrude_edges(&picked.edges, delta),
+        true if !picked.edges.is_empty() => mesh.extrude_edges(&picked.edges, Push::By(delta)),
         _ => crate::document::place(mesh, picked, |p| p + delta),
     }
 }

@@ -41,6 +41,23 @@ fn a_selected_mesh_is_tinted_and_found_through_walls() {
 }
 
 #[test]
+fn a_mesh_with_a_smoothing_angle_is_shaded_as_a_curve() {
+    let mut document = Document::new();
+    document.create_block(Vec3::splat(-32.0), Vec3::splat(32.0));
+    let flat = |scene: &Scene| {
+        let axis = |v: &Vertex| Vec3::from_array(v.normal).max_element() > 0.999;
+        scene.triangles.iter().filter(|v| axis(v)).count()
+    };
+    assert_eq!(
+        flat(&build(&document, &[], &mut shaded())),
+        18,
+        "three sides"
+    );
+    document.set_smoothing(90.0, false);
+    assert_eq!(flat(&build(&document, &[], &mut shaded())), 0);
+}
+
+#[test]
 fn tool_volumes_go_in_a_translucent_batch_after_the_solid_ones() {
     let mut document = Document::new();
     document.create_block(Vec3::splat(-32.0), Vec3::splat(32.0));

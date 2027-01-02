@@ -167,44 +167,19 @@ impl Shape {
         Some(shape)
     }
 
-    /// Give each corner the average direction of the faces around it that
-    /// turn less than `degrees` from its own, weighted by how much of each
-    /// there is. A curve cut into flats shades as a curve again.
+    /// Shade a curve that has been cut into flats as a curve again.
     fn smooth(&mut self, degrees: f32) {
         if degrees <= 0.0 {
             return;
         }
-        let limit = (degrees + 0.1).min(180.0).to_radians().cos();
-        let mut around: HashMap<[i32; 3], Vec<(Vec3, f32)>> = HashMap::new();
-        for piece in &self.pieces {
-            let points = &piece.winding.points;
-            let area = piece.winding.area();
-            for (i, &p) in points.iter().enumerate() {
-                let n = points.len();
-                let back = (points[(i + n - 1) % n] - p).normalize_or_zero();
-                let on = (points[(i + 1) % n] - p).normalize_or_zero();
-                let angle = back.dot(on).clamp(-1.0, 1.0).acos();
-                around
-                    .entry(place(p))
-                    .or_default()
-                    .push((piece.plane.normal, angle * area));
-            }
-        }
-        for piece in &mut self.pieces {
+        let pieces: Vec<(&[Vec3], Vec3)> = self
+            .pieces
+            .iter()
+            .map(|piece| (piece.winding.points.as_slice(), piece.plane.normal))
+            .collect();
+        let normals = kerosene_map::mesh::corner_normals(&pieces, degrees);
+        for (piece, normals) in self.pieces.iter_mut().zip(normals) {
             let own = piece.plane.normal;
-            let normals: Vec<Vec3> = piece
-                .winding
-                .points
-                .iter()
-                .map(|&p| {
-                    around[&place(p)]
-                        .iter()
-                        .filter(|(n, _)| own.dot(*n) >= limit)
-                        .map(|(n, weight)| *n * *weight)
-                        .sum::<Vec3>()
-                        .normalize_or(own)
-                })
-                .collect();
             if normals.iter().any(|n| n.dot(own) < 0.9999) {
                 piece.normals = Some(normals);
             }

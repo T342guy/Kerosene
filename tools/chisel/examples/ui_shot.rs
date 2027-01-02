@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run -p kerosene-chisel --example ui_shot -- [map.kscene] [out.png] [--select <id>]... [--size WxH]
 //!     [--tool select|block|shape|entity|texture|clip] [--assets] [--layout four|two|one] [--hover X,Y]
-//!     [--tab properties|outputs|inputs] [--mode object|vertex|edge|face]
+//!     [--tab properties|outputs|inputs] [--mode object|vertex|edge|face] [--pick-all]
 //! ```
 //!
 //! egui is run for a few frames against a fixed screen size and drawn
@@ -46,6 +46,8 @@ fn main() -> Result<()> {
     });
     let assets = args.iter().any(|a| a == "--assets");
     args.retain(|a| a != "--assets");
+    let pick_all = args.iter().any(|a| a == "--pick-all");
+    args.retain(|a| a != "--pick-all");
     let map = args
         .first()
         .map(String::as_str)
@@ -80,6 +82,9 @@ fn main() -> Result<()> {
             .find(|m| m.label() == mode)
             .context("no such select mode")?;
         app.set_select_mode(mode);
+        if pick_all {
+            app.document.pick_all(mode);
+        }
     }
     app.entity_tab = match tab.as_deref() {
         Some("outputs") => chisel::app::EntityTab::Outputs,

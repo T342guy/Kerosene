@@ -45,9 +45,11 @@ use thiserror::Error;
 mod bevel;
 mod cut;
 mod edit;
+mod smooth;
 mod topology;
 pub use bevel::MAX_SEGMENTS;
 pub use edit::{EditError, Picked, Push};
+pub use smooth::corner_normals;
 pub use topology::Edge;
 
 /// A point, put back on the grid if it is a hair off it: what is turned by a

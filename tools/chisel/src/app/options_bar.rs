@@ -18,6 +18,7 @@ pub(super) const OPTIONS_HEIGHT: f32 = 30.0;
 
 impl ChiselApp {
     pub(super) fn tool_options(&mut self, ui: &mut egui::Ui) {
+        self.trying = None;
         egui::Panel::top("tool-options")
             .exact_size(OPTIONS_HEIGHT)
             .frame(
@@ -48,7 +49,11 @@ impl ChiselApp {
 
                     // How to use it, at the far end, for whoever has not.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(theme::caption(kind.describe())).truncate());
+                        let hint = match kind {
+                            ToolKind::Select => self.tool.select_mode.hint(),
+                            _ => kind.describe(),
+                        };
+                        ui.add(egui::Label::new(theme::caption(hint)).truncate());
                     });
                 });
             });
@@ -67,7 +72,13 @@ impl ChiselApp {
             }
         }
         options_gap(ui);
-        self.mesh_options(ui);
+        if self.picks_parts() {
+            self.mesh_tools(ui);
+            options_gap(ui);
+        } else if !self.document.selected_mesh_ids().is_empty() {
+            self.object_options(ui);
+            options_gap(ui);
+        }
         ui.label(theme::caption("gizmo"));
         for (mode, glyph, label, tip) in [
             (
@@ -98,6 +109,9 @@ impl ChiselApp {
                 self.gizmo_mode = mode;
             }
         }
+        if self.picks_parts() {
+            return;
+        }
         options_gap(ui);
         let mut select_groups = !self.document.ignore_groups;
         if ui
@@ -119,44 +133,16 @@ impl ChiselApp {
         )));
     }
 
-    /// What there is to do to what is picked.
-    fn mesh_options(&mut self, ui: &mut egui::Ui) {
-        let faces = self.document.selection.faces.len();
-        let picked =
-            faces + self.document.selection.edges.len() + self.document.selection.vertices.len();
-        match self.tool.select_mode {
-            SelectMode::Object => {
-                if self.document.selected_mesh_ids().len() > 1
-                    && ui
-                        .button("join")
-                        .on_hover_text("Make one mesh of the selected ones.")
-                        .clicked()
-                {
-                    self.join_meshes();
-                }
-            }
-            SelectMode::Face => {
-                ui.label(theme::caption("extrude"));
-                ui.add(
-                    egui::DragValue::new(&mut self.extrude_distance)
-                        .range(1.0..=4096.0)
-                        .speed(self.document.grid.size.max(1.0) * 0.1),
-                );
-                if ui
-                    .add_enabled(faces > 0, egui::Button::new("extrude"))
-                    .on_hover_text("Push the picked faces out this far, with new faces behind.")
-                    .on_disabled_hover_text("Pick a face first.")
-                    .clicked()
-                {
-                    let distance = self.extrude_distance;
-                    self.extrude(distance);
-                }
-                options_gap(ui);
-            }
-            SelectMode::Vertex | SelectMode::Edge => {
-                ui.label(theme::caption(format!("{picked} picked")));
-                options_gap(ui);
-            }
+    /// What there is to do to whole meshes.
+    fn object_options(&mut self, ui: &mut egui::Ui) {
+        self.smoothing_option(ui);
+        if self.document.selected_mesh_ids().len() > 1
+            && ui
+                .button("join")
+                .on_hover_text("Make one mesh of the selected ones.")
+                .clicked()
+        {
+            self.join_meshes();
         }
     }
 

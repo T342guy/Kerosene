@@ -19,6 +19,7 @@ use crate::textures::{Texture, TextureCache};
 use bytemuck::{Pod, Zeroable};
 use egui::Color32;
 use kerosene_asset::Model;
+use kerosene_map::MeshFace;
 use kerosene_math::{Aabb, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -194,20 +195,6 @@ impl Builder {
     }
 }
 
-/// A polygon wound so that it faces along `normal` counter-clockwise.
-fn wound(points: &[Vec3], normal: Vec3) -> Vec<Vec3> {
-    let mut points = points.to_vec();
-    if points.len() >= 3 {
-        let facing = (points[1] - points[0])
-            .cross(points[2] - points[0])
-            .dot(normal);
-        if facing < 0.0 {
-            points.reverse();
-        }
-    }
-    points
-}
-
 /// Build the scene for a document.
 pub fn build(document: &Document, helpers: &[Helper], options: &mut Options<'_>) -> Scene {
     let mut builder = Builder::default();
@@ -218,27 +205,29 @@ pub fn build(document: &Document, helpers: &[Helper], options: &mut Options<'_>)
     for (entity, mesh) in document.visible_meshes() {
         let selected = document.selection.meshes.contains(&mesh.id)
             || document.selection.entities.contains(&entity.id);
-        for mesh_face in &mesh.faces {
-            let face_selected = document.selection.faces.contains(&(mesh.id, mesh_face.id));
-            // Piece by piece, as Cleave compiles them.
-            for piece in mesh.face_pieces(mesh_face) {
-                let normal = kerosene_map::polygon_normal(&piece);
-                let points = wound(&piece, normal);
-                let uvs: Vec<(f32, f32)> = points
-                    .iter()
-                    .map(|p| draw::texel_for(mesh_face, *p))
-                    .collect();
-                face(
-                    &mut builder,
-                    &points,
-                    &uvs,
-                    normal,
-                    &mesh_face.material,
-                    colors::walkmap(mesh_face.walkmap),
-                    face_selected || (selected && !by_face),
-                    options,
-                );
+        // Piece by piece, and smoothed, as Cleave compiles them.
+        let mut pieces: Vec<(&MeshFace, Vec<Vec3>, Vec3)> = Vec::new();
+        for face in &mesh.faces {
+            for points in mesh.face_pieces(face) {
+                let normal = kerosene_map::polygon_normal(&points);
+                pieces.push((face, points, normal));
             }
+        }
+        let flats: Vec<(&[Vec3], Vec3)> = pieces
+            .iter()
+            .map(|(_, points, normal)| (points.as_slice(), *normal))
+            .collect();
+        let normals = kerosene_map::mesh::corner_normals(&flats, mesh.smoothing());
+        for ((mesh_face, points, _), normals) in pieces.iter().zip(&normals) {
+            let face_selected = document.selection.faces.contains(&(mesh.id, mesh_face.id));
+            face(
+                &mut builder,
+                mesh_face,
+                points,
+                normals,
+                face_selected || (selected && !by_face),
+                options,
+            );
         }
         let color = if selected {
             colors::SELECTED
@@ -362,28 +351,24 @@ pub fn build(document: &Document, helpers: &[Helper], options: &mut Options<'_>)
     scene
 }
 
-/// One flat piece of a face, fanned into triangles.
-#[allow(clippy::too_many_arguments)]
+/// One flat piece of a face, fanned into triangles, which are wound the other
+/// way from the face: counter-clockwise from the front.
 fn face(
     builder: &mut Builder,
+    face: &MeshFace,
     points: &[Vec3],
-    texels: &[(f32, f32)],
-    normal: Vec3,
-    material: &str,
-    walkmap: Color32,
+    normals: &[Vec3],
     selected: bool,
     options: &mut Options<'_>,
 ) {
-    if points.len() < 3 {
-        return;
-    }
+    let material = face.material.as_str();
     let opacity = opacity_for(material);
     let resolved = match (&mut options.textures, options.shading) {
         (Some(resolve), Shading::Textured | Shading::Flat) => resolve(material),
         _ => None,
     };
     let base = match options.shading {
-        Shading::Walkmap => walkmap,
+        Shading::Walkmap => colors::walkmap(face.walkmap),
         Shading::Textured | Shading::Flat => match &resolved {
             Some(texture) if options.shading == Shading::Flat => rgb(texture.average),
             Some(_) => Color32::WHITE,
@@ -405,17 +390,20 @@ fn face(
         [0.0; 4]
     };
 
-    let vertex = |i: usize| Vertex {
-        position: points[i].to_array(),
-        normal: normal.to_array(),
-        uv: [texels[i].0 / w, texels[i].1 / h],
-        color,
-        tint,
+    let vertex = |i: usize| {
+        let (u, v) = draw::texel_for(face, points[i]);
+        Vertex {
+            position: points[i].to_array(),
+            normal: normals[i].to_array(),
+            uv: [u / w, v / h],
+            color,
+            tint,
+        }
     };
     let name = texture.as_ref().map(|_| material);
     let out = builder.triangles(name, opacity < 1.0, false);
     for i in 1..points.len() - 1 {
-        out.extend([vertex(0), vertex(i), vertex(i + 1)]);
+        out.extend([vertex(0), vertex(i + 1), vertex(i)]);
     }
 }
 

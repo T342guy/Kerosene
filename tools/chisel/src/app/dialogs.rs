@@ -171,7 +171,7 @@ impl ChiselApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.columns(2, |columns| {
-                    for (column, groups) in columns.iter_mut().zip(SHORTCUTS.chunks(3)) {
+                    for (column, groups) in columns.iter_mut().zip(SHORTCUTS.chunks(4)) {
                         for (title, keys) in groups {
                             column.label(theme::section_title(*title));
                             egui::Grid::new(("shortcuts", *title))
@@ -200,7 +200,7 @@ impl ChiselApp {
 
 /// The sheet the shortcuts window shows. Kept beside it, and checked by a
 /// test against the tools' own shortcuts, so the two cannot drift.
-pub(super) const SHORTCUTS: [(&str, &[(&str, &str)]); 6] = [
+pub(super) const SHORTCUTS: [(&str, &[(&str, &str)]); 7] = [
     (
         "tools",
         &[
@@ -239,6 +239,18 @@ pub(super) const SHORTCUTS: [(&str, &[(&str, &str)]); 6] = [
             ("ctrl-shift-C", "carve"),
             ("ctrl-shift-H", "hollow..."),
             ("enter", "cut along the clip line"),
+        ],
+    ),
+    (
+        "parts of meshes",
+        &[
+            ("shift-1 .. 4", "pick objects / corners / edges / faces"),
+            ("drag", "move what is picked; off a mesh, a box around some"),
+            ("shift-drag", "grow new faces from a face or an open edge"),
+            ("alt-X / alt-I", "extrude / inset"),
+            ("alt-B / alt-L", "bevel / loop cut"),
+            ("alt-P / alt-C", "split / connect"),
+            ("alt-R / alt-M / alt-F", "bridge / merge / flip"),
         ],
     ),
     (

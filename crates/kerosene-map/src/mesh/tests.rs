@@ -213,12 +213,14 @@ fn an_open_edge_grows_a_face_and_a_covered_one_does_not() {
     let mut mesh = cube();
     let edge = edge_at(&mesh, Vec3::new(64.0, 0.0, 64.0), Vec3::splat(64.0));
     assert_eq!(
-        mesh.extrude_edges(&[edge], Vec3::X * 32.0),
+        mesh.extrude_edges(&[edge], Push::By(Vec3::X * 32.0)),
         Err(EditError::Covered)
     );
     mesh.delete_faces(&facing(&mesh, Vec3::X)).unwrap();
     let edge = edge_at(&mesh, Vec3::new(64.0, 0.0, 64.0), Vec3::splat(64.0));
-    let picked = mesh.extrude_edges(&[edge], Vec3::X * 32.0).unwrap();
+    let picked = mesh
+        .extrude_edges(&[edge], Push::By(Vec3::X * 32.0))
+        .unwrap();
     assert_eq!(mesh.faces.len(), 6);
     let new = mesh.faces.len() - 1;
     assert!(
@@ -227,6 +229,49 @@ fn an_open_edge_grows_a_face_and_a_covered_one_does_not() {
     );
     let (a, b) = mesh.edge_points(picked.edges[0]).unwrap();
     assert_eq!((a.x, b.x), (96.0, 96.0));
+}
+
+#[test]
+fn edges_pushed_out_carry_on_the_way_their_face_was_going() {
+    // A floor, grown 16 units all round: the corners are mitred, so it is a
+    // bigger square and not a cross.
+    let mut mesh = cube();
+    let sides: Vec<usize> = (0..6).filter(|&f| mesh.face_normal(f).z < 0.99).collect();
+    mesh.delete_faces(&sides).unwrap();
+    let rim = mesh.edges();
+    mesh.extrude_edges(&rim, Push::Out(16.0)).unwrap();
+    assert_eq!(mesh.faces.len(), 5);
+    let bounds = mesh.bounds();
+    assert_eq!(bounds.min, Vec3::new(-16.0, -16.0, 64.0));
+    assert_eq!(bounds.max, Vec3::new(80.0, 80.0, 64.0));
+    let up = (0..5).all(|f| mesh.face_normal(f).z > 0.99);
+    assert!(up, "and it all looks the same way");
+}
+
+#[test]
+fn corners_shade_with_the_faces_that_turn_little_from_them() {
+    let mesh = cube();
+    let faces: Vec<Vec<Vec3>> = mesh.faces.iter().map(|f| mesh.face_points(f)).collect();
+    let pieces: Vec<(&[Vec3], Vec3)> = faces
+        .iter()
+        .enumerate()
+        .map(|(f, points)| (points.as_slice(), mesh.face_normal(f)))
+        .collect();
+    for degrees in [0.0, 60.0] {
+        let normals = super::corner_normals(&pieces, degrees);
+        for (normals, (_, own)) in normals.iter().zip(&pieces) {
+            assert!(normals.iter().all(|n| n == own), "a right angle is sharp");
+        }
+    }
+    // Smoothed past its right angles, a box's corners look out along the
+    // diagonal.
+    let normals = super::corner_normals(&pieces, 90.0);
+    for (normals, (points, _)) in normals.iter().zip(&pieces) {
+        for (normal, p) in normals.iter().zip(*points) {
+            let out = (*p - Vec3::splat(32.0)).normalize();
+            assert!(normal.distance(out) < 1e-4, "{normal} at {p}");
+        }
+    }
 }
 
 #[test]

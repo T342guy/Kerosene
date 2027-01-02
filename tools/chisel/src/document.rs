@@ -21,7 +21,7 @@ mod geometry;
 mod parts;
 mod visibility;
 pub use geometry::ClipMode;
-pub use parts::{Part, SelectMode, place};
+pub use parts::{Part, SelectMode, corners, place};
 pub use visibility::AutoGroup;
 
 /// How many undo steps to keep.
@@ -304,6 +304,17 @@ impl Document {
         edit(self)
     }
 
+    /// Run an edit as more of the last one, for a value that is being dragged:
+    /// one undo takes back the whole drag. With nothing to be more of, it is
+    /// an edit of its own.
+    fn apply_more<T>(&mut self, label: &str, edit: impl FnOnce(&mut Document) -> T) -> T {
+        if self.undo_label() != Some(label) || !self.redo.is_empty() {
+            return self.apply(label, edit);
+        }
+        self.revision += 1;
+        edit(self)
+    }
+
     pub fn undo(&mut self) -> Option<String> {
         let snapshot = self.undo.pop()?;
         self.redo.push(Snapshot {
@@ -430,6 +441,37 @@ impl Document {
         self.apply(label, move |doc| {
             doc.swap_meshes(meshes.into_iter().map(|m| (m.id, vec![m])).collect())
         })
+    }
+
+    /// The angle under which each selected mesh shades as one surface.
+    pub fn selected_smoothing(&self) -> Vec<f32> {
+        let ids = self.selected_mesh_ids();
+        let meshes = ids.iter().filter_map(|id| self.map.find_mesh(*id));
+        meshes.map(Mesh::smoothing).collect()
+    }
+
+    /// Set it for all of them. `more` makes it part of the last step, when
+    /// that was the same.
+    pub fn set_smoothing(&mut self, degrees: f32, more: bool) {
+        let ids = self.selected_mesh_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let edit = |doc: &mut Document| {
+            for mesh in all_meshes_mut(&mut doc.map).filter(|m| ids.contains(&m.id)) {
+                match degrees > 0.0 {
+                    true => mesh.set("smoothing", kerosene_kv::format_float(degrees)),
+                    false => {
+                        mesh.remove("smoothing");
+                        continue;
+                    }
+                };
+            }
+        };
+        match more {
+            true => self.apply_more("smoothing", edit),
+            false => self.apply("smoothing", edit),
+        }
     }
 
     /// Make one mesh of those selected. The first keeps its number and

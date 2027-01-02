@@ -32,6 +32,7 @@ mod hover;
 mod io;
 mod layout;
 mod menu;
+mod mesh_tools;
 mod modelling;
 mod navigate;
 mod options_bar;
@@ -51,6 +52,7 @@ mod widgets;
 pub use crate::document::SelectMode;
 pub use hover::Hovered;
 pub use layout::LAYOUT_FILE;
+pub use mesh_tools::{MeshNumbers, MeshTool};
 pub use report::{EntityReport, ReportKind, ReportRow};
 pub use transform::{TransformDialog, TransformMode};
 
@@ -267,8 +269,12 @@ pub struct ChiselApp {
     part_drag: Option<modelling::PartDrag>,
     /// A box being dragged around some, to pick them.
     marquee: Option<modelling::Marquee>,
-    /// How far the select tool's extrude pushes faces.
-    pub extrude_distance: f32,
+    /// How far, how wide and how many, for the mesh tools.
+    pub mesh_numbers: MeshNumbers,
+    /// The mesh tool being pointed at, whose result the panes draw.
+    trying: Option<MeshTool>,
+    /// Whether the smoothing angle is being dragged.
+    smoothing_drag: bool,
     /// Which of an entity's tabs the properties panel shows.
     pub entity_tab: EntityTab,
     /// Whether the asset browser is docked along the bottom.
@@ -607,7 +613,9 @@ impl ChiselApp {
             entity_tab: EntityTab::Properties,
             part_drag: None,
             marquee: None,
-            extrude_distance: 64.0,
+            mesh_numbers: MeshNumbers::default(),
+            trying: None,
+            smoothing_drag: false,
             show_assets: false,
             assets_tab: AssetsTab::Materials,
             two_panes: false,

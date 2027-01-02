@@ -329,12 +329,27 @@ impl Mesh {
         Ok(picked)
     }
 
-    /// Grow a new face out of each open edge.
-    pub fn extrude_edges(&mut self, edges: &[Edge], delta: Vec3) -> Result<Picked, EditError> {
+    /// Grow a new face out of each open edge. Pushed out, it carries on the
+    /// way the face it grows from was going, and the corners between two such
+    /// edges are mitred.
+    pub fn extrude_edges(&mut self, edges: &[Edge], push: Push) -> Result<Picked, EditError> {
         if edges.is_empty() {
             return Err(EditError::Nothing);
         }
         let walks = self.walks();
+        let mut ways: HashMap<u32, Vec<Vec3>> = HashMap::new();
+        for &edge in edges {
+            let (face, a, b) = open_way(&walks, edge).ok_or(EditError::Covered)?;
+            let along = self.vertices[b as usize] - self.vertices[a as usize];
+            let way = self.face_normal(face).cross(along).normalize_or_zero();
+            for v in [a, b] {
+                ways.entry(v).or_default().push(way);
+            }
+        }
+        let shift = |v: u32| match push {
+            Push::By(delta) => delta,
+            Push::Out(distance) => out_of(&ways[&v]) * distance,
+        };
         let mut out = self.clone();
         let mut lifted: HashMap<u32, u32> = HashMap::new();
         let mut grown = Vec::new();
@@ -342,7 +357,8 @@ impl Mesh {
             let (face, a, b) = open_way(&walks, edge).ok_or(EditError::Covered)?;
             let mut lift = |v: u32| {
                 *lifted.entry(v).or_insert_with(|| {
-                    out.vertices.push(tidy(self.vertices[v as usize] + delta));
+                    out.vertices
+                        .push(tidy(self.vertices[v as usize] + shift(v)));
                     out.vertices.len() as u32 - 1
                 })
             };
@@ -811,7 +827,7 @@ fn open_way(walks: &HashMap<(u32, u32), usize>, edge: Edge) -> Option<(usize, u3
     }
 }
 
-/// Where a corner goes for each of the faces it belongs to, which look along
+/// Where a corner goes for everything it belongs to, which looks along
 /// `normals`, to move one unit out.
 fn out_of(normals: &[Vec3]) -> Vec3 {
     let way = normals.iter().copied().sum::<Vec3>().normalize_or_zero();
